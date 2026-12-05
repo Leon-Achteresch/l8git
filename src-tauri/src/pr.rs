@@ -351,33 +351,68 @@ fn git_config_file(repo: &std::path::Path) -> Option<PathBuf> {
     Some(common.join("config"))
 }
 
-type ConfigStamp = (std::time::SystemTime, u64);
-type OriginCache = Mutex<HashMap<PathBuf, (ConfigStamp, Option<String>)>>;
+type ConfigStamp = Vec<Option<(std::time::SystemTime, u64)>>;
 
-fn origin_url(path: &PathBuf) -> Option<String> {
-    static CACHE: OnceLock<OriginCache> = OnceLock::new();
+#[derive(Clone, Default)]
+struct RemoteConfig {
+    origin: Option<String>,
+    provider: Option<String>,
+}
+
+type RemoteConfigCache = Mutex<HashMap<PathBuf, (ConfigStamp, RemoteConfig)>>;
+
+fn config_stamp(repo: &std::path::Path) -> Option<ConfigStamp> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".config")));
+    let files = [
+        Some(git_config_file(repo)?),
+        home.map(|home| home.join(".gitconfig")),
+        xdg.map(|xdg| xdg.join("git").join("config")),
+    ];
+    Some(
+        files
+            .iter()
+            .map(|file| {
+                let meta = std::fs::metadata(file.as_ref()?).ok()?;
+                Some((meta.modified().ok()?, meta.len()))
+            })
+            .collect(),
+    )
+}
+
+fn remote_config(path: &PathBuf) -> RemoteConfig {
+    static CACHE: OnceLock<RemoteConfigCache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let stamp = git_config_file(path)
-        .and_then(|file| std::fs::metadata(file).ok())
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-    if let Some(stamp) = stamp {
+    let stamp = config_stamp(path);
+    if let Some(stamp) = &stamp {
         let cache = cache.lock().unwrap_or_else(|err| err.into_inner());
-        if let Some((_, url)) = cache.get(path).filter(|(seen, _)| *seen == stamp) {
-            return url.clone();
+        if let Some((_, config)) = cache.get(path).filter(|(seen, _)| seen == stamp) {
+            return config.clone();
         }
     }
-    let url = run_git(path, &["config", "--get", "remote.origin.url"]).ok().map(|raw| raw.trim().to_string());
-    if let Some(stamp) = stamp {
-        cache.lock().unwrap_or_else(|err| err.into_inner()).insert(path.clone(), (stamp, url.clone()));
+    let raw = run_git(path, &["config", "-z", "--get-regexp", r"^(remote\.origin\.url|l8git\.provider)$"]).unwrap_or_default();
+    let mut config = RemoteConfig::default();
+    for (key, value) in raw.split('\0').filter_map(|entry| entry.split_once('\n')) {
+        match key {
+            "remote.origin.url" => config.origin = Some(value.trim().to_string()),
+            "l8git.provider" => config.provider = Some(value.trim().to_string()),
+            _ => {}
+        }
     }
-    url
+    if let Some(stamp) = stamp {
+        cache.lock().unwrap_or_else(|err| err.into_inner()).insert(path.clone(), (stamp, config.clone()));
+    }
+    config
 }
 
 pub fn parse_origin_url(path: &PathBuf) -> Result<RemoteHandle, String> {
     if let Some(spec) = path.to_str().and_then(|p| p.strip_prefix(HUB_PATH_PREFIX)) {
         return crate::hub::remote_handle(spec);
     }
-    let url = origin_url(path).ok_or_else(|| coded!(GitNoOrigin))?;
+    let config = remote_config(path);
+    let url = config.origin.ok_or_else(|| coded!(GitNoOrigin))?;
     if url.is_empty() {
         return Err(coded!(GitNoOrigin));
     }
@@ -420,9 +455,10 @@ pub fn parse_origin_url(path: &PathBuf) -> Result<RemoteHandle, String> {
     if segments.len() < 2 {
         return Err(format!("Unerwartetes Remote-URL-Format: {url}"));
     }
-    let provider = run_git(path, &["config", "--get", "l8git.provider"])
-        .ok()
-        .and_then(|raw| Provider::from_id(raw.trim()))
+    let provider = config
+        .provider
+        .as_deref()
+        .and_then(Provider::from_id)
         .unwrap_or_else(|| detect_provider(&host));
     let owner = segments[0].to_string();
     let repo = segments[1..].join("/");
@@ -2557,6 +2593,10 @@ pub fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, St
 mod origin_url_tests {
     use super::*;
 
+    fn origin_url(path: &PathBuf) -> Option<String> {
+        remote_config(path).origin
+    }
+
     #[test]
     fn origin_url_follows_config_changes_in_main_and_linked_checkouts() {
         let root = std::env::temp_dir().join(format!("l8git-origin-url-{}", std::process::id()));
@@ -2585,5 +2625,9 @@ mod origin_url_tests {
         git(&["remote", "set-url", "origin", "https://github.com/a/second.git"]);
         assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/second.git"));
         assert_eq!(origin_url(&linked).as_deref(), Some("https://github.com/a/second.git"));
+        assert_eq!(remote_config(&main).provider, None);
+        git(&["config", "l8git.provider", "gitlab"]);
+        assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitlab"));
+        assert!(parse_origin_url(&main).unwrap().provider == Provider::GitLab);
     }
 }
