@@ -421,6 +421,7 @@ fn sanitize_entry(mut entry: Value) -> Value {
 }
 
 const SUMMARY_EDGE_BYTES: usize = 512 * 1024;
+const PREVIEW_CHARS: usize = 500;
 
 #[derive(Default)]
 struct SummaryFields {
@@ -480,7 +481,7 @@ fn update_summary_fields(entry: &Value, fields: &mut SummaryFields) {
             .get("message")
             .and_then(|message| message.get("content"))
             .and_then(text_from_content)
-            .map(|text| summary_preview(&text))
+            .map(|text| summary_preview(&text).chars().take(PREVIEW_CHARS).collect::<String>())
             .filter(|text| !text.is_empty());
     }
     if entry.get("type").and_then(Value::as_str) == Some("assistant") {
@@ -628,9 +629,9 @@ fn session_file(session_id: &str, path: &str, config_dir: Option<&str>) -> Resul
     Err(coded!(AgentConversationNotFound, agent = "Claude"))
 }
 
-type SummaryCacheKey = (PathBuf, u64, u64);
+type SummaryCacheEntry = (u64, u64, Option<ClaudeSessionSummary>);
 static SUMMARY_CACHE: once_cell::sync::Lazy<
-    std::sync::Mutex<std::collections::HashMap<SummaryCacheKey, Option<ClaudeSessionSummary>>>,
+    std::sync::Mutex<std::collections::HashMap<PathBuf, SummaryCacheEntry>>,
 > = once_cell::sync::Lazy::new(Default::default);
 
 fn cached_summary(
@@ -639,8 +640,13 @@ fn cached_summary(
     size: u64,
     accepted_paths: &[String],
 ) -> Option<ClaudeSessionSummary> {
-    let key = (path.to_path_buf(), modified, size);
-    if let Some(hit) = SUMMARY_CACHE.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+    let hit = SUMMARY_CACHE.lock().ok().and_then(|cache| {
+        cache
+            .get(path)
+            .filter(|(at, len, _)| (*at, *len) == (modified, size))
+            .map(|(_, _, summary)| summary.clone())
+    });
+    if let Some(hit) = hit {
         return hit;
     }
     let summary = summarize_file(path, accepted_paths);
@@ -648,7 +654,7 @@ fn cached_summary(
         if cache.len() > 4_000 {
             cache.clear();
         }
-        cache.insert(key, summary.clone());
+        cache.insert(path.to_path_buf(), (modified, size, summary.clone()));
     }
     summary
 }
@@ -1698,7 +1704,7 @@ mod tests {
         atomic_write, claude_install_owner_info, claude_version_status_from_output, classify_install_owner,
         fork_jsonl_contents, hooks_from_file, login_process_key, managed_path, merge_settings, parse_claude_version,
         project_dir_name, record_stderr, recent_stderr_snapshot, sanitize_entry, scan_skills, settings_scope_paths,
-        summarize_file, summary_preview, BARE_CAVEAT_PREFIX, SUMMARY_EDGE_BYTES,
+        summarize_file, summary_preview, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
     };
     use serde_json::{json, Value};
     use std::fs;
@@ -1876,6 +1882,12 @@ mod tests {
         let summary = summarize_file(&file, &["/repo".into()]).unwrap();
         assert_eq!(summary.preview, "Bitte aufräumen");
         assert_eq!(summary.title, "Bitte aufräumen");
+
+        let long = "ä".repeat(PREVIEW_CHARS + 100);
+        fs::write(&file, format!("{{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{{\"content\":\"{long}\"}}}}\n")).unwrap();
+        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        assert_eq!(summary.preview.chars().count(), PREVIEW_CHARS);
+        assert_eq!(summary.title.chars().count(), 80);
         fs::remove_dir_all(&directory).ok();
     }
 
