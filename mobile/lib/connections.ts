@@ -546,7 +546,7 @@ export function appIsActive(): boolean {
 
 export function onAppActiveChange(listener: (active: boolean) => void): () => void {
   const subscription = AppState.addEventListener('change', (state) => listener(state === 'active'));
-  return () => subscription.remove();
+  return () => subscription?.remove();
 }
 
 export function startConnectionManager(): () => void {
