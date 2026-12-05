@@ -1134,6 +1134,8 @@ export const useRepoStore = create<RepoState>()(
           const handle = window.setTimeout(async () => {
             localStatusPending.delete(path);
             try {
+              const full = statusPending.has(path) ? statusInFlight.get(path) : undefined;
+              if (full) return await full;
               const entries = await invoke<StatusEntry[]>('repo_status', {
                 path,
               });
