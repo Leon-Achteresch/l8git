@@ -10,10 +10,14 @@ const PROXIED_HOSTS = new Set([
   "avatar-management--avatars.us-west-2.prod.public.atl-paas.net",
 ]);
 
-export function avatarSrc(url: string | undefined): string | undefined {
+export function avatarSrc(url: string | undefined, size?: number): string | undefined {
   if (!url) return url;
   try {
     const u = new URL(url);
+    if (size && u.hostname.endsWith("githubusercontent.com") && !u.searchParams.has("s")) {
+      u.searchParams.set("s", String(size));
+      url = u.href;
+    }
     if (u.protocol === "https:" && PROXIED_HOSTS.has(u.hostname) && !u.port && !u.username && !u.password) {
       return convertFileSrc(url, "avatar");
     }

@@ -28,4 +28,12 @@ describe("avatarSrc", () => {
       expect(avatarSrc(url)).toBe(url);
     }
   });
+
+  it("asks GitHub for the displayed size instead of its 460px default", () => {
+    const sized = "https://avatars.githubusercontent.com/u/1?v=4&s=64";
+    expect(avatarSrc("https://avatars.githubusercontent.com/u/1?v=4", 64)).toBe(`avatar://localhost/${encodeURIComponent(sized)}`);
+    expect(avatarSrc(sized, 32)).toBe(`avatar://localhost/${encodeURIComponent(sized)}`);
+    expect(avatarSrc("https://private-avatars.githubusercontent.com/u/1", 40)).toBe("https://private-avatars.githubusercontent.com/u/1?s=40");
+    expect(avatarSrc("https://gitlab.example.com/a.png", 64)).toBe("https://gitlab.example.com/a.png");
+  });
 });

@@ -167,7 +167,7 @@ export function CiDetailPanel({
               {run.actor_avatar && (
                 <span className="flex items-center gap-1 text-[0.6875rem] text-muted-foreground/70">
                   <img
-                    src={avatarSrc(run.actor_avatar)}
+                    src={avatarSrc(run.actor_avatar, 32)}
                     alt={run.actor_login ?? ""}
                     className="h-4 w-4 rounded-full"
                   />

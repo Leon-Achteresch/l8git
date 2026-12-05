@@ -46,7 +46,7 @@ export function CommitAvatar({
   name: string;
   size?: Size;
 }) {
-  const first = useMemo(() => avatarSrc(url?.trim() || undefined), [url]);
+  const first = useMemo(() => avatarSrc(url?.trim() || undefined, 64), [url]);
   const fallbackSlot =
     fallbackUrl === undefined
       ? { mode: "none" as const }
@@ -58,7 +58,7 @@ export function CommitAvatar({
               : undefined,
         };
   const secondRaw = fallbackSlot.mode === "chain" ? fallbackSlot.src : undefined;
-  const second = useMemo(() => avatarSrc(secondRaw), [secondRaw]);
+  const second = useMemo(() => avatarSrc(secondRaw, 64), [secondRaw]);
   const [phase, setPhase] = useState<Phase>("primary");
   const pendingSecondRef = useRef(false);
 
