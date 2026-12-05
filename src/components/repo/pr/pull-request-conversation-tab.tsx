@@ -166,7 +166,7 @@ export function PullRequestConversationTab({
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: i * 0.03 }}
-                    className={`rounded-xl border p-3.5 shadow-2xs backdrop-blur-xs ${
+                    className={`rounded-xl border p-3.5 shadow-2xs ${
                       isApproved
                         ? "border-emerald-500/30 bg-emerald-500/8"
                         : isChangesRequested
@@ -214,7 +214,7 @@ export function PullRequestConversationTab({
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.03 }}
-                  className="rounded-xl border border-border/70 bg-card/60 p-3.5 shadow-2xs backdrop-blur-xs"
+                  className="rounded-xl border border-border/70 bg-card/60 p-3.5 shadow-2xs"
                 >
                   <div className="flex min-w-0 items-center gap-2 text-xs">
                     <CommitAvatar
@@ -248,7 +248,7 @@ export function PullRequestConversationTab({
         </div>
       </ScrollArea>
 
-      <div className="border-t border-border/70 bg-muted/20 p-3.5 backdrop-blur-md">
+      <div className="border-t border-border/70 bg-muted/20 p-3.5">
         <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-background/80 p-2 shadow-xs focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/20 transition-all">
           <Textarea
             value={body}

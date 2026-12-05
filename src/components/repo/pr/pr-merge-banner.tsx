@@ -131,7 +131,7 @@ export function PrMergeBanner({
     return (
       <m.div
         {...bannerMotion}
-        className={`rounded-xl border p-3.5 shadow-xs backdrop-blur-sm ${
+        className={`rounded-xl border p-3.5 shadow-xs ${
           isMerged
             ? "border-purple-500/30 bg-purple-500/10 text-purple-400"
             : "border-border/80 bg-muted/40 text-muted-foreground"
@@ -172,7 +172,7 @@ export function PrMergeBanner({
     return (
       <m.div
         {...bannerMotion}
-        className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-amber-300 shadow-xs backdrop-blur-sm"
+        className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-amber-300 shadow-xs"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -209,7 +209,7 @@ export function PrMergeBanner({
     return (
       <m.div
         {...bannerMotion}
-        className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-rose-300 shadow-xs backdrop-blur-sm"
+        className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-rose-300 shadow-xs"
       >
         <div className="flex items-start gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 border border-rose-500/30">
@@ -247,7 +247,7 @@ export function PrMergeBanner({
     return (
       <m.div
         {...bannerMotion}
-        className="flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-gradient-to-b from-emerald-500/10 to-emerald-500/5 p-4 shadow-xs backdrop-blur-sm"
+        className="flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-gradient-to-b from-emerald-500/10 to-emerald-500/5 p-4 shadow-xs"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">

@@ -25,7 +25,7 @@ const RemoteOpCard = memo(function RemoteOpCard({ op }: { op: RemoteOpEntry }) {
       role="status"
       aria-live="polite"
       aria-label={`${t(`remoteProgress.op_${op.op}`)} — ${phaseText}${percent != null ? `, ${Math.round(percent)}%` : ''}`}
-      className='pointer-events-auto w-72 rounded-xl border border-border/60 bg-popover/95 p-2.5 shadow-lg backdrop-blur-sm'
+      className='pointer-events-auto w-72 rounded-xl border border-border/60 bg-popover/95 p-2.5 shadow-lg'
     >
       <div className='flex items-center gap-2'>
         <SpinIcon icon={Loader2} className='size-3.5 shrink-0 text-primary' />

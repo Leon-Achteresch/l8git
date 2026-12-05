@@ -107,7 +107,7 @@ export function InAppTerminalLayout({
               transition={SPRING_PANEL}
               className={cn(
                 "terminal-well flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-border/60 shadow-md",
-                "bg-card/80 backdrop-blur-sm dark:bg-card/60",
+                "bg-card/80 dark:bg-card/60",
               )}
             >
               <m.div transition={SPRING_LAYOUT} className="min-h-0 flex-1">
