@@ -41,8 +41,9 @@ test('the inline commit diff mounts a bounded window of rows instead of Monaco',
   });
   await page.getByRole('radio', { name: 'Side by side' }).click();
   await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 15_000 });
-  await expect.poll(() => page.workers().some(worker => worker.url().includes('ts.worker')), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => page.workers().some(worker => worker.url().includes('editor.worker')), { timeout: 15_000 }).toBe(true);
   await expect(page.locator('.monaco-diff-editor .line-insert').first()).toBeVisible();
+  expect(page.workers().some(worker => worker.url().includes('ts.worker'))).toBe(false);
   expect(errors).toEqual([]);
 });
 
