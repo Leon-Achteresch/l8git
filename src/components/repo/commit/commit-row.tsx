@@ -28,7 +28,6 @@ import { cn } from "@/lib/utils";
 import { AlertTriangle, CheckCircle2, CircleDot, Combine, FileDown, GitBranch, GitBranchPlus, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
-import i18n from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { CommitAuthorDate } from "./commit-author-date";
@@ -174,7 +173,7 @@ function CommitRowInner({
                   accentColor={laneColor(b.name)}
                   tone={tone}
                   stackLevel={stack?.level}
-                  stackTitle={stack ? stackBadgeTitle(b.name, stack) : undefined}
+                  stackTitle={stack ? t("commitRow.stackBadgeTitle", { name: b.name, root: stack.root, level: stack.level }) : undefined}
                 />
               );
             })}
@@ -269,14 +268,6 @@ function FirstBadBadge() {
       {t("commitRow.firstBadBadge")}
     </span>
   );
-}
-
-function stackBadgeTitle(name: string, stack: { root: string; level: number }) {
-  return i18n.t("commitRow.stackBadgeTitle", {
-    name,
-    root: stack.root,
-    level: stack.level,
-  });
 }
 
 function CommitRowActionsInner({
