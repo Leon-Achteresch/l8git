@@ -122,7 +122,7 @@ pub fn remote_set_config(port: u16) -> Result<RemoteStatus, String> {
     Ok(remote_status())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remote_start() -> Result<RemoteStatus, String> {
     let config = load();
     let port = config.port.unwrap_or(DEFAULT_PORT);
