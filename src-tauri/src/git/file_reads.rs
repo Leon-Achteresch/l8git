@@ -289,7 +289,7 @@ pub(super) fn guarded_link_path(
     }
 }
 
-pub(crate) fn git_with_input(
+pub(super) fn git_with_input(
     repo: &PathBuf,
     args: &[&str],
     contents: Vec<u8>,

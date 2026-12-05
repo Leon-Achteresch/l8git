@@ -335,7 +335,7 @@ mod file_snapshot;
 mod patch_batch;
 pub use patch_batch::*;
 pub(crate) use file_reads::{
-    file_path as literal_file_path, git_file_blob_oid, git_with_input, open_worktree_file, worktree_link_text,
+    file_path as literal_file_path, git_file_blob_oid, open_worktree_file, worktree_link_text,
 };
 pub(crate) use file_snapshot::fingerprint as worktree_file_fingerprint;
 pub(crate) use file_snapshot::review_content_fingerprint;

@@ -32,8 +32,8 @@ export function useInboxRefresh() {
     };
     const wake = () => { if (document.hidden) return; clearTimeout(timer); void tick(); };
     const refocus = () => {
-      const last = useInboxStore.getState().lastLoadedAt;
-      if (last === null || Date.now() - last >= FOCUS_STALE_MS) wake();
+      const { lastLoadedAt: last, errors } = useInboxStore.getState();
+      if (last === null || errors.length > 0 || Date.now() - last >= FOCUS_STALE_MS) wake();
     };
     timer = setTimeout(tick, 1500);
     window.addEventListener('online', wake);
