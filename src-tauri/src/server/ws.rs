@@ -344,13 +344,14 @@ fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending
         let _cancel_on_abort = cancel;
         let tracked = resources::tracked(&cmd).then(|| (cmd.clone(), args.clone()));
         let result = tokio::task::spawn_blocking(move || {
-            exec::run(dispatch::dispatch(&cmd, args, &ctx), canceled)
+            let result = exec::run(dispatch::dispatch(&cmd, args, &ctx), canceled);
+            if let (Some((cmd, args)), Ok(data)) = (&tracked, &result) {
+                ctx.conn.record_resource(&ctx.state, cmd, args, data);
+            }
+            result
         })
         .await
         .unwrap_or_else(|error| Err(crate::coded!(ServerCommandAborted, error = error)));
-        if let (Some((cmd, args)), Ok(data)) = (tracked, &result) {
-            conn_for_task.record_resource(&cmd, &args, data);
-        }
         pending_for_task
             .lock()
             .unwrap_or_else(|e| e.into_inner())
