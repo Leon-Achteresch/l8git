@@ -457,6 +457,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     let catalog_path = crate::git::repo_common_dir(&repo_path)
         .ok()
         .map(|common| common.join("worktrees"));
+    let stamp = catalog_path.as_deref().map(catalog_stamp);
     let catalog = catalog_path.map(|catalog| {
         let common = catalog.parent().expect("catalog has a common directory");
         let inside_root = roots.iter().any(|root| common.starts_with(root));
@@ -497,7 +498,6 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         let _ = paths.add(path, *mode);
     }
     paths.commit().map_err(|e| format!("watcher attach failed: {e}"))?;
-    let stamp = catalog.as_ref().map(|(path, _)| catalog_stamp(path));
     let members = catalog
         .as_ref()
         .and_then(|(path, _)| catalog_snapshot(path).ok());
