@@ -8,7 +8,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use notify_debouncer_full::{new_debouncer_opt, Debouncer, FileIdCache, NoCache};
 
 #[derive(Default)]
 struct Registration {
@@ -61,7 +60,7 @@ const IGNORED_DIR_NAMES: &[&str] = &[
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const MAX_SPLIT_DEPTH: usize = 2;
-const POLL_INTERVAL: Duration = Duration::from_millis(300);
+const DEBOUNCE: Duration = Duration::from_millis(600);
 const CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(3);
 pub const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
 
@@ -219,8 +218,8 @@ fn depth_from_root(roots: &[PathBuf], path: &Path) -> Option<usize> {
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn attach_dir<W: Watcher, C: FileIdCache>(
-    watcher: &mut Debouncer<W, C>,
+fn attach_dir<W: Watcher>(
+    watcher: &mut W,
     roots: &[PathBuf],
     dir: &Path,
     depth: usize,
@@ -257,7 +256,7 @@ fn attach_dir<W: Watcher, C: FileIdCache>(
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn attach_git_dir<W: Watcher, C: FileIdCache>(watcher: &mut Debouncer<W, C>, root: &Path) {
+fn attach_git_dir<W: Watcher>(watcher: &mut W, root: &Path) {
     let git_dir = root.join(".git");
     if !git_dir.is_dir() {
         return;
@@ -307,13 +306,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     }
 
     let (tx, rx) = channel();
-    let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
-        Duration::from_millis(600),
-        None,
-        tx,
-        NoCache::new(),
-        notify::Config::default(),
-    )
+    let mut watcher = RecommendedWatcher::new(tx, notify::Config::default())
         .map_err(|e| format!("watcher init failed: {e}"))?;
 
     #[allow(unused_mut)]
@@ -322,17 +315,17 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     {
         // ponytail: FSEvents streams are always recursive; notify emulates
         // NonRecursive by filtering, so split watches only multiply events.
-        debouncer
+        watcher
             .watch(&repo_path, RecursiveMode::Recursive)
             .map_err(|e| format!("watcher attach failed: {e}"))?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        attach_dir(&mut debouncer, &roots, &repo_path, 0, &mut shallow);
+        attach_dir(&mut watcher, &roots, &repo_path, 0, &mut shallow);
         if shallow.is_empty() {
             return Err("watcher attach failed".into());
         }
-        attach_git_dir(&mut debouncer, &repo_path);
+        attach_git_dir(&mut watcher, &repo_path);
     }
 
     let catalog_path = crate::git::repo_common_dir(&repo_path)
@@ -352,11 +345,11 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
             let already_watched =
                 !cfg!(target_os = "macos") && roots.iter().any(|root| common == root.join(".git"));
             if !already_watched {
-                let _ = debouncer
+                let _ = watcher
                     .watch(common, RecursiveMode::NonRecursive);
             }
             if catalog.is_dir() {
-                let _ = debouncer
+                let _ = watcher
                     .watch(&catalog, RecursiveMode::Recursive);
             }
         }
@@ -364,34 +357,38 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     });
 
     std::thread::spawn(move || {
-        let mut debouncer = debouncer;
+        let mut watcher = watcher;
         let mut shallow = shallow;
         let mut members = members;
         let mut stamp = stamp;
         let mut probe_cursor = 0;
         let mut next_probe = Instant::now() + CATALOG_PROBE_INTERVAL;
+        let mut flush_at: Option<Instant> = None;
+        let mut meaningful = false;
+        let mut git_meta = false;
+        let mut catalog_changed = false;
         loop {
-            let events = match rx.recv_timeout(POLL_INTERVAL) {
-                Ok(Ok(events)) => events,
-                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => Vec::new(),
+            let wake_at = flush_at.map_or(next_probe, |at| at.min(next_probe));
+            let event = match rx.recv_timeout(wake_at.saturating_duration_since(Instant::now())) {
+                Ok(Ok(event)) => Some(event),
+                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             if *registration.stopped.lock().unwrap_or_else(|err| err.into_inner()) {
                 break;
             }
-            let mut meaningful = false;
-            let mut git_meta = false;
-            let mut catalog_changed = false;
-            for ev in &events {
-                if read_only_event(ev.kind) {
-                    continue;
+            if let Some(ev) = event.filter(|ev| !read_only_event(ev.kind)) {
+                if ev.need_rescan() {
+                    meaningful = true;
+                    git_meta = true;
+                    catalog_changed = true;
                 }
                 for p in &ev.paths {
                     if let Some((catalog_path, attach_catalog)) = &catalog {
                         if is_catalog_change(catalog_path, p, ev.kind) {
                             catalog_changed = true;
                             if *attach_catalog && p == catalog_path && catalog_path.is_dir() {
-                                let _ = debouncer
+                                let _ = watcher
                                     .watch(catalog_path, RecursiveMode::Recursive);
                             }
                         }
@@ -420,7 +417,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                     let Some(depth) = depth_from_root(&roots, p) else {
                         continue;
                     };
-                    attach_dir(&mut debouncer, &roots, p, depth, &mut shallow);
+                    attach_dir(&mut watcher, &roots, p, depth, &mut shallow);
                 }
             }
             // Recover coalesced events without spawning Git or notifying the
@@ -433,7 +430,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                     if next != stamp {
                         catalog_changed = true;
                         if *attach_catalog && stamp == Some(Ok(None)) && path.is_dir() {
-                            let _ = debouncer.watch(path, RecursiveMode::Recursive);
+                            let _ = watcher.watch(path, RecursiveMode::Recursive);
                         }
                     }
                     if !catalog_changed {
@@ -444,6 +441,14 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                     stamp = next;
                 }
             }
+            let now = Instant::now();
+            if meaningful || git_meta || catalog_changed {
+                flush_at.get_or_insert(now + DEBOUNCE);
+            }
+            if flush_at.is_none_or(|at| now < at) {
+                continue;
+            }
+            flush_at = None;
             let notify_catalog = if let Some((path, _)) = catalog.as_ref().filter(|_| catalog_changed) {
                 // One filesystem burst can arrive as multiple debounced batches.
                 // Check membership, moves and lock changes once per relevant batch.
@@ -454,6 +459,9 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
             } else {
                 false
             };
+            catalog_changed = false;
+            let meaningful = std::mem::take(&mut meaningful);
+            let git_meta = std::mem::take(&mut git_meta);
             if !notify_catalog && !meaningful && !git_meta {
                 continue;
             }
@@ -494,6 +502,49 @@ pub(crate) fn unwatch_repo_inner(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batches_a_burst_into_one_event_and_goes_quiet_after_unwatch() {
+        struct Capture(Mutex<Vec<(String, serde_json::Value)>>);
+        impl crate::sink::EventSink for Capture {
+            fn emit(&self, name: &str, payload: serde_json::Value) {
+                self.0.lock().unwrap().push((name.to_owned(), payload));
+            }
+        }
+        let capture = Arc::new(Capture(Mutex::new(Vec::new())));
+        crate::sink::set_sink(capture.clone());
+        let root = std::env::temp_dir().join(format!("l8git-watch-batch-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let key = root.to_string_lossy().into_owned();
+        let changes = || {
+            capture.0.lock().unwrap().iter()
+                .filter(|(name, payload)| name == "repo-changed" && payload.as_str() == Some(key.as_str()))
+                .count()
+        };
+        watch_repo_inner(key.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        while changes() == 0 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(started.elapsed() >= DEBOUNCE);
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(changes(), 1);
+        unwatch_repo_inner(key.clone()).unwrap();
+        std::fs::write(root.join("c.txt"), "c").unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        assert_eq!(changes(), 1);
+    }
 
     #[test]
     fn catalog_probe_checks_later_registrations_without_a_directory_change() {
