@@ -57,7 +57,8 @@ const SCAN_TTL: Duration = Duration::from_secs(60);
 const RESULT_TTL: Duration = Duration::from_secs(30);
 const SCAN_CACHE_BYTES: usize = 64 << 20;
 
-type Scans = HashMap<String, (Instant, Arc<String>)>;
+type Scans = HashMap<String, (Instant, Instant, Arc<String>)>;
+type Gate = Mutex<Option<Arc<String>>>;
 type SearchCache = HashMap<String, (Instant, Vec<CommitSearchResult>)>;
 
 fn scans() -> &'static Mutex<Scans> {
@@ -71,11 +72,11 @@ fn results() -> &'static Mutex<SearchCache> {
 }
 
 fn prune_scans(scans: &mut Scans) {
-    scans.retain(|_, (used, _)| used.elapsed() < SCAN_TTL);
-    while scans.values().map(|(_, out)| out.len()).sum::<usize>() > SCAN_CACHE_BYTES {
+    scans.retain(|_, (created, _, _)| created.elapsed() < SCAN_TTL);
+    while scans.values().map(|(_, _, out)| out.len()).sum::<usize>() > SCAN_CACHE_BYTES {
         let Some(oldest) = scans
             .iter()
-            .min_by_key(|(_, (used, _))| *used)
+            .min_by_key(|(_, (_, used, _))| *used)
             .map(|(key, _)| key.clone())
         else {
             break;
@@ -108,7 +109,7 @@ fn release_caches_when_idle() {
 }
 
 fn repo_state(git: &dyn Fn(&[&str]) -> Result<String, String>, hide_t3: bool) -> u64 {
-    let refs = git(&["show-ref"]).unwrap_or_default();
+    let refs = git(&["show-ref", "--head"]).unwrap_or_default();
     let worktrees = git(&["worktree", "list", "--porcelain"]).unwrap_or_default();
     let mut hasher = DefaultHasher::new();
     refs.lines()
@@ -122,11 +123,11 @@ fn cached_scan(
     key: &str,
     scan: impl FnOnce() -> Result<(String, bool), String>,
 ) -> Result<Arc<String>, String> {
-    static GATES: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
+    static GATES: OnceLock<Mutex<HashMap<String, Weak<Gate>>>> = OnceLock::new();
     let lookup = || {
         let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
         prune_scans(&mut scans);
-        scans.get_mut(key).map(|(used, out)| {
+        scans.get_mut(key).map(|(_, used, out)| {
             *used = Instant::now();
             out.clone()
         })
@@ -143,21 +144,24 @@ fn cached_scan(
         match gates.get(key).and_then(Weak::upgrade) {
             Some(gate) => gate,
             None => {
-                let gate = Arc::new(Mutex::new(()));
+                let gate = Arc::new(Mutex::new(None));
                 gates.insert(key.to_string(), Arc::downgrade(&gate));
                 gate
             }
         }
     };
-    let _running = gate.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(out) = lookup() {
+    let mut shared = gate.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(out) = shared.clone().or_else(lookup) {
         return Ok(out);
     }
-    let (out, cacheable) = scan()?;
+    let (mut out, cacheable) = scan()?;
+    out.shrink_to_fit();
     let out = Arc::new(out);
+    *shared = Some(out.clone());
     if cacheable && out.len() <= SCAN_CACHE_BYTES {
         let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
-        scans.insert(key.to_string(), (Instant::now(), out.clone()));
+        let now = Instant::now();
+        scans.insert(key.to_string(), (now, now, out.clone()));
         prune_scans(&mut scans);
         drop(scans);
         release_caches_when_idle();
@@ -319,6 +323,29 @@ mod tests {
         assert!(cached_scan(&failed, || Err("boom".to_string())).is_err());
         assert_eq!(*cached_scan(&failed, || scan("e", true)).unwrap(), "e");
         assert_eq!(runs.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn waiters_share_a_scan_that_is_not_cached() {
+        let runs = AtomicUsize::new(0);
+        let key = format!("scan-shared-{}", std::process::id());
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                cached_scan(&key, || {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    Ok(("first".to_string(), false))
+                })
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let second = cached_scan(&key, || {
+                runs.fetch_add(1, Ordering::SeqCst);
+                Ok(("second".to_string(), false))
+            });
+            assert_eq!(*first.join().unwrap().unwrap(), "first");
+            assert_eq!(*second.unwrap(), "first");
+        });
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 
     #[test]
