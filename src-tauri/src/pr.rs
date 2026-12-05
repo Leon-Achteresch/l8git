@@ -491,11 +491,14 @@ fn is_hub_path(path: &str) -> bool {
     path.starts_with(HUB_PATH_PREFIX)
 }
 
-fn credential(h: &RemoteHandle) -> Result<HttpsCredential, String> {
-    match &h.account {
-        Some(login) => crate::hub::credential(&h.host, login),
-        None => read_https_credential(&h.host),
-    }
+async fn credential(h: &RemoteHandle) -> Result<HttpsCredential, String> {
+    let (host, account) = (h.host.clone(), h.account.clone());
+    tokio::task::spawn_blocking(move || match account {
+        Some(login) => crate::hub::credential(&host, &login),
+        None => read_https_credential(&host),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub const PROVIDER_UNKNOWN_CODE: &str = "__PROVIDER_UNKNOWN__";
@@ -906,7 +909,7 @@ pub async fn pr_create(
         return Err(coded!(PrHeadBaseSame));
     }
 
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => {
@@ -1061,7 +1064,7 @@ pub async fn resolve_repo_commit_avatars(
         Ok(h) => h,
         Err(_) => return Ok(cached),
     };
-    let cred = match credential(&remote) {
+    let cred = match credential(&remote).await {
         Ok(c) => c,
         Err(_) => return Ok(cached),
     };
@@ -1142,7 +1145,7 @@ fn origin_head_ref(repo: &PathBuf) -> Option<String> {
 
 async fn fetch_default_branch(p: &PathBuf) -> Option<String> {
     let h = parse_origin_url(p).ok()?;
-    let cred = credential(&h).ok()?;
+    let cred = credential(&h).await.ok()?;
     let client = http_client().ok()?;
     let value = match h.provider {
         Provider::GitHub | Provider::Gitea => {
@@ -1241,14 +1244,14 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
 pub async fn pr_list_page(path: String, page: u64, history: bool) -> Result<PullRequestPage, String> {
     if page == 0 || page > 1_000_000 { return Err("Invalid page".into()); }
     let h = parse_origin_url(&repo_path(&path))?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     list_page(&http_client()?, &cred, &h, page, history).await
 }
 
 #[tauri::command]
 pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let h = parse_origin_url(&repo_path(&path))?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let mut out = Vec::new();
     let mut page = 1;
@@ -1267,7 +1270,7 @@ pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
 pub async fn pr_detail(path: String, number: u64) -> Result<PullRequestDetail, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_detail(&client, &cred, &h, number).await,
@@ -1281,7 +1284,7 @@ pub async fn pr_detail(path: String, number: u64) -> Result<PullRequestDetail, S
 pub async fn pr_commits(path: String, number: u64) -> Result<Vec<PrCommit>, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_commits(&client, &cred, &h, number).await,
@@ -1295,7 +1298,7 @@ pub async fn pr_commits(path: String, number: u64) -> Result<Vec<PrCommit>, Stri
 pub async fn pr_files(path: String, number: u64) -> Result<Vec<PrFile>, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_files(&client, &cred, &h, number).await,
@@ -1324,7 +1327,7 @@ pub async fn pr_file_patch(
         if !matches!(h.provider, Provider::GitHub | Provider::Gitea) {
             return Err("Pinned PR patch reads currently require GitHub or Gitea comparison revisions".into());
         }
-        let cred = credential(&h)?;
+        let cred = credential(&h).await?;
         let client = http_client()?;
         let url = github_repo_api_url(&h, &format!("pulls/{number}"));
         return guards::with_pinned_patch(&expected,
@@ -1332,7 +1335,7 @@ pub async fn pr_file_patch(
             || gh_file_patch(&client, &cred, &h, number, &file),
         ).await;
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => {
@@ -1348,7 +1351,7 @@ pub async fn pr_file_patch(
 pub async fn pr_conversation(path: String, number: u64) -> Result<PrConversation, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_conversation(&client, &cred, &h, number).await,
@@ -1362,7 +1365,7 @@ pub async fn pr_conversation(path: String, number: u64) -> Result<PrConversation
 pub async fn pr_checks(path: String, number: u64) -> Result<Vec<PrCheck>, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub => {
@@ -1386,7 +1389,7 @@ pub async fn repo_commit_checks(path: String) -> Result<RepoCommitChecks, String
         return Err(coded!(PathNotFolder));
     }
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let head_sha = if is_hub_path(&path) {
         // No clone in the hub: use the default branch tip.
@@ -1488,7 +1491,7 @@ pub async fn pr_add_comment(
 ) -> Result<(), String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let reply = in_reply_to.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let anchor = match (file_path.as_deref(), line) {
@@ -1622,7 +1625,7 @@ pub async fn pr_submit_review(
 ) -> Result<(), String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let ev = event.to_uppercase();
     let drafts = comments.unwrap_or_default();
@@ -1756,7 +1759,7 @@ pub async fn pr_merge(
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
     let expected_head_sha = guards::merge_precondition(h.provider, expected_head_sha.as_deref())?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let delete_source = delete_source_branch.unwrap_or(false);
     match h.provider {
@@ -1869,7 +1872,7 @@ pub async fn pr_checkout(path: String, number: u64) -> Result<PrCheckoutResult, 
         ),
         Provider::Bitbucket => {
             let client = http_client()?;
-            let cred = credential(&h)?;
+            let cred = credential(&h).await?;
             let detail = bb_detail(&client, &cred, &h, number).await?;
             let src = detail.base.source_branch.clone();
             if src.is_empty() {
@@ -1967,7 +1970,7 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::WorkflowRuns));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, "actions/runs?per_page=30");
     let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
@@ -2027,7 +2030,7 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::WorkflowJobs));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/jobs?per_page=100"));
     let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
@@ -2093,7 +2096,7 @@ pub async fn rerun_workflow(path: String, run_id: u64) -> Result<(), String> {
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::Rerun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/rerun"));
     let res =
@@ -2116,7 +2119,7 @@ pub async fn cancel_workflow(path: String, run_id: u64) -> Result<(), String> {
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::CancelRun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/cancel"));
     let res = github_request(&client, &cred, reqwest::Method::POST, &url, None).await?;
@@ -2143,7 +2146,7 @@ pub async fn pr_rerun_check(path: String, check_run_id: String) -> Result<(), St
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::CheckRunRerun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("check-runs/{check_run_id}/rerequest"));
     let res =
@@ -2167,7 +2170,7 @@ pub async fn pr_rerun_check_suite(path: String, suite_id: String) -> Result<(), 
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::CheckSuiteRerun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("check-suites/{suite_id}/rerequest"));
     let res =
@@ -2212,7 +2215,7 @@ pub async fn pr_check_annotations(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::Annotations));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let mut out = Vec::new();
     for page in 1..=10u32 {
@@ -2278,7 +2281,7 @@ pub async fn pr_branch_protection(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::BranchProtection));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let enc_branch = encode_uri_component(&branch);
     let url = github_repo_api_url(&h, &format!("branches/{enc_branch}/protection"));
@@ -2356,7 +2359,7 @@ pub async fn pr_set_auto_merge(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::AutoMerge));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let gql_url = github_graphql_endpoint(&h.host);
 
@@ -2499,7 +2502,7 @@ pub async fn pr_review_threads(path: String, number: u64) -> Result<Vec<GhReview
     if h.provider != Provider::GitHub {
         return Ok(Vec::new());
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let body = json!({
         "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 100) { nodes { databaseId } } } } } } }",
@@ -2520,7 +2523,7 @@ pub async fn pr_resolve_thread(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::ResolveThreads));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let query = if resolved {
         "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id isResolved } } }"

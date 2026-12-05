@@ -87,6 +87,13 @@ pub struct HttpsCredential {
     pub password: String,
 }
 
+pub async fn https_credential(host: &str) -> Result<HttpsCredential, String> {
+    let host = host.to_string();
+    tokio::task::spawn_blocking(move || read_https_credential(&host))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 pub fn read_https_credential(host: &str) -> Result<HttpsCredential, String> {
     let h = host.trim();
     if h.is_empty() {
