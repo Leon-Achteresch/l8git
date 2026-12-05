@@ -365,6 +365,7 @@ mod remote_ops;
 pub use remote_ops::*;
 mod tags;
 pub use tags::*;
+mod commit_graph;
 mod repo_log;
 pub use repo_log::*;
 mod remotes;
