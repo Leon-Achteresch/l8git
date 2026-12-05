@@ -3,6 +3,8 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useInboxPaths } from '@/components/inbox/use-inbox-paths';
 import { useInboxStore, INBOX_REFRESH_INTERVAL_MS } from './inbox-store';
 
+const FOCUS_STALE_MS = 60_000;
+
 /** One poller for all routes, including while the native app is in the background. */
 export function useInboxRefresh() {
   const paths = useInboxPaths();
@@ -29,9 +31,13 @@ export function useInboxRefresh() {
       }
     };
     const wake = () => { if (document.hidden) return; clearTimeout(timer); void tick(); };
+    const refocus = () => {
+      const last = useInboxStore.getState().lastLoadedAt;
+      if (last === null || Date.now() - last >= FOCUS_STALE_MS) wake();
+    };
     timer = setTimeout(tick, 1500);
     window.addEventListener('online', wake);
-    document.addEventListener('visibilitychange', wake);
-    return () => { disposed = true; clearTimeout(timer); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', wake); };
+    document.addEventListener('visibilitychange', refocus);
+    return () => { disposed = true; clearTimeout(timer); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', refocus); };
   }, [paths]);
 }

@@ -25,6 +25,8 @@ export function useRepoStatusPoll() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unlistenFns: (() => void)[] = [];
     let gitDirty = false;
+    let worktreeDirty = false;
+    let watching = false;
 
     const pollIntervalMs = () =>
       document.visibilityState === "visible"
@@ -77,7 +79,7 @@ export function useRepoStatusPoll() {
 
     // Attach the native file-system watcher; on change events we reload
     // status immediately instead of waiting for the next fallback tick.
-    invoke("watch_repo", { path: activePath }).catch(() => {
+    invoke("watch_repo", { path: activePath }).then(() => { watching = true; }, () => {
       // Silently fall back to polling if the watcher cannot attach
       // (e.g. unsupported filesystem).
     });
@@ -88,7 +90,10 @@ export function useRepoStatusPoll() {
         if (event.payload !== activePath) return;
         // While hidden, the fallback timer provides bounded refreshes. The
         // visibility handler catches up immediately when the user returns.
-        if (document.visibilityState !== "visible") return;
+        if (document.visibilityState !== "visible") {
+          worktreeDirty = true;
+          return;
+        }
         void worktreeRefresh.request();
       }),
     );
@@ -107,15 +112,20 @@ export function useRepoStatusPoll() {
 
     const onVisibility = () => {
       if (cancelled) return;
-      if (timer != null) clearTimeout(timer);
-      if (document.visibilityState === "visible") {
-        void tick();
-        if (gitDirty) {
-          gitDirty = false;
-          void tickRepo();
-        }
+      if (document.visibilityState !== "visible") {
+        scheduleAfter(pollIntervalMs());
+        return;
       }
-      scheduleAfter(pollIntervalMs());
+      const repoChanged = gitDirty;
+      const treeChanged = worktreeDirty;
+      gitDirty = false;
+      worktreeDirty = false;
+      if (!watching) {
+        void tick();
+        scheduleAfter(pollIntervalMs());
+      }
+      if (repoChanged) void tickRepo();
+      else if (treeChanged && watching) void worktreeRefresh.request();
     };
 
     document.addEventListener("visibilitychange", onVisibility);
