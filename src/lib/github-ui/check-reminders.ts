@@ -3,7 +3,7 @@ import { useEffect } from "react";
 
 import { checkReminderReady, type ReminderCheck } from "@/lib/github-expansion/events";
 import { useGithubWorkspace, type CheckReminder } from "@/lib/github-expansion/store";
-import { hubRepoPath, useHubStore } from "@/lib/hub/store";
+import { hubRepoPath } from "@/lib/hub/paths";
 import type { HubAccount } from "@/lib/hub/types";
 import { notify } from "@/lib/notifications";
 
@@ -73,6 +73,7 @@ export function useCheckReminderPoller() {
       if (running) return;
       running = true;
       try {
+        const { useHubStore } = await import("@/lib/hub/store");
         await pollReminders((a, repo, number) => invoke<PrCheckRow[]>("pr_checks", { path: hubRepoPath(a, repo), number }), useHubStore.getState().accounts);
       } finally {
         running = false;
