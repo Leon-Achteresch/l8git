@@ -3,6 +3,9 @@ use super::{
     git_command, run_git_command, spawn_git, CommitFields, CommitSearchResult,
     COMMIT_PRETTY_FORMAT, COMMIT_TEXT_ENCODING,
 };
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use std::{collections::HashMap, path::PathBuf};
@@ -51,22 +54,84 @@ fn match_commit_record<'a>(
 
 const SEARCH_MIN_QUERY_LEN: usize = 2;
 const SCAN_TTL: Duration = Duration::from_secs(60);
-const SCAN_CACHE_ENTRIES: usize = 16;
+const RESULT_TTL: Duration = Duration::from_secs(30);
+const SCAN_CACHE_BYTES: usize = 64 << 20;
+
+type Scans = HashMap<String, (Instant, Arc<String>)>;
+type SearchCache = HashMap<String, (Instant, Vec<CommitSearchResult>)>;
+
+fn scans() -> &'static Mutex<Scans> {
+    static SCANS: OnceLock<Mutex<Scans>> = OnceLock::new();
+    SCANS.get_or_init(Default::default)
+}
+
+fn results() -> &'static Mutex<SearchCache> {
+    static RESULTS: OnceLock<Mutex<SearchCache>> = OnceLock::new();
+    RESULTS.get_or_init(Default::default)
+}
+
+fn prune_scans(scans: &mut Scans) {
+    scans.retain(|_, (used, _)| used.elapsed() < SCAN_TTL);
+    while scans.values().map(|(_, out)| out.len()).sum::<usize>() > SCAN_CACHE_BYTES {
+        let Some(oldest) = scans
+            .iter()
+            .min_by_key(|(_, (used, _))| *used)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        scans.remove(&oldest);
+    }
+}
+
+fn release_caches_when_idle() {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("l8git-search-cache".into())
+        .spawn(|| loop {
+            std::thread::sleep(SCAN_TTL);
+            let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+            let mut results = results().lock().unwrap_or_else(|e| e.into_inner());
+            prune_scans(&mut scans);
+            results.retain(|_, (at, _)| at.elapsed() < RESULT_TTL);
+            if scans.is_empty() && results.is_empty() {
+                RUNNING.store(false, Ordering::SeqCst);
+                return;
+            }
+        });
+    if spawned.is_err() {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn repo_state(git: &dyn Fn(&[&str]) -> Result<String, String>, hide_t3: bool) -> u64 {
+    let refs = git(&["show-ref"]).unwrap_or_default();
+    let worktrees = git(&["worktree", "list", "--porcelain"]).unwrap_or_default();
+    let mut hasher = DefaultHasher::new();
+    refs.lines()
+        .filter(|line| !(hide_t3 && line.contains(" refs/t3/")))
+        .for_each(|line| line.hash(&mut hasher));
+    worktrees.hash(&mut hasher);
+    hasher.finish()
+}
 
 fn cached_scan(
     key: &str,
-    scan: impl FnOnce() -> Result<String, String>,
+    scan: impl FnOnce() -> Result<(String, bool), String>,
 ) -> Result<Arc<String>, String> {
-    type Scans = HashMap<String, (Instant, Arc<String>)>;
-    static SCANS: OnceLock<Mutex<Scans>> = OnceLock::new();
     static GATES: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
-    let scans = SCANS.get_or_init(Default::default);
-    let fresh = || {
-        let mut scans = scans.lock().unwrap_or_else(|e| e.into_inner());
-        scans.retain(|_, (at, _)| at.elapsed() < SCAN_TTL);
-        scans.get(key).map(|(_, out)| out.clone())
+    let lookup = || {
+        let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+        prune_scans(&mut scans);
+        scans.get_mut(key).map(|(used, out)| {
+            *used = Instant::now();
+            out.clone()
+        })
     };
-    if let Some(out) = fresh() {
+    if let Some(out) = lookup() {
         return Ok(out);
     }
     let gate = {
@@ -85,21 +150,18 @@ fn cached_scan(
         }
     };
     let _running = gate.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(out) = fresh() {
+    if let Some(out) = lookup() {
         return Ok(out);
     }
-    let out = Arc::new(scan()?);
-    let mut scans = scans.lock().unwrap_or_else(|e| e.into_inner());
-    if scans.len() >= SCAN_CACHE_ENTRIES {
-        if let Some(oldest) = scans
-            .iter()
-            .min_by_key(|(_, (at, _))| *at)
-            .map(|(key, _)| key.clone())
-        {
-            scans.remove(&oldest);
-        }
+    let (out, cacheable) = scan()?;
+    let out = Arc::new(out);
+    if cacheable && out.len() <= SCAN_CACHE_BYTES {
+        let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+        scans.insert(key.to_string(), (Instant::now(), out.clone()));
+        prune_scans(&mut scans);
+        drop(scans);
+        release_caches_when_idle();
     }
-    scans.insert(key.to_string(), (Instant::now(), out.clone()));
     Ok(out)
 }
 const SEARCH_MAX_SCAN_LIMIT: usize = 50_000;
@@ -134,17 +196,13 @@ pub async fn repo_search_commits(
         let with_paths = search_paths.unwrap_or(true);
         let capped = limit.clamp(1, 500);
         let scan = scan_limit.map(|n| n.clamp(1, SEARCH_MAX_SCAN_LIMIT).saturating_add(skip));
-        type SearchCache = HashMap<String, (std::time::Instant, Vec<CommitSearchResult>)>;
-        static CACHE: std::sync::OnceLock<std::sync::Mutex<SearchCache>> =
-            std::sync::OnceLock::new();
         let exact_oid = is_full_oid(&needle, width);
-        let refs = git(&["show-ref"]).unwrap_or_default();
-        let head = git(&["rev-parse", "HEAD"]).unwrap_or_default();
+        let state = repo_state(&git, hide_t3);
         let cache_key =
-            format!("{path}|{width}|{refs}|{head}|{needle}|{hide_t3}|{with_paths}|{scan:?}");
-        if let Ok(cache) = CACHE.get_or_init(Default::default).lock() {
+            format!("{path}|{width}|{state}|{needle}|{hide_t3}|{with_paths}|{scan:?}");
+        if let Ok(cache) = results().lock() {
             if let Some((at, hits)) = cache.get(&cache_key) {
-                if at.elapsed().as_secs() < 30 {
+                if at.elapsed() < RESULT_TTL {
                     return Ok(hits.iter().skip(skip).take(capped).cloned().collect());
                 }
             }
@@ -169,8 +227,13 @@ pub async fn repo_search_commits(
         if names {
             search_args.push("--name-only");
         }
-        let scan_key = format!("{path}|{refs}|{head}|{hide_t3}|{names}|{scan:?}");
-        let out = cached_scan(&scan_key, || git(&search_args))?;
+        let scan_key = format!("{path}|{state}|{hide_t3}|{names}|{scan:?}");
+        let mut stable = true;
+        let out = cached_scan(&scan_key, || {
+            let out = git(&search_args)?;
+            stable = repo_state(&git, hide_t3) == state;
+            Ok((out, stable))
+        })?;
         let mut records = out.split_terminator('\0');
         let mut out_results: Vec<CommitSearchResult> = Vec::new();
         while let Some(hash) = records.next() {
@@ -214,14 +277,15 @@ pub async fn repo_search_commits(
             .take(capped)
             .cloned()
             .collect();
-        if out_results.len() <= 10_000 {
-            if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
-                cache.retain(|_, (at, _)| at.elapsed().as_secs() < 30);
+        if stable && out_results.len() <= 10_000 {
+            if let Ok(mut cache) = results().lock() {
+                cache.retain(|_, (at, _)| at.elapsed() < RESULT_TTL);
                 if cache.len() >= 8 {
                     cache.clear();
                 }
-                cache.insert(cache_key, (std::time::Instant::now(), out_results));
+                cache.insert(cache_key, (Instant::now(), out_results));
             }
+            release_caches_when_idle();
         }
         Ok(page)
     })
@@ -230,24 +294,65 @@ pub async fn repo_search_commits(
 
 #[cfg(test)]
 mod tests {
-    use super::cached_scan;
+    use super::{cached_scan, repo_state};
+    use std::path::Path;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
-    fn a_scan_is_reused_for_its_key_and_failures_are_not_cached() {
+    fn a_scan_is_reused_for_its_key_and_only_stable_scans_are_cached() {
         let runs = AtomicUsize::new(0);
-        let scan = |out: &str| {
+        let scan = |out: &str, stable: bool| {
             runs.fetch_add(1, Ordering::SeqCst);
-            Ok::<_, String>(out.to_string())
+            Ok::<_, String>((out.to_string(), stable))
         };
         let key = format!("scan-test-{}", std::process::id());
-        assert_eq!(*cached_scan(&key, || scan("a")).unwrap(), "a");
-        assert_eq!(*cached_scan(&key, || scan("b")).unwrap(), "a");
+        assert_eq!(*cached_scan(&key, || scan("a", true)).unwrap(), "a");
+        assert_eq!(*cached_scan(&key, || scan("b", true)).unwrap(), "a");
         assert_eq!(runs.load(Ordering::SeqCst), 1);
 
-        let other = format!("{key}-other");
-        assert!(cached_scan(&other, || Err("boom".to_string())).is_err());
-        assert_eq!(*cached_scan(&other, || scan("c")).unwrap(), "c");
-        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        let moved = format!("{key}-moved");
+        assert_eq!(*cached_scan(&moved, || scan("c", false)).unwrap(), "c");
+        assert_eq!(*cached_scan(&moved, || scan("d", true)).unwrap(), "d");
+
+        let failed = format!("{key}-failed");
+        assert!(cached_scan(&failed, || Err("boom".to_string())).is_err());
+        assert_eq!(*cached_scan(&failed, || scan("e", true)).unwrap(), "e");
+        assert_eq!(runs.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn repo_state_changes_with_a_commit_on_another_worktrees_detached_head() {
+        let root = std::env::temp_dir().join(format!("l8git-search-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (main, linked) = (root.join("main"), root.join("linked"));
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .map_err(|e| e.to_string())?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+                .ok_or_else(|| String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        git(&main, &["init", "-q"]).unwrap();
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "base"]).unwrap();
+        git(&main, &["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]).unwrap();
+        let state = |hide_t3| repo_state(&|args: &[&str]| git(&main, args), hide_t3);
+        let before = state(true);
+
+        git(&linked, &["commit", "-q", "--allow-empty", "-m", "detached"]).unwrap();
+        let after = state(true);
+        assert_ne!(before, after);
+
+        git(&main, &["update-ref", "refs/t3/checkpoint", "HEAD"]).unwrap();
+        assert_eq!(state(true), after);
+        assert_ne!(state(false), after);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
