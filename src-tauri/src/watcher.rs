@@ -78,6 +78,9 @@ fn is_ignored_path(roots: &[PathBuf], path: &Path) -> bool {
     let Some(rel) = relative_to_roots(roots, path) else {
         return false;
     };
+    if rel == Path::new(".git/FETCH_HEAD") {
+        return true;
+    }
     if rel.starts_with(".git/worktrees") {
         let depth = rel.components().count();
         if depth > 4 || (depth == 4 && rel.file_name() != Some(std::ffi::OsStr::new("HEAD"))) {
@@ -593,6 +596,7 @@ mod tests {
     fn ignores_git_noise_but_keeps_index_and_refs() {
         let roots = vec![PathBuf::from("/r")];
         assert!(is_ignored_path(&roots, Path::new("/r/.git/index.lock")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/FETCH_HEAD")));
         assert!(is_ignored_path(&roots, Path::new("/r/.git/objects/ab/cd")));
         assert!(is_ignored_path(&roots, Path::new("/r/node_modules/x/y.js")));
         assert!(!is_ignored_path(&roots, Path::new("/r/.git/index")));
