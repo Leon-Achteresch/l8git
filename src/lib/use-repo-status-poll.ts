@@ -40,7 +40,16 @@ export function useRepoStatusPoll() {
     });
     const tick = refresh.request;
 
-    const repoRefresh = createCoalescedRefresh(() => refreshOpenRepo(activePath));
+    const worktreeRefresh = createCoalescedRefresh(async () => {
+      await Promise.allSettled([
+        reloadLocalStatus(activePath),
+        useRepoStore.getState().rebaseState[activePath]?.in_progress ? reloadRebaseState(activePath) : null,
+      ]);
+    });
+
+    const repoRefresh = createCoalescedRefresh(async () => {
+      await Promise.allSettled([refreshOpenRepo(activePath), reloadStashes(activePath)]);
+    });
     const tickRepo = repoRefresh.request;
 
     const track = (p: Promise<() => void>) => {
@@ -82,7 +91,7 @@ export function useRepoStatusPoll() {
         // While hidden, the fallback timer provides bounded refreshes. The
         // visibility handler catches up immediately when the user returns.
         if (document.visibilityState !== "visible") return;
-        void tick();
+        void worktreeRefresh.request();
       }),
     );
 
@@ -116,6 +125,7 @@ export function useRepoStatusPoll() {
     return () => {
       cancelled = true;
       refresh.dispose();
+      worktreeRefresh.dispose();
       repoRefresh.dispose();
       if (timer != null) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
