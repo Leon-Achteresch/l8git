@@ -28,7 +28,7 @@ export function useWorkflowRuns(scope: RepoScope, supported: boolean) {
     enabled: enabled && supported,
     staleTime: 20_000,
     refetchInterval: (query) => (anyActive(query.state.data) ? ACTIVE_POLL_MS : false),
-    refetchOnWindowFocus: (query) => anyActive(query.state.data),
+    refetchOnWindowFocus: true,
     queryFn: () => invoke<WorkflowRun[]>('list_workflow_runs', { path: repoPath }),
   });
 }

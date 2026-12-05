@@ -45,6 +45,7 @@ describe('wireHostInvalidation', () => {
 
     hostEvents.get('repo-changed')?.('/repo');
     expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ['host', '/repo'] }, { cancelRefetch: true });
 
     setAppState('background');
     hostEvents.get('repo-changed')?.('/repo');
@@ -54,8 +55,8 @@ describe('wireHostInvalidation', () => {
 
     setAppState('active');
     expect(invalidate).toHaveBeenCalledTimes(3);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['host', '/repo'] });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['host', '/other'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['host', '/repo'] }, { cancelRefetch: false });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['host', '/other'] }, { cancelRefetch: false });
 
     off();
     expect(appState.listeners.size).toBe(0);
