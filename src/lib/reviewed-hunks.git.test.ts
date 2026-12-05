@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -12,8 +12,8 @@ for (const newline of ['\n', '\r\n']) {
   it.each(['stage', 'unstage', 'discard'] as const)(`applies two selected hunks in one %s batch while preserving the remaining ${newline === '\n' ? 'LF' : 'CRLF'} edit`, action => {
     const path = mkdtempSync(join(tmpdir(), 'l8git-reviewed-batch-')); scratch.push(path);
     const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args], { encoding: 'utf8' });
-    git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.com');
-    git('config', 'commit.gpgsign', 'false'); git('config', 'core.autocrlf', 'false');
+    git('init', '-q', '-b', 'main');
+    appendFileSync(join(path, '.git', 'config'), '[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n[maintenance]\n\tauto = false\n');
     const original = Array.from({ length: 60 }, (_, index) => `line ${index}`);
     const working = [...original]; for (const index of [8, 28, 48]) working[index] = `changed ${index}`;
     const content = (lines: string[]) => `${lines.join(newline)}${newline}`;

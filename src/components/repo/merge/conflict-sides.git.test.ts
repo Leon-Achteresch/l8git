@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -43,7 +43,7 @@ function conflict(mode: "merge" | "rebase") {
     encoding: "utf8", env,
   });
   git("init", "-q", "-b", "main");
-  for (const [key, value] of Object.entries({ "user.name": "Test", "user.email": "test@example.com", "commit.gpgsign": "false", "core.autocrlf": "false", "merge.conflictstyle": "merge" })) git("config", key, value);
+  appendFileSync(join(path, ".git", "config"), "[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n[merge]\n\tconflictstyle = merge\n[maintenance]\n\tauto = false\n");
   const commit = (file: string, text: string, subject: string) => {
     writeFileSync(join(path, file), text);
     git("add", "--", file);

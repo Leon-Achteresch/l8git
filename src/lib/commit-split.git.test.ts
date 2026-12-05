@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, lstatSync, existsSync, chmodSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync, readFileSync, lstatSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
@@ -20,9 +20,7 @@ function splitRepo(original: string) {
   scratchRepos.push(path);
   const run = (...args: string[]) => execFileSync("git", ["-C", path, ...args], { encoding: "utf8" });
   run("init", "-q", "-b", "main");
-  run("config", "user.email", "scratch@example.com");
-  run("config", "user.name", "Scratch");
-  run("config", "commit.gpgsign", "false");
+  appendFileSync(join(path, ".git", "config"), "[user]\n\temail = scratch@example.com\n\tname = Scratch\n[commit]\n\tgpgsign = false\n[maintenance]\n\tauto = false\n");
   writeFileSync(join(path, "selected.txt"), original);
   run("add", "--", ".");
   run("commit", "-qm", "base");
