@@ -931,13 +931,18 @@ pub fn agent_session_claim(session_id: String) -> serde_json::Value {
     serde_json::json!({ "owner": 0, "readOnly": false })
 }
 
-#[tauri::command(async)]
-pub fn agent_transport_close(
-    state: tauri::State<AgentTransportState>,
+#[tauri::command]
+pub async fn agent_transport_close(
+    state: tauri::State<'_, AgentTransportState>,
     id: u32,
     session_id: String,
 ) -> Result<(), String> {
-    agent_transport_close_inner(&state, id, session_id)
+    let Some(transport) = take_transport(&state, id, session_id)? else {
+        return Ok(());
+    };
+    tokio::task::spawn_blocking(move || stop_transport(id, &transport))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn agent_transport_close_inner(
@@ -945,40 +950,57 @@ pub(crate) fn agent_transport_close_inner(
     id: u32,
     session_id: String,
 ) -> Result<(), String> {
+    if let Some(transport) = take_transport(state, id, session_id)? {
+        stop_transport(id, &transport);
+    }
+    Ok(())
+}
+
+fn take_transport(
+    state: &AgentTransportState,
+    id: u32,
+    session_id: String,
+) -> Result<Option<Arc<AgentTransport>>, String> {
     let mut sessions = state.sessions.write().unwrap();
     if let Some(transport) = sessions.get(&id) {
         if transport.session_id != session_id {
             return Err(coded!(AgentSessionMismatch));
         }
     }
-    if let Some(transport) = sessions.remove(&id) {
-        let session_id = transport.session_id.clone();
-        drop(sessions);
-        transport.stop();
-        log::info!("agent transport closed id={id} session={session_id}");
-    }
-    Ok(())
+    Ok(sessions.remove(&id))
 }
 
-#[tauri::command(async)]
-pub fn agent_transport_close_all(
-    state: tauri::State<AgentTransportState>,
+fn stop_transport(id: u32, transport: &AgentTransport) {
+    transport.stop();
+    log::info!(
+        "agent transport closed id={id} session={}",
+        transport.session_id
+    );
+}
+
+#[tauri::command]
+pub async fn agent_transport_close_all(
+    state: tauri::State<'_, AgentTransportState>,
 ) -> Result<usize, String> {
-    agent_transport_close_all_inner(&state)
+    let sessions = drain_transports(&state);
+    let count = sessions.len();
+    tokio::task::spawn_blocking(move || sessions.iter().for_each(|session| session.stop()))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(count)
 }
 
 pub(crate) fn agent_transport_close_all_inner(
     state: &AgentTransportState,
 ) -> Result<usize, String> {
-    let sessions: Vec<Arc<AgentTransport>> = {
-        let mut guard = state.sessions.write().unwrap();
-        guard.drain().map(|(_, session)| session).collect()
-    };
-    let count = sessions.len();
-    for session in sessions {
-        session.stop();
-    }
-    Ok(count)
+    let sessions = drain_transports(state);
+    sessions.iter().for_each(|session| session.stop());
+    Ok(sessions.len())
+}
+
+fn drain_transports(state: &AgentTransportState) -> Vec<Arc<AgentTransport>> {
+    let mut guard = state.sessions.write().unwrap();
+    guard.drain().map(|(_, session)| session).collect()
 }
 
 const OPENCODE_ALLOWED_COMMANDS: [&str; 4] = ["mcp", "agent", "models", "stats"];

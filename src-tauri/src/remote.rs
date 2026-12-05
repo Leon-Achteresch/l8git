@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 const DEFAULT_PORT: u16 = 8484;
 
 static CHILD: Lazy<Mutex<Option<Child>>> = Lazy::new(|| Mutex::new(None));
+static START: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,8 +123,15 @@ pub fn remote_set_config(port: u16) -> Result<RemoteStatus, String> {
     Ok(remote_status())
 }
 
-#[tauri::command(async)]
-pub fn remote_start() -> Result<RemoteStatus, String> {
+#[tauri::command]
+pub async fn remote_start() -> Result<RemoteStatus, String> {
+    tokio::task::spawn_blocking(start_server)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn start_server() -> Result<RemoteStatus, String> {
+    let _starting = START.lock().unwrap_or_else(|e| e.into_inner());
     let config = load();
     let port = config.port.unwrap_or(DEFAULT_PORT);
     if listening(port) {
