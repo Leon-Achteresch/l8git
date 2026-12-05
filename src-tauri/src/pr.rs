@@ -401,7 +401,7 @@ fn remote_config(path: &PathBuf) -> RemoteConfig {
             return config.clone();
         }
     }
-    let raw = run_git(path, &["config", "-z", "--get-regexp", r"^(remote\.origin\.url|l8git\.provider)$"]);
+    let raw = run_git(path, &["config", "-z", "--list"]);
     let mut config = RemoteConfig::default();
     for (key, value) in raw.as_deref().unwrap_or_default().split('\0').filter_map(|entry| entry.split_once('\n')) {
         match key {
