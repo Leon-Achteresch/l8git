@@ -338,13 +338,46 @@ pub fn provider_capabilities(provider: Provider, host: &str) -> ProviderCapabili
     }
 }
 
+fn git_config_file(repo: &std::path::Path) -> Option<PathBuf> {
+    let dot_git = repo.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git.join("config"));
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir = repo.join(text.strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(gitdir.join("commondir"))
+        .map(|dir| gitdir.join(dir.trim()))
+        .unwrap_or(gitdir);
+    Some(common.join("config"))
+}
+
+type ConfigStamp = (std::time::SystemTime, u64);
+type OriginCache = Mutex<HashMap<PathBuf, (ConfigStamp, Option<String>)>>;
+
+fn origin_url(path: &PathBuf) -> Option<String> {
+    static CACHE: OnceLock<OriginCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let stamp = git_config_file(path)
+        .and_then(|file| std::fs::metadata(file).ok())
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    if let Some(stamp) = stamp {
+        let cache = cache.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((_, url)) = cache.get(path).filter(|(seen, _)| *seen == stamp) {
+            return url.clone();
+        }
+    }
+    let url = run_git(path, &["config", "--get", "remote.origin.url"]).ok().map(|raw| raw.trim().to_string());
+    if let Some(stamp) = stamp {
+        cache.lock().unwrap_or_else(|err| err.into_inner()).insert(path.clone(), (stamp, url.clone()));
+    }
+    url
+}
+
 pub fn parse_origin_url(path: &PathBuf) -> Result<RemoteHandle, String> {
     if let Some(spec) = path.to_str().and_then(|p| p.strip_prefix(HUB_PATH_PREFIX)) {
         return crate::hub::remote_handle(spec);
     }
-    let raw = run_git(path, &["config", "--get", "remote.origin.url"])
-        .map_err(|_| coded!(GitNoOrigin))?;
-    let url = raw.trim().to_string();
+    let url = origin_url(path).ok_or_else(|| coded!(GitNoOrigin))?;
     if url.is_empty() {
         return Err(coded!(GitNoOrigin));
     }
@@ -2518,4 +2551,39 @@ pub fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, St
         return Err(unsupported_provider_err(&h.host));
     }
     Ok(provider_capabilities(h.provider, &h.host))
+}
+
+#[cfg(test)]
+mod origin_url_tests {
+    use super::*;
+
+    #[test]
+    fn origin_url_follows_config_changes_in_main_and_linked_checkouts() {
+        let root = std::env::temp_dir().join(format!("l8git-origin-url-{}", std::process::id()));
+        let main = root.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let git = |args: &[&str]| {
+            let out = crate::cmd::git_command().arg("-C").arg(&main).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        assert_eq!(origin_url(&main), None);
+        git(&["remote", "add", "origin", "https://github.com/a/one.git"]);
+        assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/one.git"));
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        let linked = root.join("linked");
+        git(&["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
+        assert_eq!(git_config_file(&linked).map(|file| file.canonicalize().unwrap()), Some(main.join(".git/config").canonicalize().unwrap()));
+        assert_eq!(origin_url(&linked).as_deref(), Some("https://github.com/a/one.git"));
+        git(&["remote", "set-url", "origin", "https://github.com/a/second.git"]);
+        assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/second.git"));
+        assert_eq!(origin_url(&linked).as_deref(), Some("https://github.com/a/second.git"));
+    }
 }
