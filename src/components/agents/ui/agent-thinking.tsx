@@ -6,6 +6,22 @@ import { cn } from "@/lib/utils";
 
 const DOTS = [0, 1, 2, 3].flatMap(x => [0, 1, 2].map(y => [x, y] as const));
 
+function Seconds({ value }: { value: number }) {
+  return <span aria-hidden className="tabular-nums">{value.toFixed(1)}s</span>;
+}
+
+function ElapsedSeconds() {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    const start = Date.now();
+    const id = setInterval(() => setElapsed((Date.now() - start) / 1000), 100);
+    return () => clearInterval(id);
+  }, []);
+
+  return <Seconds value={elapsed} />;
+}
+
 export function AgentThinking({
   label = "Thinking",
   seconds,
@@ -16,16 +32,6 @@ export function AgentThinking({
   className?: string;
 }) {
   const reduce = useReducedMotion();
-  const [elapsed, setElapsed] = useState(0);
-
-  useEffect(() => {
-    if (seconds !== undefined) return;
-    const start = Date.now();
-    const id = setInterval(() => setElapsed((Date.now() - start) / 1000), 100);
-    return () => clearInterval(id);
-  }, [seconds]);
-
-  const value = seconds ?? elapsed;
 
   return (
     <span
@@ -52,7 +58,7 @@ export function AgentThinking({
       >
         {label}
       </m.span>
-      <span aria-hidden className="tabular-nums">{value.toFixed(1)}s</span>
+      {seconds === undefined ? <ElapsedSeconds /> : <Seconds value={seconds} />}
     </span>
   );
 }
