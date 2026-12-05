@@ -148,7 +148,9 @@ export const useConnections = create<ConnectionsState>((set, get) => {
       hostId,
       setTimeout(() => {
         retryTimers.delete(hostId);
-        void get().connect(hostId);
+        if (appIsActive()) {
+          void get().connect(hostId);
+        }
       }, delay)
     );
   };

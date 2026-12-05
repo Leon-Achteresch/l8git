@@ -157,6 +157,21 @@ describe('connect', () => {
     void second.catch(() => undefined);
   });
 
+  it('waits for the app to return before retrying in the background', async () => {
+    const { AppState } = await import('react-native');
+    void useConnections.getState().connect(HOST_ID).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    const attempts = sockets.length;
+    AppState.currentState = 'background';
+    try {
+      sockets[attempts - 1].onclose?.({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sockets).toHaveLength(attempts);
+    } finally {
+      AppState.currentState = 'active';
+    }
+  });
+
   it('starts a new attempt once the previous one was cancelled', async () => {
     void useConnections.getState().connect(HOST_ID).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(0);
