@@ -399,7 +399,21 @@ fn text_from_content(content: &Value) -> Option<String> {
     Some(text.trim().to_string()).filter(|value| !value.is_empty())
 }
 
+const TRANSCRIPT_RESULT_KEYS: [&str; 6] =
+    ["structuredPatch", "usage", "interrupted", "stdout", "stderr", "returnCode"];
+
 fn sanitize_entry(mut entry: Value) -> Value {
+    if let Some(object) = entry.as_object_mut() {
+        match object.get_mut("toolUseResult") {
+            Some(Value::Object(result)) => {
+                result.retain(|key, _| TRANSCRIPT_RESULT_KEYS.contains(&key.as_str()))
+            }
+            Some(_) => {
+                object.remove("toolUseResult");
+            }
+            None => {}
+        }
+    }
     if let Some(content) = entry
         .get_mut("message")
         .and_then(|message| message.get_mut("content"))
@@ -1889,6 +1903,18 @@ mod tests {
         assert_eq!(summary.preview.chars().count(), PREVIEW_CHARS);
         assert_eq!(summary.title.chars().count(), 80);
         fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn transcript_entries_keep_only_the_tool_result_fields_the_ui_reads() {
+        let entry = sanitize_entry(serde_json::json!({
+            "type": "user",
+            "toolUseResult": {"stdout": "ok", "returnCode": 0, "originalFile": "big", "file": {"content": "big"}}
+        }));
+        assert_eq!(entry["toolUseResult"], serde_json::json!({"stdout": "ok", "returnCode": 0}));
+        let entry = sanitize_entry(serde_json::json!({"type": "user", "toolUseResult": [{"type": "image"}]}));
+        assert!(entry.get("toolUseResult").is_none());
+        assert_eq!(entry["type"], "user");
     }
 
     #[test]
