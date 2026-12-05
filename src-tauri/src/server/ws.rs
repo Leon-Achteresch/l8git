@@ -176,7 +176,7 @@ pub async fn session(state: Arc<ServerState>, mut inbox: Inbox, wire: Wire) -> R
     if let Err(error) =
         tokio::task::spawn_blocking(move || releasing.release_resources(&owner)).await
     {
-        log::debug!("l8gitd connection {} cleanup aborted: {error}", conn.id);
+        log::warn!("l8gitd connection {} cleanup aborted: {error}", conn.id);
     }
     log::info!("l8gitd connection {} closed", conn.id);
     drop(conn);
