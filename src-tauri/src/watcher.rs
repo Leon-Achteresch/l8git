@@ -63,7 +63,7 @@ const IGNORED_DIR_NAMES: &[&str] = &[
 const MAX_SPLIT_DEPTH: usize = 2;
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
 const CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(3);
-pub(crate) const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
+pub const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
 
 fn is_ignored_dir_name(name: &str) -> bool {
     IGNORED_DIR_NAMES
@@ -79,6 +79,12 @@ fn is_ignored_path(roots: &[PathBuf], path: &Path) -> bool {
     let Some(rel) = relative_to_roots(roots, path) else {
         return false;
     };
+    if rel.starts_with(".git/worktrees") {
+        let depth = rel.components().count();
+        if depth > 4 || (depth == 4 && rel.file_name() != Some(std::ffi::OsStr::new("HEAD"))) {
+            return true;
+        }
+    }
     let mut in_git_dir = false;
     for comp in rel.components() {
         let Component::Normal(raw) = comp else {
@@ -545,6 +551,11 @@ mod tests {
             Path::new("/r/.git/refs/heads/main")
         ));
         assert!(!is_ignored_path(&roots, Path::new("/r/src/main.rs")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/index")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/index.lock")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/logs/HEAD")));
+        assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/HEAD")));
+        assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt")));
     }
 
     #[test]
