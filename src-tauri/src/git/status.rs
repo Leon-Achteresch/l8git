@@ -202,12 +202,22 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
             .unwrap_or_default()
     };
     let (out, staged_numstat, unstaged_numstat) = std::thread::scope(|scope| {
-        let staged = scope.spawn(|| numstat(&["diff", "--cached", "--numstat", "-z"]));
         let unstaged = scope.spawn(|| numstat(&["diff", "--numstat", "-z"]));
         let status = run_git(repo, &args)?;
+        let mut records = status.split_terminator('\0').peekable();
+        if include_upstream {
+            records.next_if(|record| record.starts_with("## "));
+        }
+        let any_staged = status_paths(records)
+            .any(|entry| !entry.untracked && entry.index_status != " " && entry.index_status != "?");
+        let staged = if any_staged {
+            numstat(&["diff", "--cached", "--numstat", "-z"])
+        } else {
+            HashMap::new()
+        };
         Ok::<_, String>((
             status,
-            staged.join().map_err(|_| "staged diff thread panicked")?,
+            staged,
             unstaged
                 .join()
                 .map_err(|_| "unstaged diff thread panicked")?,
