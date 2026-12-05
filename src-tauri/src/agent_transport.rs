@@ -201,7 +201,7 @@ pub struct AgentStreamEvent {
     session_id: String,
     sequence: u64,
     stream: &'static str,
-    payload: serde_json::Value,
+    payload: Box<serde_json::value::RawValue>,
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), String> {
@@ -226,14 +226,14 @@ fn encode_json_line(message: &serde_json::Value) -> Result<Vec<u8>, String> {
 fn stream_event(
     transport: &AgentTransport,
     stream: &'static str,
-    payload: serde_json::Value,
+    payload: impl Serialize,
 ) -> AgentStreamEvent {
     transport.last_activity.store(now_secs(), Ordering::Relaxed);
     AgentStreamEvent {
         session_id: transport.session_id.clone(),
         sequence: transport.sequence.fetch_add(1, Ordering::Relaxed),
         stream,
-        payload,
+        payload: serde_json::value::to_raw_value(&payload).expect("stream payload serializes"),
     }
 }
 
@@ -452,7 +452,7 @@ fn spawn_pumps(
                     }
                     Ok(FramedLine::Line(line)) => {
                         burst_count += 1;
-                        let event = match serde_json::from_str(&line) {
+                        let event = match serde_json::from_str::<&serde_json::value::RawValue>(&line) {
                             Ok(payload) => stream_event(&process, "json", payload),
                             Err(error) => stream_event(
                                 &process,
@@ -1564,7 +1564,7 @@ mod tests {
             session_id: "codex-thread:a".into(),
             sequence: 42,
             stream: "json",
-            payload: serde_json::json!({ "id": 7, "result": {} }),
+            payload: serde_json::value::to_raw_value(&serde_json::json!({ "id": 7, "result": {} })).unwrap(),
         };
         let json = serde_json::to_value(event).unwrap();
         assert_eq!(json["sessionId"], "codex-thread:a");
