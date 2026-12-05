@@ -100,12 +100,7 @@ fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
         let r = match file.read(&mut buf) {
             Ok(0) => break,
             Ok(r) => r,
-            Err(_) => {
-                return Some((
-                    false,
-                    newlines.saturating_add(u32::from(last_byte != Some(b'\n'))),
-                ))
-            }
+            Err(_) => return None,
         };
         newlines = newlines.saturating_add(memchr::memchr_iter(b'\n', &buf[..r]).count() as u32);
         last_byte = Some(buf[r - 1]);
@@ -188,7 +183,7 @@ fn status_paths<'a>(mut records: impl Iterator<Item = &'a str>) -> impl Iterator
 }
 
 type SniffStamp = (u64, Option<std::time::SystemTime>);
-type SniffCache = HashMap<String, (SniffStamp, Option<(bool, u32)>)>;
+type SniffCache = HashMap<String, (SniffStamp, (bool, u32))>;
 
 fn sniff_cache() -> &'static std::sync::Mutex<HashMap<PathBuf, SniffCache>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, SniffCache>>> =
@@ -260,12 +255,19 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
             } else if kind.is_some_and(|kind| kind.is_dir()) {
                 embedded_repo = abs.join(".git").exists();
             } else if let Some((is_binary, lines)) = meta.and_then(|meta| {
-                let stamp = (meta.len(), meta.modified().ok());
+                let settled = meta.modified().ok().filter(|mtime| {
+                    mtime
+                        .elapsed()
+                        .is_ok_and(|age| age > std::time::Duration::from_secs(2))
+                });
+                let stamp = (meta.len(), settled);
                 let result = match previous.get(&file_path) {
-                    Some((known, result)) if *known == stamp && stamp.1.is_some() => *result,
+                    Some((known, result)) if *known == stamp => Some(*result),
                     _ => sniff_untracked(&abs),
                 };
-                sniffed.insert(file_path.clone(), (stamp, result));
+                if let (Some(result), Some(_)) = (result, settled) {
+                    sniffed.insert(file_path.clone(), (stamp, result));
+                }
                 result
             }) {
                 if is_binary {

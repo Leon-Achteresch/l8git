@@ -359,6 +359,30 @@ async fn untracked_line_counts_follow_edits_between_status_reads() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn untracked_line_count_recovers_once_an_unreadable_file_becomes_readable() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = TestRepo::new("status-untracked-unreadable");
+    repo.commit("readme", "initial\n", "initial");
+    repo.write("draft.txt", "one\ntwo\n");
+    let path = std::path::Path::new(&repo.s()).join("draft.txt");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let count = |entries: serde_json::Value| {
+        find_entry(&entries, "draft.txt")["additions_unstaged"].clone()
+    };
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(count(json(&git::repo_status(repo.s()).await.unwrap())), 0);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(count(json(&git::repo_status(repo.s()).await.unwrap())), 2);
+    assert_eq!(count(json(&git::repo_status(repo.s()).await.unwrap())), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn full_status_distinguishes_paths_ending_in_a_carriage_return() {
     let repo = TestRepo::new("status-path-ending");
     repo.commit("readme", "initial\n", "initial");
