@@ -61,6 +61,7 @@ const IGNORED_DIR_NAMES: &[&str] = &[
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const MAX_SPLIT_DEPTH: usize = 2;
 const DEBOUNCE: Duration = Duration::from_millis(600);
+const IGNORE_CHECK_LIMIT: usize = 1024;
 const CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(3);
 pub const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
 
@@ -147,6 +148,59 @@ fn is_catalog_change(catalog: &Path, path: &Path, kind: EventKind) -> bool {
         2 => relative.file_name().is_some_and(|name| name == "gitdir" || name == "locked"),
         _ => false,
     }
+}
+
+fn git_rel(path: &Path) -> Option<String> {
+    let parts = path
+        .components()
+        .map(|part| match part {
+            Component::Normal(raw) => raw.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn worktree_changed(root: &Path, paths: HashSet<PathBuf>, cache: &mut HashMap<PathBuf, bool>) -> bool {
+    let mut unknown = Vec::new();
+    for path in paths {
+        match cache.get(&path) {
+            Some(true) => {}
+            Some(false) => return true,
+            None => unknown.push(path),
+        }
+    }
+    if unknown.is_empty() {
+        return false;
+    }
+    let Some(rels) = unknown.iter().map(|path| git_rel(path)).collect::<Option<Vec<_>>>() else {
+        return true;
+    };
+    let input = rels.iter().flat_map(|rel| [rel.as_bytes(), b"\0"]).flatten().copied().collect();
+    let Ok(out) = crate::git::git_with_input(
+        &root.to_path_buf(),
+        &["check-ignore", "-z", "--stdin", "--verbose", "--non-matching"],
+        input,
+    ) else {
+        return true;
+    };
+    let fields: Vec<&str> = out.split('\0').collect();
+    let ignored: HashMap<&str, bool> = fields
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|[source, _, pattern, path]| (*path, !source.is_empty() && !pattern.starts_with('!')))
+        .collect();
+    if cache.len() > 4 * IGNORE_CHECK_LIMIT {
+        cache.clear();
+    }
+    let mut changed = false;
+    for (path, rel) in unknown.into_iter().zip(&rels) {
+        let ignored = ignored.get(rel.as_str()).copied().unwrap_or(false);
+        changed |= !ignored;
+        cache.insert(path, ignored);
+    }
+    changed
 }
 
 fn catalog_stamp(catalog: &Path) -> Result<Option<SystemTime>, std::io::ErrorKind> {
@@ -370,6 +424,8 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         let mut meaningful = false;
         let mut git_meta = false;
         let mut catalog_changed = false;
+        let mut worktree_paths: HashSet<PathBuf> = HashSet::new();
+        let mut ignore_cache: HashMap<PathBuf, bool> = HashMap::new();
         loop {
             let wake_at = flush_at.map_or(next_probe, |at| at.min(next_probe));
             let event = match rx.recv_timeout(wake_at.saturating_duration_since(Instant::now())) {
@@ -396,10 +452,23 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                             }
                         }
                     }
-                    if relative_to_roots(&roots, p).is_none() || is_ignored_path(&roots, p) {
+                    let Some(rel) = relative_to_roots(&roots, p) else {
+                        continue;
+                    };
+                    if is_ignored_path(&roots, p) {
                         continue;
                     }
-                    meaningful = true;
+                    if rel.file_name().is_some_and(|name| name == ".gitignore")
+                        || rel == Path::new(".git/index")
+                        || rel == Path::new(".git/info/exclude")
+                    {
+                        ignore_cache.clear();
+                    }
+                    if rel.starts_with(".git") || worktree_paths.len() >= IGNORE_CHECK_LIMIT {
+                        meaningful = true;
+                    } else {
+                        worktree_paths.insert(rel.to_path_buf());
+                    }
                     if is_git_meta_path(&roots, p) {
                         git_meta = true;
                     }
@@ -445,7 +514,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                 }
             }
             let now = Instant::now();
-            if meaningful || git_meta || catalog_changed {
+            if meaningful || git_meta || catalog_changed || !worktree_paths.is_empty() {
                 flush_at.get_or_insert(now + DEBOUNCE);
             }
             if flush_at.is_none_or(|at| now < at) {
@@ -463,7 +532,9 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                 false
             };
             catalog_changed = false;
-            let meaningful = std::mem::take(&mut meaningful);
+            let paths = std::mem::take(&mut worktree_paths);
+            let meaningful = std::mem::take(&mut meaningful)
+                || (!paths.is_empty() && worktree_changed(&repo_path, paths, &mut ignore_cache));
             let git_meta = std::mem::take(&mut git_meta);
             if !notify_catalog && !meaningful && !git_meta {
                 continue;
@@ -525,6 +596,8 @@ mod tests {
             }
         }
         let _cleanup = Cleanup(root.clone());
+        assert!(crate::cmd::git_command().arg("-C").arg(&root).args(["init", "-q"]).output().unwrap().status.success());
+        std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
         let key = root.to_string_lossy().into_owned();
         let changes = || {
             capture.0.lock().unwrap().iter()
@@ -542,6 +615,9 @@ mod tests {
         }
         assert!(started.elapsed() >= DEBOUNCE);
         std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(changes(), 1);
+        std::fs::write(root.join("build.log"), "noise").unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
         assert_eq!(changes(), 1);
         unwatch_repo_inner(key.clone()).unwrap();
         std::fs::write(root.join("c.txt"), "c").unwrap();
@@ -611,6 +687,34 @@ mod tests {
         assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/logs/HEAD")));
         assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/HEAD")));
         assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt")));
+    }
+
+    #[test]
+    fn worktree_changes_skip_gitignored_paths_but_keep_tracked_ones() {
+        let root = std::env::temp_dir().join(format!("l8git-watch-ignore-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let git = |args: &[&str]| {
+            assert!(crate::cmd::git_command().arg("-C").arg(&root).args(args).output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join(".gitignore"), "reports/\n*.log\n!keep.log\n").unwrap();
+        std::fs::write(root.join("forced.log"), "x").unwrap();
+        git(&["add", "-f", "forced.log"]);
+        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<HashSet<_>>();
+        let mut cache = HashMap::new();
+        assert!(!worktree_changed(&root, paths(&["reports/run/a.png", "debug.log"]), &mut cache));
+        assert_eq!(cache.get(Path::new("debug.log")), Some(&true));
+        assert!(worktree_changed(&root, paths(&["forced.log"]), &mut cache));
+        assert!(worktree_changed(&root, paths(&["keep.log"]), &mut cache));
+        assert!(worktree_changed(&root, paths(&["reports/b.png", "src/main.rs"]), &mut cache));
+        assert!(!worktree_changed(&root, paths(&["debug.log"]), &mut HashMap::from([(PathBuf::from("debug.log"), true)])));
     }
 
     #[test]
