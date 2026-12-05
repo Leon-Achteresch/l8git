@@ -376,9 +376,36 @@ fn attach_git_dir<W: Watcher>(watcher: &mut W, root: &Path) {
     }
 }
 
+enum WatchJob {
+    Watch(String),
+    Unwatch(String),
+}
+
+fn watch_jobs() -> &'static std::sync::mpsc::Sender<WatchJob> {
+    static JOBS: OnceLock<std::sync::mpsc::Sender<WatchJob>> = OnceLock::new();
+    JOBS.get_or_init(|| {
+        let (tx, rx) = channel::<WatchJob>();
+        std::thread::spawn(move || {
+            for job in rx {
+                let result = match job {
+                    WatchJob::Watch(path) => watch_repo_inner(path),
+                    WatchJob::Unwatch(path) => unwatch_repo_inner(path),
+                };
+                if let Err(error) = result {
+                    log::warn!("repo watcher: {error}");
+                }
+            }
+        });
+        tx
+    })
+}
+
 #[tauri::command]
 pub fn watch_repo(path: String) -> Result<(), String> {
-    watch_repo_inner(path)
+    if path.trim().is_empty() {
+        return Err(required(Label::Path));
+    }
+    watch_jobs().send(WatchJob::Watch(path)).map_err(|err| err.to_string())
 }
 
 pub(crate) fn watch_repo_inner(path: String) -> Result<(), String> {
@@ -417,14 +444,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
 
     #[allow(unused_mut)]
     let mut shallow: HashSet<PathBuf> = HashSet::new();
-    #[cfg(target_os = "macos")]
-    {
-        // ponytail: FSEvents streams are always recursive; notify emulates
-        // NonRecursive by filtering, so split watches only multiply events.
-        watcher
-            .watch(&repo_path, RecursiveMode::Recursive)
-            .map_err(|e| format!("watcher attach failed: {e}"))?;
-    }
+    let mut extra: Vec<(PathBuf, RecursiveMode)> = Vec::new();
     #[cfg(not(target_os = "macos"))]
     {
         attach_dir(&mut watcher, &roots, &repo_path, 0, &mut shallow);
@@ -451,12 +471,10 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
             let already_watched =
                 !cfg!(target_os = "macos") && roots.iter().any(|root| common == root.join(".git"));
             if !already_watched {
-                let _ = watcher
-                    .watch(common, RecursiveMode::NonRecursive);
+                extra.push((common.to_path_buf(), RecursiveMode::NonRecursive));
             }
             if catalog.is_dir() {
-                let _ = watcher
-                    .watch(&catalog, RecursiveMode::Recursive);
+                extra.push((catalog.clone(), RecursiveMode::Recursive));
             }
         }
         (catalog, attach_catalog)
@@ -468,10 +486,21 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         }
         let raw = crate::git::run_git(&repo_path, &["rev-parse", "--absolute-git-dir"]).ok()?;
         let private = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
-        let _ = watcher.watch(&private, RecursiveMode::Recursive);
-        let _ = watcher.watch(&common.join("refs"), RecursiveMode::Recursive);
+        extra.push((private.clone(), RecursiveMode::Recursive));
+        extra.push((common.join("refs"), RecursiveMode::Recursive));
         Some(GitDirs { private: with_canonical(private), common: with_canonical(common) })
     });
+    let mut paths = watcher.paths_mut();
+    // ponytail: FSEvents streams are always recursive; notify emulates
+    // NonRecursive by filtering, so split watches only multiply events.
+    #[cfg(target_os = "macos")]
+    paths
+        .add(&repo_path, RecursiveMode::Recursive)
+        .map_err(|e| format!("watcher attach failed: {e}"))?;
+    for (path, mode) in &extra {
+        let _ = paths.add(path, *mode);
+    }
+    paths.commit().map_err(|e| format!("watcher attach failed: {e}"))?;
 
     std::thread::spawn(move || {
         let mut watcher = watcher;
@@ -638,7 +667,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
 
 #[tauri::command]
 pub fn unwatch_repo(path: String) -> Result<(), String> {
-    unwatch_repo_inner(path)
+    watch_jobs().send(WatchJob::Unwatch(path)).map_err(|err| err.to_string())
 }
 
 pub(crate) fn unwatch_repo_inner(path: String) -> Result<(), String> {
