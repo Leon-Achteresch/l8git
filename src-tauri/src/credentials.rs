@@ -1,7 +1,9 @@
 use crate::coded;
 use crate::error::{required, Label};
 use std::io::{Read, Write};
+use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,12 +11,37 @@ use serde::Serialize;
 
 use crate::cmd::git_command;
 
+const CREDENTIAL_TTL: Duration = Duration::from_secs(60);
+const FAST_POLL_WINDOW: Duration = Duration::from_secs(2);
+
+type CachedCredential = (Instant, Option<String>, String);
+
+#[derive(Default)]
+struct CredentialCache {
+    generation: u64,
+    entries: HashMap<String, CachedCredential>,
+}
+
+fn credential_cache() -> std::sync::MutexGuard<'static, CredentialCache> {
+    static CACHE: OnceLock<Mutex<CredentialCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default).lock().unwrap_or_else(|err| err.into_inner())
+}
+
+fn forget_credentials() {
+    let mut cache = credential_cache();
+    cache.entries.clear();
+    cache.generation += 1;
+}
+
 fn git_credential(
     action: &str,
     input: &str,
     forbid_interactive: bool,
     max_wait: Duration,
 ) -> Result<String, String> {
+    if action != "fill" {
+        forget_credentials();
+    }
     let mut cmd = git_command();
     if forbid_interactive {
         cmd.arg("-c")
@@ -38,7 +65,8 @@ fn git_credential(
             .map_err(|e| format!("failed to write credential input: {e}"))?;
     }
 
-    let deadline = Instant::now() + max_wait;
+    let started = Instant::now();
+    let deadline = started + max_wait;
     loop {
         if Instant::now() > deadline {
             let _ = child.kill();
@@ -70,7 +98,11 @@ fn git_credential(
                 }
                 return Ok(String::from_utf8_lossy(&stdout_buf).to_string());
             }
-            None => thread::sleep(Duration::from_millis(60)),
+            None => thread::sleep(if started.elapsed() < FAST_POLL_WINDOW {
+                Duration::from_millis(5)
+            } else {
+                Duration::from_millis(60)
+            }),
         }
     }
 }
@@ -85,8 +117,21 @@ pub fn read_https_credential(host: &str) -> Result<HttpsCredential, String> {
     if h.is_empty() {
         return Err(required(Label::Host));
     }
-    let input = format!("protocol=https\nhost={h}\n\n");
-    let out = git_credential("fill", &input, true, Duration::from_secs(25))?;
+    cached_credential(h, || {
+        git_credential("fill", &format!("protocol=https\nhost={h}\n\n"), true, Duration::from_secs(25))
+    })
+}
+
+fn cached_credential(h: &str, fill: impl FnOnce() -> Result<String, String>) -> Result<HttpsCredential, String> {
+    let generation = {
+        let mut cache = credential_cache();
+        cache.entries.retain(|_, (at, _, _)| at.elapsed() < CREDENTIAL_TTL);
+        if let Some((_, username, password)) = cache.entries.get(h) {
+            return Ok(HttpsCredential { username: username.clone(), password: password.clone() });
+        }
+        cache.generation
+    };
+    let out = fill()?;
     let mut username = None;
     let mut password = None;
     for line in out.lines() {
@@ -101,6 +146,11 @@ pub fn read_https_credential(host: &str) -> Result<HttpsCredential, String> {
         }
     }
     let password = password.ok_or_else(|| coded!(CredentialsMissing, host = h))?;
+    let mut cache = credential_cache();
+    if cache.generation == generation {
+        cache.entries.insert(h.to_string(), (Instant::now(), username.clone(), password.clone()));
+    }
+    drop(cache);
     Ok(HttpsCredential { username, password })
 }
 
@@ -199,3 +249,34 @@ pub async fn git_credential_helper() -> Option<String> {
     .await
     .unwrap_or(None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_are_reused_until_a_sign_in_or_out_clears_them() {
+        let calls = std::cell::Cell::new(0);
+        let fill = || {
+            calls.set(calls.get() + 1);
+            Ok("username=u\npassword=p\n".to_string())
+        };
+        let host = "credential-cache.invalid";
+        assert_eq!(cached_credential(host, fill).unwrap().password, "p");
+        assert_eq!(cached_credential(host, fill).unwrap().username.as_deref(), Some("u"));
+        assert_eq!(calls.get(), 1);
+        forget_credentials();
+        cached_credential(host, fill).unwrap();
+        assert_eq!(calls.get(), 2);
+        forget_credentials();
+        let raced = cached_credential(host, || {
+            forget_credentials();
+            fill()
+        });
+        assert_eq!(raced.unwrap().password, "p");
+        cached_credential(host, fill).unwrap();
+        assert_eq!(calls.get(), 4);
+        assert!(cached_credential("missing.invalid", || Ok("username=u\n".into())).is_err());
+    }
+}
+
