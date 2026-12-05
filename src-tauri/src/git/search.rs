@@ -3,6 +3,8 @@ use super::{
     git_command, run_git_command, spawn_git, CommitFields, CommitSearchResult,
     COMMIT_PRETTY_FORMAT, COMMIT_TEXT_ENCODING,
 };
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 use std::{collections::HashMap, path::PathBuf};
 
 fn is_full_oid(hash: &str, width: usize) -> bool {
@@ -48,6 +50,58 @@ fn match_commit_record<'a>(
 }
 
 const SEARCH_MIN_QUERY_LEN: usize = 2;
+const SCAN_TTL: Duration = Duration::from_secs(60);
+const SCAN_CACHE_ENTRIES: usize = 16;
+
+fn cached_scan(
+    key: &str,
+    scan: impl FnOnce() -> Result<String, String>,
+) -> Result<Arc<String>, String> {
+    type Scans = HashMap<String, (Instant, Arc<String>)>;
+    static SCANS: OnceLock<Mutex<Scans>> = OnceLock::new();
+    static GATES: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
+    let scans = SCANS.get_or_init(Default::default);
+    let fresh = || {
+        let mut scans = scans.lock().unwrap_or_else(|e| e.into_inner());
+        scans.retain(|_, (at, _)| at.elapsed() < SCAN_TTL);
+        scans.get(key).map(|(_, out)| out.clone())
+    };
+    if let Some(out) = fresh() {
+        return Ok(out);
+    }
+    let gate = {
+        let mut gates = GATES
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        gates.retain(|_, gate| gate.strong_count() > 0);
+        match gates.get(key).and_then(Weak::upgrade) {
+            Some(gate) => gate,
+            None => {
+                let gate = Arc::new(Mutex::new(()));
+                gates.insert(key.to_string(), Arc::downgrade(&gate));
+                gate
+            }
+        }
+    };
+    let _running = gate.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(out) = fresh() {
+        return Ok(out);
+    }
+    let out = Arc::new(scan()?);
+    let mut scans = scans.lock().unwrap_or_else(|e| e.into_inner());
+    if scans.len() >= SCAN_CACHE_ENTRIES {
+        if let Some(oldest) = scans
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(key, _)| key.clone())
+        {
+            scans.remove(&oldest);
+        }
+    }
+    scans.insert(key.to_string(), (Instant::now(), out.clone()));
+    Ok(out)
+}
 const SEARCH_MAX_SCAN_LIMIT: usize = 50_000;
 
 #[tauri::command]
@@ -111,10 +165,12 @@ pub async fn repo_search_commits(
             COMMIT_TEXT_ENCODING,
             COMMIT_PRETTY_FORMAT,
         ]);
-        if with_paths && !exact_oid {
+        let names = with_paths && !exact_oid;
+        if names {
             search_args.push("--name-only");
         }
-        let out = git(&search_args)?;
+        let scan_key = format!("{path}|{refs}|{head}|{hide_t3}|{names}|{scan:?}");
+        let out = cached_scan(&scan_key, || git(&search_args))?;
         let mut records = out.split_terminator('\0');
         let mut out_results: Vec<CommitSearchResult> = Vec::new();
         while let Some(hash) = records.next() {
@@ -170,4 +226,28 @@ pub async fn repo_search_commits(
         Ok(page)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cached_scan;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_scan_is_reused_for_its_key_and_failures_are_not_cached() {
+        let runs = AtomicUsize::new(0);
+        let scan = |out: &str| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, String>(out.to_string())
+        };
+        let key = format!("scan-test-{}", std::process::id());
+        assert_eq!(*cached_scan(&key, || scan("a")).unwrap(), "a");
+        assert_eq!(*cached_scan(&key, || scan("b")).unwrap(), "a");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        let other = format!("{key}-other");
+        assert!(cached_scan(&other, || Err("boom".to_string())).is_err());
+        assert_eq!(*cached_scan(&other, || scan("c")).unwrap(), "c");
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
 }
