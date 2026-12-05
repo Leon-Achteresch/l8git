@@ -172,7 +172,12 @@ pub async fn session(state: Arc<ServerState>, mut inbox: Inbox, wire: Wire) -> R
 
     #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
     drop(workspace_session);
-    conn.release_resources(&state);
+    let (releasing, owner) = (conn.clone(), state.clone());
+    if let Err(error) =
+        tokio::task::spawn_blocking(move || releasing.release_resources(&owner)).await
+    {
+        log::debug!("l8gitd connection {} cleanup aborted: {error}", conn.id);
+    }
     log::info!("l8gitd connection {} closed", conn.id);
     drop(conn);
     events.abort();
