@@ -342,6 +342,21 @@ async fn full_status_collapses_unstaged_renames_with_intent_to_add() {
     assert!(find_entry(&entries, "unrelated.txt").get("previous_path").is_none());
 }
 
+#[tokio::test]
+async fn untracked_line_counts_follow_edits_between_status_reads() {
+    let repo = TestRepo::new("status-untracked-edits");
+    repo.commit("readme", "initial\n", "initial");
+    repo.write("draft.txt", "one\ntwo\n");
+    let count = |entries: serde_json::Value| find_entry(&entries, "draft.txt")["additions_unstaged"].clone();
+    assert_eq!(count(json(&git::repo_status(repo.s()).await.unwrap())), 2);
+    assert_eq!(count(json(&git::repo_status(repo.s()).await.unwrap())), 2);
+    repo.write("draft.txt", "one\ntwo\nthree\n");
+    assert_eq!(count(json(&git::repo_status(repo.s()).await.unwrap())), 3);
+    repo.write("draft.txt", "\0binary\n");
+    let entries = json(&git::repo_status(repo.s()).await.unwrap());
+    assert_eq!(find_entry(&entries, "draft.txt")["binary"], true);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn full_status_distinguishes_paths_ending_in_a_carriage_return() {
