@@ -258,6 +258,13 @@ impl ConnectionHandle {
         }
     }
 
+    pub fn is_released(&self) -> bool {
+        self.resources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .released
+    }
+
     pub fn release_resources(&self, state: &ServerState) {
         let resources = std::mem::replace(
             &mut *self

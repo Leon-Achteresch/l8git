@@ -73,7 +73,11 @@ pub async fn dispatch(
         }
 
         "watch_repo" (path: String) => {
-            ctx.state.watch(ctx.conn.id, &path)
+            let watched = ctx.state.watch(ctx.conn.id, &path);
+            if ctx.conn.is_released() {
+                ctx.state.unwatch_connection(ctx.conn.id);
+            }
+            watched
         }
 
         "unwatch_repo" (path: String) => {
@@ -191,6 +195,21 @@ mod tests {
         assert_eq!(c.state.watched(), vec![path.clone()]);
         assert_eq!(
             dispatch("unwatch_repo", json!({ "path": path.clone() }), &c).await,
+            Some(Ok(Value::Null))
+        );
+        assert!(c.state.watched().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_watch_that_lands_after_its_connection_closed_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("l8git-watch-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        let (c, _rx) = ctx("watch_repo");
+        c.conn.release_resources(&c.state);
+        assert_eq!(
+            dispatch("watch_repo", json!({ "path": path }), &c).await,
             Some(Ok(Value::Null))
         );
         assert!(c.state.watched().is_empty());
