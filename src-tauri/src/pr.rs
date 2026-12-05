@@ -338,17 +338,19 @@ pub fn provider_capabilities(provider: Provider, host: &str) -> ProviderCapabili
     }
 }
 
-fn git_config_file(repo: &std::path::Path) -> Option<PathBuf> {
+const REMOTE_CONFIG_TTL: Duration = Duration::from_secs(10);
+
+fn git_config_files(repo: &std::path::Path) -> Option<[PathBuf; 2]> {
     let dot_git = repo.join(".git");
     if dot_git.is_dir() {
-        return Some(dot_git.join("config"));
+        return Some([dot_git.join("config"), dot_git.join("config.worktree")]);
     }
     let text = std::fs::read_to_string(&dot_git).ok()?;
     let gitdir = repo.join(text.strip_prefix("gitdir:")?.trim());
     let common = std::fs::read_to_string(gitdir.join("commondir"))
         .map(|dir| gitdir.join(dir.trim()))
-        .unwrap_or(gitdir);
-    Some(common.join("config"))
+        .unwrap_or_else(|_| gitdir.clone());
+    Some([common.join("config"), gitdir.join("config.worktree")])
 }
 
 type ConfigStamp = Vec<Option<(std::time::SystemTime, u64)>>;
@@ -359,15 +361,19 @@ struct RemoteConfig {
     provider: Option<String>,
 }
 
-type RemoteConfigCache = Mutex<HashMap<PathBuf, (ConfigStamp, RemoteConfig)>>;
+type RemoteConfigCache = Mutex<HashMap<PathBuf, (Instant, ConfigStamp, RemoteConfig)>>;
 
 fn config_stamp(repo: &std::path::Path) -> Option<ConfigStamp> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
     let xdg = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| home.as_ref().map(|home| home.join(".config")));
+    let [config, worktree] = git_config_files(repo)?;
     let files = [
-        Some(git_config_file(repo)?),
+        Some(config),
+        Some(worktree),
         home.map(|home| home.join(".gitconfig")),
         xdg.map(|xdg| xdg.join("git").join("config")),
     ];
@@ -388,21 +394,27 @@ fn remote_config(path: &PathBuf) -> RemoteConfig {
     let stamp = config_stamp(path);
     if let Some(stamp) = &stamp {
         let cache = cache.lock().unwrap_or_else(|err| err.into_inner());
-        if let Some((_, config)) = cache.get(path).filter(|(seen, _)| seen == stamp) {
+        if let Some((_, _, config)) = cache
+            .get(path)
+            .filter(|(at, seen, _)| at.elapsed() < REMOTE_CONFIG_TTL && seen == stamp)
+        {
             return config.clone();
         }
     }
-    let raw = run_git(path, &["config", "-z", "--get-regexp", r"^(remote\.origin\.url|l8git\.provider)$"]).unwrap_or_default();
+    let raw = run_git(path, &["config", "-z", "--get-regexp", r"^(remote\.origin\.url|l8git\.provider)$"]);
     let mut config = RemoteConfig::default();
-    for (key, value) in raw.split('\0').filter_map(|entry| entry.split_once('\n')) {
+    for (key, value) in raw.as_deref().unwrap_or_default().split('\0').filter_map(|entry| entry.split_once('\n')) {
         match key {
             "remote.origin.url" => config.origin = Some(value.trim().to_string()),
             "l8git.provider" => config.provider = Some(value.trim().to_string()),
             _ => {}
         }
     }
-    if let Some(stamp) = stamp {
-        cache.lock().unwrap_or_else(|err| err.into_inner()).insert(path.clone(), (stamp, config.clone()));
+    if let (Ok(_), Some(stamp)) = (&raw, stamp) {
+        cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(path.clone(), (Instant::now(), stamp, config.clone()));
     }
     config
 }
@@ -2617,10 +2629,10 @@ mod origin_url_tests {
         assert_eq!(origin_url(&main), None);
         git(&["remote", "add", "origin", "https://github.com/a/one.git"]);
         assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/one.git"));
-        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"]);
         let linked = root.join("linked");
         git(&["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
-        assert_eq!(git_config_file(&linked).map(|file| file.canonicalize().unwrap()), Some(main.join(".git/config").canonicalize().unwrap()));
+        assert_eq!(git_config_files(&linked).map(|[config, _]| config.canonicalize().unwrap()), Some(main.join(".git/config").canonicalize().unwrap()));
         assert_eq!(origin_url(&linked).as_deref(), Some("https://github.com/a/one.git"));
         git(&["remote", "set-url", "origin", "https://github.com/a/second.git"]);
         assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/second.git"));
@@ -2629,5 +2641,10 @@ mod origin_url_tests {
         git(&["config", "l8git.provider", "gitlab"]);
         assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitlab"));
         assert!(parse_origin_url(&main).unwrap().provider == Provider::GitLab);
+        git(&["config", "extensions.worktreeConfig", "true"]);
+        let out = crate::cmd::git_command().arg("-C").arg(&linked).args(["config", "--worktree", "l8git.provider", "gitea"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitea"));
+        assert_eq!(remote_config(&main).provider.as_deref(), Some("gitlab"));
     }
 }
