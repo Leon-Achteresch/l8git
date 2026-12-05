@@ -47,9 +47,7 @@ export function useRepoStatusPoll() {
       ]);
     });
 
-    const repoRefresh = createCoalescedRefresh(async () => {
-      await Promise.allSettled([refreshOpenRepo(activePath), reloadStashes(activePath)]);
-    });
+    const repoRefresh = createCoalescedRefresh(() => refreshOpenRepo(activePath));
     const tickRepo = repoRefresh.request;
 
     const track = (p: Promise<() => void>) => {

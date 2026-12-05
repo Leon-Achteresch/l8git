@@ -38,3 +38,24 @@ it("still reads the worktree when the full status read started before the change
   await Promise.all([local, full]);
   expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["repo_full_status", "repo_status"]);
 });
+
+it("keeps the repository object and known avatars when a reload returns the same data", async () => {
+  const commit = { hash: "a1", short_hash: "a1", subject: "init", author: "dev", email: "d@x", date: "2026-01-01", body: "", parents: [], tags: [] };
+  const opened = { path: "/r", branch: "main", commits: [commit], branches: [], tags: [] };
+  invoke.mockImplementation(async (cmd: string) => {
+    if (cmd === "open_repo") return structuredClone(opened);
+    if (cmd === "resolve_repo_commit_avatars") return [{ hash: "a1", author_avatar: "https://avatar" }];
+    return [];
+  });
+  useRepoStore.setState({
+    repos: { "/r": { ...opened, commits: [{ ...commit, author_avatar: "https://avatar" }] } },
+    favicons: { "/r": null },
+    stashes: { "/r": [] },
+  });
+  const before = useRepoStore.getState().repos;
+  const reload = useRepoStore.getState().reload("/r");
+  await vi.advanceTimersByTimeAsync(400);
+  await reload;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(useRepoStore.getState().repos).toBe(before);
+});

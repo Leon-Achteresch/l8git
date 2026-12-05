@@ -1001,8 +1001,18 @@ export const useRepoStore = create<RepoState>()(
               if (!current()) return;
               set(s => {
                 const { [path]: __, ...restLoad } = s.loading;
+                const prev = s.repos[path];
+                const known = new Map(prev?.commits.map(c => [c.hash, c.author_avatar]));
+                const next = {
+                  ...opened,
+                  commits: opened.commits.map(c =>
+                    c.author_avatar == null && known.get(c.hash) != null
+                      ? { ...c, author_avatar: known.get(c.hash) }
+                      : c
+                  ),
+                };
                 return {
-                  repos: { ...s.repos, [path]: opened },
+                  repos: sameByJson(prev, next) ? s.repos : { ...s.repos, [path]: next },
                   loading: restLoad,
                 };
               });
@@ -1935,7 +1945,7 @@ function scheduleRemoteCommitAvatars(repoPath: string, commits: Commit[]) {
           .filter(c => c.author_avatar != null)
           .map(c => [c.hash, c.author_avatar!] as const)
       );
-      if (newAvatars.size === 0) return s;
+      if (!r.commits.some(c => newAvatars.has(c.hash) && c.author_avatar !== newAvatars.get(c.hash))) return s;
       const updatedCommits = r.commits.map(c =>
         newAvatars.has(c.hash)
           ? { ...c, author_avatar: newAvatars.get(c.hash) }
