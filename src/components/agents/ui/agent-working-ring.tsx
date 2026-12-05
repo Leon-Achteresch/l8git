@@ -23,7 +23,7 @@ export function AgentWorkingRing({
       height={size}
       viewBox={`0 0 ${size} ${size}`}
       className={cn("text-current", className)}
-      animate={reduce ? undefined : { rotate: 360 }}
+      animate={reduce ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }}
       transition={reduce ? undefined : { repeat: Infinity, duration: 1.05, ease: "linear" }}
     >
       <circle

@@ -67,7 +67,7 @@ export function RepoTabBar({
         >
           <m.div
             className="h-full w-full bg-gradient-to-r from-transparent via-primary/60 to-transparent"
-            animate={{ x: ["-100%", "100%"] }}
+            animate={{ transform: ["translateX(-100%)", "translateX(100%)"] }}
             transition={{ repeat: Infinity, duration: 1.4, ease: "easeInOut" }}
           />
         </div>

@@ -34,7 +34,7 @@ export function AgentReviewStepStatusIcon({ step }: { step: AgentReviewStep }) {
         {step.status === "running" ? (
           <m.span
             className="inline-flex"
-            animate={reduce ? undefined : { rotate: 360 }}
+            animate={reduce ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }}
             transition={reduce ? undefined : spinTransition}
           >
             <Loader2 className="size-3.5 text-primary" />

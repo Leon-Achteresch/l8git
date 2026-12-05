@@ -38,7 +38,7 @@ export function AgentRunStatusIcon({
         ) : (
           <m.span
             className="inline-flex"
-            animate={reduce || status !== "running" ? undefined : { rotate: 360 }}
+            animate={reduce || status !== "running" ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }}
             transition={reduce || status !== "running" ? undefined : spinTransition}
           >
             <Loader2 className="size-3.5" strokeWidth={2.5} aria-hidden />

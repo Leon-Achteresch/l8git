@@ -185,7 +185,7 @@ export function GitHooksPanel({ path }: { path: string }) {
           >
             {isContentLoading ? (
               <div className="flex h-full items-center justify-center">
-                <m.div animate={{ rotate: 360 }} transition={spinTransition} className="h-5 w-5 rounded-full border-2 border-border border-t-foreground" />
+                <m.div animate={{ transform: ["rotate(0deg)", "rotate(360deg)"] }} transition={spinTransition} className="h-5 w-5 rounded-full border-2 border-border border-t-foreground" />
               </div>
             ) : (
               <GitHooksDetail
