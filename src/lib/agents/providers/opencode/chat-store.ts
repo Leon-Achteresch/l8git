@@ -1,4 +1,5 @@
 import { invoke } from "@/lib/platform/ipc";
+import { searchRepoFiles } from "@/lib/agents/repo-files";
 import { kvGet, kvSet } from "@/lib/platform/kv";
 import {
   OPENCODE_SESSION_PREFS_KEY as SESSION_PREFS_KEY,
@@ -25,7 +26,6 @@ import type { RpcId } from "@/lib/agents/rpc-client";
 import type {
   AgentAttachment,
   AgentConversation,
-  AgentFileMatch,
   AgentItem,
   AgentMcpServer,
   AgentModelOption,
@@ -54,7 +54,6 @@ const configByPath = new Map<string, OpenCodeConfigOption[]>();
 const replayingThreads = new Set<string>();
 const conversationLastUsed = new Map<string, number>();
 const permissionOptionsByRequest = new Map<string, Array<{ optionId: string; kind: string }>>();
-const repoFileCache = new Map<string, { expiresAt: number; data: Array<{ path: string; lowerPath: string; fileName: string }> }>();
 const catalogWarmups = new Set<string>();
 const updateQueue = new Map<string, UnknownRecord[]>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -730,24 +729,6 @@ async function applySessionSettings(client: OpenCodeClient, sessionId: string): 
   }
 }
 
-function loadRepoFiles(path: string): Promise<Array<{ path: string; lowerPath: string; fileName: string }>> {
-  const cached = repoFileCache.get(path);
-  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.data);
-  return invoke<string[]>("repo_list_files", { path }).then((files) => {
-    const data = files.map((file) => ({
-      path: file,
-      lowerPath: file.toLocaleLowerCase(),
-      fileName: file.split(/[\\/]/u).pop() ?? file,
-    }));
-    if (repoFileCache.size >= 3) {
-      const oldest = repoFileCache.keys().next().value;
-      if (oldest) repoFileCache.delete(oldest);
-    }
-    repoFileCache.set(path, { expiresAt: Date.now() + 30_000, data });
-    return data;
-  });
-}
-
 function promptBlocks(text: string, attachments: AgentAttachment[]): OpenCodeContentBlock[] {
   const commands = attachments
     .filter((attachment) => attachment.type === "skill")
@@ -1267,19 +1248,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
     await openCodeCli(["mcp", "auth", name], cwd ?? undefined);
     return "";
   },
-  searchFiles: async (path, query) => {
-    const files = await loadRepoFiles(path);
-    const terms = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-    return files
-      .filter((file) => terms.every((term) => file.lowerPath.includes(term)))
-      .slice(0, 200)
-      .map((file, index): AgentFileMatch => ({
-        root: path,
-        path: file.path,
-        fileName: file.fileName,
-        score: 200 - index,
-      }));
-  },
+  searchFiles: searchRepoFiles,
   listHooks: async () => [],
   listPlugins: async () => [],
   detectExternalAgentConfig: async () => [],

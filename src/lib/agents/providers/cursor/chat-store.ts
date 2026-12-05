@@ -1,4 +1,5 @@
 import { invoke } from "@/lib/platform/ipc";
+import { loadRepoFiles, searchRepoFiles, type RepoFile } from "@/lib/agents/repo-files";
 import { kvGet, kvSet, kvSetOrThrow } from "@/lib/platform/kv";
 import {
   CURSOR_SESSION_PREFS_KEY as PREFS_KEY,
@@ -27,7 +28,6 @@ import {
 import type {
   AgentAttachment,
   AgentConversation,
-  AgentFileMatch,
   AgentHook,
   AgentItem,
   AgentMcpServer,
@@ -50,9 +50,7 @@ interface CursorSessionSummary {
 }
 
 const clients = new Map<string, CursorClient>();
-const repoFileCache = new Map<string, { expiresAt: number; data: string[] }>();
 const modelWarmups = new Set<string>();
-const REPO_FILE_CACHE_MS = 30_000;
 const SESSION_LIST_CACHE_MS = 10_000;
 const sessionListCache = new Map<string, { expiresAt: number; data: CursorSessionSummary[] }>();
 const sessionListPromises = new Map<string, Promise<CursorSessionSummary[]>>();
@@ -510,18 +508,6 @@ async function runTurn(threadId: string, path: string, prompt: string): Promise<
   }));
 }
 
-async function repoFiles(path: string): Promise<string[]> {
-  const cached = repoFileCache.get(path);
-  if (cached && cached.expiresAt > Date.now()) return cached.data;
-  const data = await invoke<string[]>("repo_list_files", { path });
-  if (repoFileCache.size >= 3) {
-    const oldest = repoFileCache.keys().next().value;
-    if (oldest) repoFileCache.delete(oldest);
-  }
-  repoFileCache.set(path, { expiresAt: Date.now() + REPO_FILE_CACHE_MS, data });
-  return data;
-}
-
 export async function warmCursorModelCatalog(path: string): Promise<void> {
   if (modelWarmups.has(path)) return;
   modelWarmups.add(path);
@@ -920,9 +906,9 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
     return forkId;
   },
   listSkills: async (path) => {
-    const files = await repoFiles(path).catch((): string[] => []);
+    const files = await loadRepoFiles(path).catch((): RepoFile[] => []);
     return files
-      .flatMap((file): AgentSkill[] => {
+      .flatMap(({ path: file }): AgentSkill[] => {
         const kind = /(^|\/)\.cursor\/rules\/.+\.mdc?$/u.test(file)
           ? "Cursor Rule"
           : /(^|\/)\.cursor\/commands\/.+\.md$/u.test(file)
@@ -956,19 +942,7 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
     await cursorCli(["mcp", "login", name], cwd);
     return "";
   },
-  searchFiles: async (path, query) => {
-    const files = await repoFiles(path);
-    const terms = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-    return files
-      .filter((file) => terms.every((term) => file.toLocaleLowerCase().includes(term)))
-      .slice(0, 200)
-      .map((file, index): AgentFileMatch => ({
-        root: path,
-        path: file,
-        fileName: file.split(/[\\/]/u).pop() ?? file,
-        score: 200 - index,
-      }));
-  },
+  searchFiles: searchRepoFiles,
   listHooks: async (path) => invoke<AgentHook[]>("cursor_list_hooks", { path }).catch(() => []),
   listPlugins: async (path) => {
     const output = await cursorCli(["plugin", "marketplace", "list"], path).catch(() => "");

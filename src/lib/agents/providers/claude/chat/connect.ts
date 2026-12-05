@@ -8,10 +8,8 @@ import { claudeChatStore } from "@/lib/agents/providers/claude/chat-store";
 import {
   type ClaudeSessionSummary,
   type ClaudeSessionTranscript,
-  MAX_REPO_FILE_CACHES,
   MAX_THREAD_LIST_CACHES,
   MAX_WARM_CLIENTS,
-  REPO_FILE_CACHE_MS,
   THREAD_LIST_CACHE_MS,
   capabilityPromises,
   catalogWarmups,
@@ -22,8 +20,6 @@ import {
   mcpByPath,
   pendingForkSources,
   persistedSessions,
-  repoFileCache,
-  repoFilePromises,
   runtimeState,
   skillsByPath,
   threadListCache,
@@ -212,35 +208,6 @@ export function loadTranscript(path: string, threadId: string): Promise<ClaudeSe
   transcriptPromises.set(key, promise);
   void promise.finally(() => {
     if (transcriptPromises.get(key) === promise) transcriptPromises.delete(key);
-  }).catch(() => {});
-  return promise;
-}
-
-export function loadRepoFiles(path: string): Promise<Array<{ path: string; lowerPath: string; fileName: string }>> {
-  const cached = repoFileCache.get(path);
-  if (cached && cached.expiresAt > Date.now()) {
-    repoFileCache.delete(path);
-    repoFileCache.set(path, cached);
-    return Promise.resolve(cached.data);
-  }
-  const pending = repoFilePromises.get(path);
-  if (pending) return pending;
-  const promise = invoke<string[]>("repo_list_files", { path }).then((files) => {
-    const data = files.map((file) => ({
-      path: file,
-      lowerPath: file.toLocaleLowerCase(),
-      fileName: file.split(/[\\/]/u).pop() ?? file,
-    }));
-    if (repoFileCache.size >= MAX_REPO_FILE_CACHES) {
-      const oldest = repoFileCache.keys().next().value;
-      if (oldest) repoFileCache.delete(oldest);
-    }
-    repoFileCache.set(path, { expiresAt: Date.now() + REPO_FILE_CACHE_MS, data });
-    return data;
-  });
-  repoFilePromises.set(path, promise);
-  void promise.finally(() => {
-    if (repoFilePromises.get(path) === promise) repoFilePromises.delete(path);
   }).catch(() => {});
   return promise;
 }
