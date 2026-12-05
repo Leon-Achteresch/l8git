@@ -579,7 +579,7 @@ function VirtualFileListInner({
                   <div
                     key={vi.key}
                     style={style}
-                    className="sticky top-0 z-10 bg-background/95"
+                    className="sticky top-0 z-10 bg-background"
                   >
                     <div
                       className="group flex h-full cursor-pointer items-center justify-between pl-2.5 pr-2 hover:bg-muted/40"
