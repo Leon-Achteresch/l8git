@@ -11,7 +11,6 @@ use super::da_filter::DaFilter;
 use super::shell_init;
 
 const FLUSH_COALESCE: Duration = Duration::from_millis(4);
-const FLUSH_MAX_IDLE: Duration = Duration::from_millis(50);
 const READ_BUF: usize = 16 * 1024;
 const MAX_PENDING: usize = 4 * 1024 * 1024;
 const OVERFLOW_NOTICE: &[u8] =
@@ -193,8 +192,7 @@ pub fn spawn(
                         if done_f.load(Ordering::Acquire) {
                             return;
                         }
-                        let (next, _) = cv.wait_timeout(g, FLUSH_MAX_IDLE).unwrap();
-                        g = next;
+                        g = cv.wait(g).unwrap();
                     }
                 }
                 thread::sleep(FLUSH_COALESCE);
@@ -241,7 +239,10 @@ pub fn spawn(
                     log::debug!("pty final-data send failed (channel closed): {e}");
                 }
             }
-            done_e.store(true, Ordering::Release);
+            {
+                let _guard = lock.lock().unwrap();
+                done_e.store(true, Ordering::Release);
+            }
             cv.notify_all();
             if let Err(e) = on_exit.send(code) {
                 log::debug!("pty exit send failed (channel closed): {e}");
