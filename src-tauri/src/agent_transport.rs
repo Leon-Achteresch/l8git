@@ -931,7 +931,7 @@ pub fn agent_session_claim(session_id: String) -> serde_json::Value {
     serde_json::json!({ "owner": 0, "readOnly": false })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_transport_close(
     state: tauri::State<AgentTransportState>,
     id: u32,
@@ -960,7 +960,7 @@ pub(crate) fn agent_transport_close_inner(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_transport_close_all(
     state: tauri::State<AgentTransportState>,
 ) -> Result<usize, String> {
