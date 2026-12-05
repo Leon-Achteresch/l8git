@@ -223,6 +223,14 @@ fn encode_json_line(message: &serde_json::Value) -> Result<Vec<u8>, String> {
     Ok(encoded)
 }
 
+fn json_line(line: &str) -> serde_json::Result<&serde_json::value::RawValue> {
+    let payload = serde_json::from_str::<&serde_json::value::RawValue>(line)?;
+    if line.contains("\\ud") || line.contains("\\uD") {
+        serde_json::from_str::<serde_json::Value>(line)?;
+    }
+    Ok(payload)
+}
+
 fn stream_event(
     transport: &AgentTransport,
     stream: &'static str,
@@ -452,7 +460,7 @@ fn spawn_pumps(
                     }
                     Ok(FramedLine::Line(line)) => {
                         burst_count += 1;
-                        let event = match serde_json::from_str::<&serde_json::value::RawValue>(&line) {
+                        let event = match json_line(&line) {
                             Ok(payload) => stream_event(&process, "json", payload),
                             Err(error) => stream_event(
                                 &process,
@@ -1051,7 +1059,7 @@ pub async fn opencode_delete_session(path: String, session_id: String) -> Result
 #[cfg(test)]
 mod tests {
     use super::{
-        add_cursor_directories, cli_command, cursor_process, encode_json_line, is_idle,
+        add_cursor_directories, cli_command, cursor_process, encode_json_line, is_idle, json_line,
         is_over_capacity, now_secs, over_burst_limit, provider_process, read_framed_line, redact,
         safe_path_argument, safe_prompt, validate_session_id, AgentStreamEvent, AgentTransport,
         AgentTransportOptions, AgentTransportState, FramedLine, IDLE_TIMEOUT, MAX_BURST_LINES,
@@ -1059,6 +1067,16 @@ mod tests {
     };
     use std::collections::HashMap;
     use std::time::Duration;
+
+    #[test]
+    fn json_lines_with_lone_surrogates_stay_diagnostics() {
+        assert!(json_line(r#"{"text":"\ud83d"}"#).is_err());
+        let paired = r#"{"text":"\ud83d\ude00"}"#;
+        assert_eq!(json_line(paired).unwrap().get(), paired);
+        let escaped = r#"{"path":"C:\\udata"}"#;
+        assert_eq!(json_line(escaped).unwrap().get(), escaped);
+        assert!(json_line("{\"a\":").is_err());
+    }
 
     #[test]
     fn directory_arguments_preserve_exact_path_bytes_and_reject_nul() {
