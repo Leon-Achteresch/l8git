@@ -27,17 +27,6 @@ self.MonacoEnvironment = {
 };
 loader.config({ monaco });
 
-for (const d of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
-  d.setModeConfiguration({ ...d.modeConfiguration, diagnostics: false, hovers: false, documentHighlights: false, inlayHints: false, codeActions: false, documentSymbols: false });
-}
-for (const d of [monaco.css.cssDefaults, monaco.css.scssDefaults, monaco.css.lessDefaults]) {
-  d.setModeConfiguration({ ...d.modeConfiguration, diagnostics: false, hovers: false, documentHighlights: false, colors: false, foldingRanges: false, documentSymbols: false });
-}
-monaco.json.jsonDefaults.setModeConfiguration({ ...monaco.json.jsonDefaults.modeConfiguration, diagnostics: false, hovers: false, colors: false, foldingRanges: false, documentSymbols: false });
-for (const d of [monaco.html.htmlDefaults, monaco.html.handlebarDefaults, monaco.html.razorDefaults]) {
-  d.setModeConfiguration({ ...d.modeConfiguration, diagnostics: false, hovers: false, documentHighlights: false, colors: false, foldingRanges: false, documentSymbols: false, links: false });
-}
-
 monaco.editor.defineTheme("l8-light", {
   base: "vs",
   inherit: true,
