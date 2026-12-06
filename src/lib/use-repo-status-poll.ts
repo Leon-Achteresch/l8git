@@ -10,7 +10,6 @@ import { createCoalescedRefresh } from "@/lib/coalesced-refresh";
 // missed events on exotic filesystems (network mounts, FUSE layers).
 const FALLBACK_POLL_MS_VISIBLE = 60_000;
 const FALLBACK_POLL_MS_HIDDEN = 180_000;
-const WATCHED_POLL_FACTOR = 5;
 
 export function useRepoStatusPoll() {
   const activePath = useRepoStore((s) => s.activePath);
@@ -31,9 +30,9 @@ export function useRepoStatusPoll() {
     let watching = false;
 
     const pollIntervalMs = () =>
-      (document.visibilityState === "visible"
+      document.visibilityState === "visible"
         ? FALLBACK_POLL_MS_VISIBLE
-        : FALLBACK_POLL_MS_HIDDEN) * (watching ? WATCHED_POLL_FACTOR : 1);
+        : FALLBACK_POLL_MS_HIDDEN;
 
     const refresh = createCoalescedRefresh(async () => {
       await Promise.allSettled([
