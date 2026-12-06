@@ -33,7 +33,7 @@ for (const d of [monaco.typescript.typescriptDefaults, monaco.typescript.javascr
 for (const d of [monaco.css.cssDefaults, monaco.css.scssDefaults, monaco.css.lessDefaults]) {
   d.setModeConfiguration({ ...d.modeConfiguration, diagnostics: false, hovers: false, documentHighlights: false, colors: false, foldingRanges: false, documentSymbols: false });
 }
-monaco.json.jsonDefaults.setModeConfiguration({ ...monaco.json.jsonDefaults.modeConfiguration, hovers: false, colors: false, foldingRanges: false, documentSymbols: false });
+monaco.json.jsonDefaults.setModeConfiguration({ ...monaco.json.jsonDefaults.modeConfiguration, diagnostics: false, hovers: false, colors: false, foldingRanges: false, documentSymbols: false });
 for (const d of [monaco.html.htmlDefaults, monaco.html.handlebarDefaults, monaco.html.razorDefaults]) {
   d.setModeConfiguration({ ...d.modeConfiguration, diagnostics: false, hovers: false, documentHighlights: false, colors: false, foldingRanges: false, documentSymbols: false, links: false });
 }
