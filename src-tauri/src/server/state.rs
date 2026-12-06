@@ -153,63 +153,53 @@ impl ServerState {
     }
 
     pub fn watch(&self, connection: u64, path: &str) -> Result<(), String> {
-        crate::watcher::watch_repo_inner(path.to_string())?;
-        self.watched
+        let added = self
+            .watched
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(path.to_string())
             .or_default()
             .insert(connection);
-        Ok(())
-    }
-
-    pub fn unwatch(&self, connection: u64, path: &str) -> Result<(), String> {
-        let orphaned = {
+        let result = crate::watcher::watch_repo_inner(path.to_string());
+        if result.is_err() && added {
             let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-            match watched.get_mut(path) {
-                Some(owners) => {
-                    owners.remove(&connection);
-                    let orphaned = owners.is_empty();
-                    if orphaned {
-                        watched.remove(path);
-                    }
-                    orphaned
+            if let Some(owners) = watched.get_mut(path) {
+                owners.remove(&connection);
+                if owners.is_empty() {
+                    watched.remove(path);
                 }
-                None => true,
             }
+        }
+        result
+    }
+    pub fn unwatch(&self, connection: u64, path: &str) -> Result<(), String> {
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        let orphaned = match watched.get_mut(path) {
+            Some(owners) => {
+                owners.remove(&connection);
+                let orphaned = owners.is_empty();
+                if orphaned {
+                    watched.remove(path);
+                }
+                orphaned
+            }
+            None => true,
         };
         if orphaned {
             crate::watcher::unwatch_repo_inner(path.to_string())?;
         }
         Ok(())
     }
-
     pub fn unwatch_connection(&self, connection: u64) {
-        let orphaned: Vec<String> = {
-            let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-            let mut orphaned = Vec::new();
-            watched.retain(|path, owners| {
-                owners.remove(&connection);
-                if owners.is_empty() {
-                    orphaned.push(path.clone());
-                    return false;
-                }
-                true
-            });
-            orphaned
-        };
-        for path in orphaned {
-            let _ = crate::watcher::unwatch_repo_inner(path);
-        }
-    }
-
-    pub fn watched(&self) -> Vec<String> {
-        self.watched
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect()
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        watched.retain(|path, owners| {
+            owners.remove(&connection);
+            if owners.is_empty() {
+                let _ = crate::watcher::unwatch_repo_inner(path.clone());
+                return false;
+            }
+            true
+        });
     }
 
     pub fn unwatch_all(&self) {
