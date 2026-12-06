@@ -293,9 +293,6 @@ async fn open_repo_target(
 
         let mut commits = commits?;
         apply_tags(&mut commits, &tag_map_from_refs(&tags));
-        if head_exists && is_shallow == Some(false) {
-            super::commit_graph::ensure_in_background(&repo);
-        }
 
         Ok(RepoInfo {
             path: repo.to_string_lossy().to_string(),
