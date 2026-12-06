@@ -6,9 +6,10 @@ import { forgetRepoViewState } from "./repo-view-state";
 import { readPullRequests } from './provider-reads';
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 
 import { toastError } from '@/lib/error-toast';
+import { changedOnlyJSONStorage } from '@/lib/persist-storage';
 import i18n from '@/lib/i18n';
 import { trackPullRequests } from '@/lib/notifications';
 import { runRemoteOp } from '@/lib/remote-ops';
@@ -1922,7 +1923,7 @@ export const useRepoStore = create<RepoState>()(
     }),
     {
       name: 'l8git-repo',
-      storage: createJSONStorage(() => localStorage),
+      storage: changedOnlyJSONStorage(() => localStorage),
       partialize: state => ({
         paths: state.paths,
         activePath: state.activePath,
