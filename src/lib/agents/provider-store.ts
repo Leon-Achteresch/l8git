@@ -6,7 +6,7 @@ import { AGENT_PROVIDERS } from "@/lib/agents/provider-meta";
 
 export type NativeAgentProvider = "codex" | "claude" | "opencode" | "cursor";
 
-const NATIVE_AGENT_PROVIDERS: NativeAgentProvider[] = ["codex", "claude", "opencode", "cursor"];
+export const NATIVE_AGENT_PROVIDERS: readonly NativeAgentProvider[] = ["codex", "claude", "opencode", "cursor"];
 
 function initialProvider(): NativeAgentProvider {
   const stored = kvGet(AGENT_PROVIDER_KEY) as NativeAgentProvider | null;
