@@ -401,6 +401,9 @@ fn text_from_content(content: &Value) -> Option<String> {
 
 const TRANSCRIPT_RESULT_KEYS: [&str; 6] =
     ["structuredPatch", "usage", "interrupted", "stdout", "stderr", "returnCode"];
+const TRANSCRIPT_ENTRY_KEYS: [&str; 6] =
+    ["type", "message", "toolUseResult", "uuid", "promptId", "timestamp"];
+const TRANSCRIPT_MESSAGE_KEYS: [&str; 2] = ["id", "content"];
 
 fn drop_inline_data(block: &mut Value) {
     if let Some(source) = block.get_mut("source").and_then(Value::as_object_mut) {
@@ -412,6 +415,7 @@ fn drop_inline_data(block: &mut Value) {
 
 fn sanitize_entry(mut entry: Value) -> Value {
     if let Some(object) = entry.as_object_mut() {
+        object.retain(|key, _| TRANSCRIPT_ENTRY_KEYS.contains(&key.as_str()));
         match object.get_mut("toolUseResult") {
             Some(Value::Object(result)) => {
                 result.retain(|key, _| TRANSCRIPT_RESULT_KEYS.contains(&key.as_str()))
@@ -421,6 +425,9 @@ fn sanitize_entry(mut entry: Value) -> Value {
             }
             None => {}
         }
+    }
+    if let Some(message) = entry.get_mut("message").and_then(Value::as_object_mut) {
+        message.retain(|key, _| TRANSCRIPT_MESSAGE_KEYS.contains(&key.as_str()));
     }
     if let Some(content) = entry
         .get_mut("message")
@@ -435,12 +442,6 @@ fn sanitize_entry(mut entry: Value) -> Value {
             if let Some(object) = block.as_object_mut() {
                 object.remove("signature");
             }
-        }
-    }
-    if let Some(message) = entry.get_mut("message").and_then(Value::as_object_mut) {
-        if let Some(usage) = message.get_mut("usage").and_then(Value::as_object_mut) {
-            usage.remove("iterations");
-            usage.remove("server_tool_use");
         }
     }
     entry
@@ -772,7 +773,7 @@ pub async fn claude_read_session(
             .filter(|entry| {
                 matches!(
                     entry.get("type").and_then(Value::as_str),
-                    Some("user") | Some("assistant") | Some("system") | Some("result")
+                    Some("user") | Some("assistant")
                 )
             })
             .map(sanitize_entry)
@@ -1921,9 +1922,18 @@ mod tests {
     fn transcript_entries_keep_only_the_tool_result_fields_the_ui_reads() {
         let entry = sanitize_entry(serde_json::json!({
             "type": "user",
+            "uuid": "u1",
+            "cwd": "/repo",
+            "wireToolInputs": {"t1": {"content": "big"}},
+            "message": {"id": "m1", "role": "user", "usage": {"input_tokens": 1}, "content": "hi"},
             "toolUseResult": {"stdout": "ok", "returnCode": 0, "originalFile": "big", "file": {"content": "big"}}
         }));
-        assert_eq!(entry["toolUseResult"], serde_json::json!({"stdout": "ok", "returnCode": 0}));
+        assert_eq!(entry, serde_json::json!({
+            "type": "user",
+            "uuid": "u1",
+            "message": {"id": "m1", "content": "hi"},
+            "toolUseResult": {"stdout": "ok", "returnCode": 0}
+        }));
         let entry = sanitize_entry(serde_json::json!({"type": "user", "toolUseResult": [{"type": "image"}]}));
         assert!(entry.get("toolUseResult").is_none());
         assert_eq!(entry["type"], "user");
