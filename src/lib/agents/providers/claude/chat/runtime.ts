@@ -79,6 +79,7 @@ export function closeIdleClients(keepVisible = false, onlyThreadId?: string): vo
     if (keepVisible && threadId === state.visibleThreadId) continue;
     if (clientConnectPromises.has(threadId)) continue;
     if (state.conversations[threadId]?.activeTurnId || (state.requestsByThread[threadId]?.length ?? 0) > 0) continue;
+    if (keepVisible && hasBackgroundWork(state.conversations[threadId])) continue;
     clients.delete(threadId);
     clientLastUsed.delete(threadId);
     clientConnectPromises.delete(threadId);
@@ -96,12 +97,13 @@ export function closeIdleClients(keepVisible = false, onlyThreadId?: string): vo
 
 const hiddenCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+function hasBackgroundWork(conversation: AgentConversation | undefined): boolean {
+  return conversation?.turns.some((turn) =>
+    turn.items.some((item) => item.background === true || item.status === "detached")) ?? false;
+}
+
 export function scheduleHiddenClose(threadId: string): void {
-  const conversation = claudeChatStore.getState().conversations[threadId];
-  const background = conversation?.turns.some((turn) =>
-    turn.items.some((item) => item.background === true || item.status === "detached"));
   clearTimeout(hiddenCloseTimers.get(threadId));
-  if (background) return;
   hiddenCloseTimers.set(threadId, setTimeout(() => {
     hiddenCloseTimers.delete(threadId);
     closeIdleClients(true, threadId);
