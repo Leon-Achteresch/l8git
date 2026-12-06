@@ -211,7 +211,8 @@ fn outside_git_change(dirs: &GitDirs, path: &Path) -> Option<GitDirChange> {
         return Some(if rest == Path::new("index") { GitDirChange::Index } else { GitDirChange::Meta });
     }
     let rest = dirs.common.iter().find_map(|dir| path.strip_prefix(dir).ok())?;
-    (!noise(rest) && (rest == Path::new("packed-refs") || rest.starts_with("refs"))).then_some(GitDirChange::Meta)
+    (!noise(rest) && (rest == Path::new("packed-refs") || rest.starts_with("refs") || rest.starts_with("reftable")))
+        .then_some(GitDirChange::Meta)
 }
 
 fn worktree_changed(root: &Path, paths: HashSet<PathBuf>, cache: &mut HashMap<PathBuf, bool>) -> bool {
@@ -234,20 +235,26 @@ fn worktree_changed(root: &Path, paths: HashSet<PathBuf>, cache: &mut HashMap<Pa
         return true;
     };
     let fields: Vec<&str> = out.split('\0').collect();
-    let ignored: HashMap<&str, bool> = fields
+    let ignored: HashMap<&str, (bool, bool)> = fields
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|[source, _, pattern, path]| (*path, !source.is_empty() && !pattern.starts_with('!')))
+        .map(|[source, _, pattern, path]| {
+            let ignored = !source.is_empty() && !pattern.starts_with('!');
+            let in_checkout = Path::new(source).is_relative() && !source.starts_with("..");
+            (*path, (ignored, in_checkout))
+        })
         .collect();
     if cache.len() > 4 * IGNORE_CHECK_LIMIT {
         cache.clear();
     }
     let mut changed = false;
     for (path, rel) in unknown.into_iter().zip(&rels) {
-        let ignored = ignored.get(rel.as_str()).copied().unwrap_or(false);
+        let (ignored, in_checkout) = ignored.get(rel.as_str()).copied().unwrap_or((false, true));
         changed |= !ignored;
-        cache.insert(path, ignored);
+        if in_checkout || !ignored {
+            cache.insert(path, ignored);
+        }
     }
     changed
 }
@@ -368,7 +375,7 @@ fn attach_git_dir<W: Watcher>(watcher: &mut W, root: &Path) {
         return;
     }
     let _ = watcher.watch(&git_dir, RecursiveMode::NonRecursive);
-    for sub in ["refs", "info"] {
+    for sub in ["refs", "info", "reftable"] {
         let p = git_dir.join(sub);
         if p.is_dir() {
             let _ = watcher.watch(&p, RecursiveMode::Recursive);
@@ -485,6 +492,9 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         let private = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
         extra.push((private.clone(), RecursiveMode::Recursive));
         extra.push((common.join("refs"), RecursiveMode::Recursive));
+        if common.join("reftable").is_dir() {
+            extra.push((common.join("reftable"), RecursiveMode::Recursive));
+        }
         Some(GitDirs { private: with_canonical(private), common: with_canonical(common) })
     });
     let mut paths = watcher.paths_mut();
@@ -694,6 +704,7 @@ mod tests {
         assert_eq!(change("/c/.git/worktrees/wt/rebase-merge/done"), Some(GitDirChange::Meta));
         assert_eq!(change("/c/.git/refs/stash"), Some(GitDirChange::Meta));
         assert_eq!(change("/c/.git/packed-refs"), Some(GitDirChange::Meta));
+        assert_eq!(change("/c/.git/reftable/tables.list"), Some(GitDirChange::Meta));
         assert_eq!(change("/c/.git/worktrees/wt/index.lock"), None);
         assert_eq!(change("/c/.git/worktrees/wt/logs/HEAD"), None);
         assert_eq!(change("/c/.git/worktrees/other/index"), None);
@@ -794,6 +805,14 @@ mod tests {
         assert!(worktree_changed(&root, paths(&["keep.log"]), &mut cache));
         assert!(worktree_changed(&root, paths(&["reports/b.png", "src/main.rs"]), &mut cache));
         assert!(!worktree_changed(&root, paths(&["debug.log"]), &mut HashMap::from([(PathBuf::from("debug.log"), true)])));
+
+        let excludes = root.join(".git").join("global-excludes");
+        std::fs::write(&excludes, "scratch/\n").unwrap();
+        git(&["config", "core.excludesFile", excludes.to_str().unwrap()]);
+        assert!(!worktree_changed(&root, paths(&["scratch/a.txt"]), &mut cache));
+        assert_eq!(cache.get(Path::new("scratch/a.txt")), None);
+        std::fs::write(&excludes, "").unwrap();
+        assert!(worktree_changed(&root, paths(&["scratch/a.txt"]), &mut cache));
     }
 
     #[test]
