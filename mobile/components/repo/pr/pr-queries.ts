@@ -57,18 +57,18 @@ export function usePrConversation(scope: RepoScope, number: number) {
   });
 }
 
-function checksActive(checks: RemoteCiCheck[] | undefined): boolean {
-  return (checks ?? []).some((check) => isCiActive(ciState(check.status, check.conclusion)));
-}
-
 export function usePrChecks(scope: RepoScope, number: number) {
   const { hostId, repoPath, invoke, enabled } = scope;
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, PR_DOMAIN, number, 'checks'),
     enabled: enabled && Number.isFinite(number) && number > 0,
     staleTime: 15_000,
-    refetchInterval: (query) => (checksActive(query.state.data) ? 15_000 : false),
-    refetchOnWindowFocus: (query) => checksActive(query.state.data),
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((check) =>
+        isCiActive(ciState(check.status, check.conclusion))
+      )
+        ? 15_000
+        : false,
     queryFn: () => invoke<RemoteCiCheck[]>('pr_checks', { path: repoPath, number }),
   });
 }

@@ -182,7 +182,6 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
       queryFn: () => loadRepoInbox(repo.hostId, repo.path, repo.name),
       staleTime: INBOX_STALE_MS,
       refetchInterval: INBOX_REFETCH_MS,
-      refetchOnWindowFocus: true,
       retry: 1,
     })),
     combine: (results) => {
