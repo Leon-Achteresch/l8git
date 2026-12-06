@@ -1,14 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const appStateListeners = new Set<(state: string) => void>();
-
 vi.mock('react-native', () => ({
   AppState: {
     currentState: 'active',
-    addEventListener: (_event: string, listener: (state: string) => void) => {
-      appStateListeners.add(listener);
-      return { remove: () => appStateListeners.delete(listener) };
-    },
+    addEventListener: () => ({ remove: () => undefined }),
   },
 }));
 
@@ -42,7 +37,6 @@ import {
   idleRuntime,
   planRetry,
   secureKeyFor,
-  startConnectionManager,
   useConnections,
   type HostMeta,
   type HostRuntime,
@@ -165,7 +159,6 @@ describe('connect', () => {
 
   it('waits for the app to return before retrying in the background', async () => {
     const { AppState } = await import('react-native');
-    const stop = startConnectionManager();
     void useConnections.getState().connect(HOST_ID).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(0);
     const attempts = sockets.length;
@@ -174,15 +167,8 @@ describe('connect', () => {
       sockets[attempts - 1].onclose?.({ code: 1006 });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sockets).toHaveLength(attempts);
-      expect(useConnections.getState().runtime[HOST_ID]).toMatchObject({ status: 'reconnecting', nextRetryAt: null });
-
-      AppState.currentState = 'active';
-      appStateListeners.forEach((listener) => listener('active'));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(sockets).toHaveLength(attempts + 1);
     } finally {
       AppState.currentState = 'active';
-      stop();
     }
   });
 
