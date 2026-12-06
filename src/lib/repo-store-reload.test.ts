@@ -6,6 +6,7 @@ const invoke = vi.hoisted(() => {
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
+import { invalidateGithubTarget } from "./github-ui/target";
 import { useRepoStore } from "./repo-store";
 
 const FULL = { entries: [], upstream_sync: { ahead: 0, behind: 0 }, has_upstream: false };
@@ -39,7 +40,7 @@ it("still reads the worktree when the full status read started before the change
   expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["repo_full_status", "repo_status"]);
 });
 
-it("keeps the repository object and known avatars when a reload returns the same data", async () => {
+it("keeps the repository object and known avatars but re-reads remotes when a reload returns the same data", async () => {
   const commit = { hash: "a1", short_hash: "a1", subject: "init", author: "dev", email: "d@x", date: "2026-01-01", body: "", parents: [], tags: [] };
   const opened = { path: "/r", branch: "main", commits: [commit], branches: [], tags: [] };
   invoke.mockImplementation(async (cmd: string) => {
@@ -52,10 +53,13 @@ it("keeps the repository object and known avatars when a reload returns the same
     favicons: { "/r": null },
     stashes: { "/r": [] },
   });
+  invalidateGithubTarget("/r");
+  await vi.advanceTimersByTimeAsync(0);
   const before = useRepoStore.getState().repos;
   const reload = useRepoStore.getState().reload("/r");
   await vi.advanceTimersByTimeAsync(400);
   await reload;
   await vi.advanceTimersByTimeAsync(400);
   expect(useRepoStore.getState().repos).toBe(before);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "list_git_remotes")).toHaveLength(2);
 });

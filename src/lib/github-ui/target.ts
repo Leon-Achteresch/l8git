@@ -107,8 +107,11 @@ export function invalidateGithubTarget(path: string) {
 
 // Any repo reload (watcher, fetch, remote dialog) re-reads the remotes of paths in use.
 useRepoStore.subscribe((s, prev) => {
-  if (s.repos === prev.repos) return;
-  for (const path of remoteEntries.keys()) if (s.repos[path] && s.repos[path] !== prev.repos[path]) readRemotes(path, true);
+  if (s.repos === prev.repos && s.loading === prev.loading) return;
+  for (const path of remoteEntries.keys()) {
+    const reloaded = s.repos[path] !== prev.repos[path] || (prev.loading[path] && !s.loading[path]);
+    if (s.repos[path] && reloaded) readRemotes(path, true);
+  }
 });
 
 const HUB_REMOTES: Remote[] = [];
