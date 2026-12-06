@@ -540,15 +540,6 @@ export function subscribeHostEvent(
   };
 }
 
-export function appIsActive(): boolean {
-  return AppState.currentState === 'active';
-}
-
-export function onAppActiveChange(listener: (active: boolean) => void): () => void {
-  const subscription = AppState.addEventListener('change', (state) => listener(state === 'active'));
-  return () => subscription.remove();
-}
-
 export function startConnectionManager(): () => void {
   void useConnections.getState().hydrate();
   const onChange = (next: AppStateStatus) => {
