@@ -369,14 +369,85 @@ pub(crate) fn redact(text: &str) -> String {
 
 const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
+const ELIDED_KEY: &[u8] = b"\"result\":\"";
+const MIN_ELIDED_BASE64: usize = 64 * 1024;
+
+#[derive(Default)]
+struct Base64Elider {
+    matched: usize,
+    value_start: Option<usize>,
+    eliding: bool,
+    escaped: bool,
+}
+
+impl Base64Elider {
+    fn push(&mut self, buffer: &mut Vec<u8>, bytes: &[u8]) {
+        let mut index = 0;
+        while index < bytes.len() {
+            if self.eliding {
+                if self.escaped {
+                    self.escaped = false;
+                    index += 1;
+                    continue;
+                }
+                let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[index..]) else {
+                    break;
+                };
+                index += offset + 1;
+                if bytes[index - 1] == b'\\' {
+                    self.escaped = true;
+                } else {
+                    self.eliding = false;
+                    buffer.push(b'"');
+                }
+                continue;
+            }
+            if self.matched == 0 && self.value_start.is_none() {
+                let run = memchr::memchr(b'"', &bytes[index..]).unwrap_or(bytes.len() - index);
+                buffer.extend_from_slice(&bytes[index..index + run]);
+                index += run;
+                if index == bytes.len() {
+                    break;
+                }
+            }
+            let byte = bytes[index];
+            index += 1;
+            buffer.push(byte);
+            if let Some(start) = self.value_start {
+                if !(byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=')) {
+                    self.value_start = None;
+                } else if buffer.len() - start >= MIN_ELIDED_BASE64 {
+                    buffer.truncate(start);
+                    self.value_start = None;
+                    self.eliding = true;
+                }
+                continue;
+            }
+            self.matched = if byte == ELIDED_KEY[self.matched] {
+                self.matched + 1
+            } else {
+                usize::from(byte == b'"')
+            };
+            if self.matched == ELIDED_KEY.len() {
+                self.matched = 0;
+                self.value_start = Some(buffer.len());
+            }
+        }
+    }
+}
+
 enum FramedLine {
     Line(String),
     Oversized(usize),
     Eof,
 }
 
-fn read_framed_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<FramedLine> {
+fn read_framed_line<R: std::io::BufRead>(
+    reader: &mut R,
+    elide_base64_results: bool,
+) -> std::io::Result<FramedLine> {
     let mut buffer: Vec<u8> = Vec::new();
+    let mut elider = Base64Elider::default();
     let mut overflowed = false;
     loop {
         let available = match reader.fill_buf() {
@@ -390,10 +461,14 @@ fn read_framed_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<Fram
         let newline = available.iter().position(|byte| *byte == b'\n');
         let take = newline.map(|pos| pos + 1).unwrap_or(available.len());
         if !overflowed {
-            if buffer.len() + take > MAX_LINE_BYTES {
-                overflowed = true;
+            if elide_base64_results {
+                elider.push(&mut buffer, &available[..take]);
             } else {
                 buffer.extend_from_slice(&available[..take]);
+            }
+            if buffer.len() > MAX_LINE_BYTES {
+                overflowed = true;
+                buffer = Vec::new();
             }
         }
         reader.consume(take);
@@ -429,6 +504,7 @@ fn spawn_pumps(
     stdout: ChildStdout,
     stderr: ChildStderr,
     on_event: Channel<AgentStreamEvent>,
+    elide_base64_results: bool,
 ) -> Result<(), String> {
     let stdout_process = Arc::downgrade(transport);
     let stdout_events = on_event.clone();
@@ -438,7 +514,7 @@ fn spawn_pumps(
             let mut reader = BufReader::new(stdout);
             let mut burst_count: u32 = 0;
             loop {
-                let framed = read_framed_line(&mut reader);
+                let framed = read_framed_line(&mut reader, elide_base64_results);
                 let Some(process) = stdout_process.upgrade() else {
                     break;
                 };
@@ -508,7 +584,7 @@ fn spawn_pumps(
         .spawn(move || {
             let mut reader = BufReader::new(stderr);
             loop {
-                let framed = read_framed_line(&mut reader);
+                let framed = read_framed_line(&mut reader, false);
                 let Some(process) = stderr_process.upgrade() else {
                     break;
                 };
@@ -865,7 +941,7 @@ pub(crate) async fn agent_transport_open_inner(
             last_activity: AtomicU64::new(now_secs()),
         });
 
-        spawn_pumps(id, &transport, stdout, stderr, on_event)?;
+        spawn_pumps(id, &transport, stdout, stderr, on_event, provider == "codex")?;
 
         Ok::<_, String>((transport, label))
     })
@@ -1085,7 +1161,7 @@ mod tests {
         is_over_capacity, now_secs, over_burst_limit, provider_process, read_framed_line, redact,
         safe_path_argument, safe_prompt, validate_session_id, AgentStreamEvent, AgentTransport,
         AgentTransportOptions, AgentTransportState, FramedLine, IDLE_TIMEOUT, MAX_BURST_LINES,
-        MAX_CONCURRENT_TRANSPORTS, MAX_LINE_BYTES,
+        MAX_CONCURRENT_TRANSPORTS, MAX_LINE_BYTES, MIN_ELIDED_BASE64,
     };
     use std::collections::HashMap;
     use std::time::Duration;
@@ -1308,15 +1384,15 @@ mod tests {
     #[test]
     fn framed_lines_split_on_newline_across_reads() {
         let mut reader = std::io::Cursor::new(b"{\"a\":1}\n{\"b\":2}".to_vec());
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, r#"{"a":1}"#),
             _ => panic!("expected a full line"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, r#"{"b":2}"#),
             _ => panic!("expected the trailing frame without a newline"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Eof => {}
             _ => panic!("expected EOF"),
         }
@@ -1325,13 +1401,56 @@ mod tests {
     #[test]
     fn framed_lines_trim_crlf() {
         let mut reader = std::io::Cursor::new(b"line-one\r\nline-two\r\n".to_vec());
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, "line-one"),
             _ => panic!("expected a line"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, "line-two"),
             _ => panic!("expected a line"),
+        }
+    }
+
+    #[test]
+    fn framed_lines_drop_large_base64_results() {
+        let image = "QUJD".repeat(MIN_ELIDED_BASE64);
+        let text = "word ".repeat(MIN_ELIDED_BASE64 / 2);
+        let line = format!(
+            "{{\"id\":1,\"result\":{{\"items\":[{{\"type\":\"imageGeneration\",\"result\":\"{image}\",\"savedPath\":\"/a.png\"}},{{\"result\":\"QUJD\"}},{{\"result\":\"{text}\"}},{{\"result\":\"\"}}]}}}}\n"
+        );
+        let expected = format!(
+            "{{\"id\":1,\"result\":{{\"items\":[{{\"type\":\"imageGeneration\",\"result\":\"\",\"savedPath\":\"/a.png\"}},{{\"result\":\"QUJD\"}},{{\"result\":\"{text}\"}},{{\"result\":\"\"}}]}}}}"
+        );
+        for capacity in [3, 7, 8192] {
+            let mut reader = std::io::BufReader::with_capacity(capacity, line.as_bytes());
+            match read_framed_line(&mut reader, true).unwrap() {
+                FramedLine::Line(framed) => {
+                    assert_eq!(framed, expected);
+                    serde_json::from_str::<serde_json::Value>(&framed).unwrap();
+                }
+                _ => panic!("expected a line"),
+            }
+        }
+        let escaped = format!("{{\"result\":\"{}\\\"x\\\"\",\"k\":1}}\n", "A".repeat(MIN_ELIDED_BASE64));
+        for capacity in [2, 8192] {
+            let mut reader = std::io::BufReader::with_capacity(capacity, escaped.as_bytes());
+            match read_framed_line(&mut reader, true).unwrap() {
+                FramedLine::Line(framed) => assert_eq!(framed, "{\"result\":\"\",\"k\":1}"),
+                _ => panic!("expected a line"),
+            }
+        }
+        let huge = format!(
+            "{{\"result\":\"{}\"}}\nnext\n",
+            "A".repeat(MAX_LINE_BYTES + 10)
+        );
+        let mut reader = std::io::Cursor::new(huge.into_bytes());
+        match read_framed_line(&mut reader, true).unwrap() {
+            FramedLine::Line(framed) => assert_eq!(framed, "{\"result\":\"\"}"),
+            _ => panic!("an elided image must not count against the line limit"),
+        }
+        match read_framed_line(&mut reader, true).unwrap() {
+            FramedLine::Line(framed) => assert_eq!(framed, "next"),
+            _ => panic!("expected the next line"),
         }
     }
 
@@ -1341,11 +1460,11 @@ mod tests {
         oversized.push(b'\n');
         oversized.extend_from_slice(b"next\n");
         let mut reader = std::io::Cursor::new(oversized);
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Oversized(size) => assert!(size >= MAX_LINE_BYTES),
             _ => panic!("expected an oversized diagnostic"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, "next"),
             _ => panic!("the stream must keep working after an oversized frame"),
         }
@@ -1356,7 +1475,7 @@ mod tests {
         let mut bytes = vec![0xff, 0xfe, b'!'];
         bytes.push(b'\n');
         let mut reader = std::io::Cursor::new(bytes);
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert!(line.ends_with('!')),
             _ => panic!("expected a lossily-decoded line"),
         }
@@ -1584,6 +1703,7 @@ mod tests {
             stdout,
             stderr,
             tauri::ipc::Channel::new(|_| Ok(())),
+            false,
         )
         .unwrap();
 
