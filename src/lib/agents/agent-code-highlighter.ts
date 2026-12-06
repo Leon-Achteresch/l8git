@@ -1,9 +1,9 @@
 // Client for the agents highlighting worker.
 //
-// One worker for the whole surface, created on the first request and kept
-// warm. Where workers are unavailable — a test runner, a stripped-down
-// webview — the same tokenization runs inline so highlighting degrades in
-// speed rather than disappearing.
+// One worker for the whole surface, created on the first request and stopped
+// after two idle minutes. Where workers are unavailable — a test runner, a
+// stripped-down webview — the same tokenization runs inline so highlighting
+// degrades in speed rather than disappearing.
 
 import type { Highlighter } from "shiki";
 
@@ -26,10 +26,23 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
+const WORKER_IDLE_MS = 120_000;
+
 let worker: Worker | null = null;
 let workerUnavailable = false;
 let nextRequestId = 0;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 const pending = new Map<number, Pending>();
+
+function stopWorkerWhenIdle(): void {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (pending.size > 0) return;
+    worker?.terminate();
+    worker = null;
+  }, WORKER_IDLE_MS);
+}
 
 function getWorker(): Worker | null {
   if (workerUnavailable) return null;
@@ -38,8 +51,9 @@ function getWorker(): Worker | null {
     workerUnavailable = true;
     return null;
   }
+  let instance: Worker;
   try {
-    worker = new Worker(new URL("./agent-code.worker.ts", import.meta.url), {
+    instance = new Worker(new URL("./agent-code.worker.ts", import.meta.url), {
       type: "module",
       name: "agent-code-highlighter",
     });
@@ -47,22 +61,27 @@ function getWorker(): Worker | null {
     workerUnavailable = true;
     return null;
   }
-  worker.onmessage = (event: MessageEvent<AgentCodeWorkerResponse>) => {
+  let answered = false;
+  instance.onmessage = (event: MessageEvent<AgentCodeWorkerResponse>) => {
+    answered = true;
     const entry = pending.get(event.data.id);
     if (!entry) return;
     pending.delete(event.data.id);
+    if (pending.size === 0) stopWorkerWhenIdle();
     if ("error" in event.data) entry.reject(new Error(event.data.error));
     else entry.resolve(event.data.lines);
   };
-  worker.onerror = () => {
+  instance.onerror = () => {
+    if (worker !== instance) return;
     // A worker that failed to boot will not recover; fall back for good rather
     // than leaving every later request hanging.
-    workerUnavailable = true;
-    worker?.terminate();
+    if (!answered) workerUnavailable = true;
+    instance.terminate();
     worker = null;
     for (const entry of pending.values()) entry.reject(new Error("highlighter worker failed"));
     pending.clear();
   };
+  worker = instance;
   return worker;
 }
 
