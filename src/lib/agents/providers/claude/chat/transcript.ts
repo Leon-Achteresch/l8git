@@ -271,10 +271,19 @@ export function assistantItems(message: UnknownRecord, prefix: string, fallbackM
   });
 }
 
+function withoutInlineData(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.map((part) => {
+    if (!isRecord(part) || !isRecord(part.source) || part.source.type !== "base64") return part;
+    const { data: _data, ...source } = part.source;
+    return { ...part, source };
+  });
+}
+
 export function applyToolResult(turn: AgentTurn, block: UnknownRecord, toolUseResult?: unknown): AgentTurn {
   const toolUseId = stringValue(block.tool_use_id);
   if (!toolUseId) return turn;
-  const result = block.content;
+  const result = withoutInlineData(block.content);
   const structured = isRecord(toolUseResult) ? toolUseResult : null;
   const patch = structured ? patchDiff(structured.structuredPatch) : "";
   const structuredUsage = structured && isRecord(structured.usage) ? structured.usage : null;
