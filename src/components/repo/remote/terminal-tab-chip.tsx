@@ -6,7 +6,7 @@ import { terminalLeafId } from "@/lib/terminal/leaf-id";
 import type { TerminalTab } from "@/lib/terminal-store";
 import { cn } from "@/lib/utils";
 import { SquareTerminal, X } from "lucide-react";
-import { m } from "motion/react";
+import { m, useReducedMotionConfig } from "motion/react";
 
 interface Props {
   path: string;
@@ -27,6 +27,7 @@ export function TerminalTabChip({
   onClose,
   closeLabel,
 }: Props) {
+  const reduceMotion = useReducedMotionConfig();
   const TabIcon = integrationOf(tab)?.icon ?? SquareTerminal;
   const busy = useTerminalActivity(
     (s) => !!s.busy[terminalLeafId(path, tab.id)],
@@ -69,8 +70,8 @@ export function TerminalTabChip({
           {busy && (
             <m.span
               className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-git-branch"
-              initial={{ transform: "scale(0.4)", opacity: 0 }}
-              animate={{ transform: ["scale(1)", "scale(0.85)", "scale(1)"], opacity: 1 }}
+              initial={reduceMotion ? { opacity: 0 } : { transform: "scale(0.4)", opacity: 0 }}
+              animate={reduceMotion ? { opacity: 1 } : { transform: ["scale(1)", "scale(0.85)", "scale(1)"], opacity: 1 }}
               transition={{
                 transform: { repeat: Infinity, duration: 1.2, ease: "easeInOut" },
                 opacity: { duration: 0.2 },

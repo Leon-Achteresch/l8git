@@ -8,7 +8,7 @@ import { RepoStripStyleContext } from "./repo-strip-style";
 import { RepoTabPicker } from "./repo-tab-picker";
 import { RepoWorkspaceSwitch } from "./repo-workspace-switch";
 import { RepoForestDnd, useRepoForest } from "./use-repo-forest";
-import { m } from "motion/react";
+import { m, useReducedMotionConfig } from "motion/react";
 
 export function RepoTabBar({
   variant = "classic",
@@ -17,6 +17,7 @@ export function RepoTabBar({
   variant?: "classic" | "labeled" | "flat";
   withWorkspaceSwitch?: boolean;
 }) {
+  const reduceMotion = useReducedMotionConfig();
   const { activePath, activeLoading } = useRepoStore(
     useShallow((s) => ({
       activePath: s.activePath,
@@ -60,7 +61,7 @@ export function RepoTabBar({
 
   return (
     <div className="relative flex min-w-0 flex-1 items-stretch self-stretch">
-      {activePath && activeLoading && (
+      {activePath && activeLoading && !reduceMotion && (
         <div
           className="pointer-events-none absolute bottom-0 left-0 right-0 z-20 h-0.5 overflow-hidden"
           aria-hidden

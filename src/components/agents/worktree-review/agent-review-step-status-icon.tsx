@@ -5,7 +5,7 @@ import {
   Loader2,
   TriangleAlert,
 } from "lucide-react";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { AnimatePresence, m, useReducedMotionConfig } from "motion/react";
 
 import { spinTransition } from "@/components/motion/kit";
 import { SPRING_SWAP } from "@/lib/motion/ease";
@@ -18,7 +18,7 @@ const STEP_ICONS: Record<AgentReviewStepId, typeof Check> = {
 };
 
 export function AgentReviewStepStatusIcon({ step }: { step: AgentReviewStep }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   const Icon = STEP_ICONS[step.id];
 
   return (

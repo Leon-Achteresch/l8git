@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { GitHooksDetail } from "./git-hooks-detail";
 import { GitHooksList } from "./git-hooks-list";
 import { spinTransition } from "@/components/motion/kit";
-import { m } from "motion/react";
+import { m, useReducedMotionConfig } from "motion/react";
 
 const layoutStorageKey = "l8git.hooks-split.layout.v1";
 
@@ -94,6 +94,7 @@ exit 0
 }
 
 export function GitHooksPanel({ path }: { path: string }) {
+  const reduceMotion = useReducedMotionConfig();
   const reloadGitHooks = useRepoStore((s) => s.reloadGitHooks);
   const gitHooksForPath = useRepoStore((s) => s.gitHooks[path]) ?? [];
 
@@ -185,7 +186,7 @@ export function GitHooksPanel({ path }: { path: string }) {
           >
             {isContentLoading ? (
               <div className="flex h-full items-center justify-center">
-                <m.div animate={{ transform: ["rotate(0deg)", "rotate(360deg)"] }} transition={spinTransition} className="h-5 w-5 rounded-full border-2 border-border border-t-foreground" />
+                <m.div animate={reduceMotion ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }} transition={reduceMotion ? undefined : spinTransition} className="h-5 w-5 rounded-full border-2 border-border border-t-foreground" />
               </div>
             ) : (
               <GitHooksDetail
