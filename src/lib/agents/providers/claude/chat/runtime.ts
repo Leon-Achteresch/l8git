@@ -97,9 +97,10 @@ export function closeIdleClients(keepVisible = false, onlyThreadId?: string): vo
 
 const hiddenCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function hasBackgroundWork(conversation: AgentConversation | undefined): boolean {
+export function hasBackgroundWork(conversation: AgentConversation | undefined): boolean {
   return conversation?.turns.some((turn) =>
-    turn.items.some((item) => item.background === true || item.status === "detached")) ?? false;
+    turn.items.some((item) => item.background === true || item.status === "detached"
+      || (item.type === "collabAgentToolCall" && Object(item.arguments).run_in_background === true))) ?? false;
 }
 
 export function scheduleHiddenClose(threadId: string): void {
