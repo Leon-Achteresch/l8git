@@ -402,6 +402,14 @@ fn text_from_content(content: &Value) -> Option<String> {
 const TRANSCRIPT_RESULT_KEYS: [&str; 6] =
     ["structuredPatch", "usage", "interrupted", "stdout", "stderr", "returnCode"];
 
+fn drop_inline_data(block: &mut Value) {
+    if let Some(source) = block.get_mut("source").and_then(Value::as_object_mut) {
+        if source.get("type").and_then(Value::as_str) == Some("base64") {
+            source.remove("data");
+        }
+    }
+}
+
 fn sanitize_entry(mut entry: Value) -> Value {
     if let Some(object) = entry.as_object_mut() {
         match object.get_mut("toolUseResult") {
@@ -420,6 +428,10 @@ fn sanitize_entry(mut entry: Value) -> Value {
         .and_then(Value::as_array_mut)
     {
         for block in content {
+            drop_inline_data(block);
+            if let Some(inner) = block.get_mut("content").and_then(Value::as_array_mut) {
+                inner.iter_mut().for_each(drop_inline_data);
+            }
             if let Some(object) = block.as_object_mut() {
                 object.remove("signature");
             }
@@ -1915,6 +1927,17 @@ mod tests {
         let entry = sanitize_entry(serde_json::json!({"type": "user", "toolUseResult": [{"type": "image"}]}));
         assert!(entry.get("toolUseResult").is_none());
         assert_eq!(entry["type"], "user");
+        let image = serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}});
+        let entry = sanitize_entry(serde_json::json!({"type": "user", "message": {"content": [
+            image,
+            {"type": "tool_result", "content": [{"type": "text", "text": "shot"}, image]},
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}}
+        ]}}));
+        let stripped = serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png"}});
+        assert_eq!(entry["message"]["content"][0], stripped);
+        assert_eq!(entry["message"]["content"][1]["content"][1], stripped);
+        assert_eq!(entry["message"]["content"][1]["content"][0]["text"], "shot");
+        assert!(entry["message"]["content"][2]["source"].get("data").is_none());
     }
 
     #[test]
