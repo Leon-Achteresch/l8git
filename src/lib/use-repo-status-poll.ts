@@ -26,8 +26,6 @@ export function useRepoStatusPoll() {
     let dueAt = 0;
     const unlistenFns: (() => void)[] = [];
     let gitDirty = false;
-    let worktreeDirty = false;
-    let watching = false;
 
     const pollIntervalMs = () =>
       document.visibilityState === "visible"
@@ -91,13 +89,9 @@ export function useRepoStatusPoll() {
       listen<string>("repo-changed", (event) => {
         if (cancelled) return;
         if (event.payload !== activePath) return;
-        watching = true;
         // While hidden, the fallback timer provides bounded refreshes. The
         // visibility handler catches up immediately when the user returns.
-        if (document.visibilityState !== "visible") {
-          worktreeDirty = true;
-          return;
-        }
+        if (document.visibilityState !== "visible") return;
         void worktreeRefresh.request();
       }),
     );
@@ -106,7 +100,6 @@ export function useRepoStatusPoll() {
       listen<string>("repo-git-changed", (event) => {
         if (cancelled) return;
         if (event.payload !== activePath) return;
-        watching = true;
         if (document.visibilityState !== "visible") {
           gitDirty = true;
           return;
@@ -122,16 +115,9 @@ export function useRepoStatusPoll() {
         return;
       }
       const repoChanged = gitDirty;
-      const treeChanged = worktreeDirty;
       gitDirty = false;
-      worktreeDirty = false;
-      if (!watching) {
-        void tick();
-        scheduleAfter(pollIntervalMs());
-      } else {
-        reschedule();
-        if (treeChanged && !repoChanged) void worktreeRefresh.request();
-      }
+      void tick();
+      scheduleAfter(pollIntervalMs());
       if (repoChanged) void tickRepo();
     };
 
