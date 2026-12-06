@@ -161,14 +161,20 @@ impl ServerState {
             .or_default()
             .insert(connection);
         let result = crate::watcher::watch_repo_inner(path.to_string());
-        if result.is_err() && added {
-            let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(owners) = watched.get_mut(path) {
-                owners.remove(&connection);
-                if owners.is_empty() {
-                    watched.remove(path);
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        match &result {
+            Err(_) if added => {
+                if let Some(owners) = watched.get_mut(path) {
+                    owners.remove(&connection);
+                    if owners.is_empty() {
+                        watched.remove(path);
+                    }
                 }
             }
+            Ok(()) if !watched.contains_key(path) => {
+                let _ = crate::watcher::unwatch_repo_inner(path.to_string());
+            }
+            _ => {}
         }
         result
     }
@@ -200,6 +206,15 @@ impl ServerState {
             }
             true
         });
+    }
+
+    pub fn watched(&self) -> Vec<String> {
+        self.watched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect()
     }
 
     pub fn unwatch_all(&self) {

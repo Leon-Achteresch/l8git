@@ -241,7 +241,9 @@ fn worktree_changed(root: &Path, paths: HashSet<PathBuf>, cache: &mut HashMap<Pa
         .iter()
         .map(|[source, _, pattern, path]| {
             let ignored = !source.is_empty() && !pattern.starts_with('!');
-            let in_checkout = Path::new(source).is_relative() && !source.starts_with("..");
+            let source = Path::new(source);
+            let in_checkout = source == Path::new(".git/info/exclude")
+                || (source.is_relative() && !source.starts_with("..") && source.ends_with(".gitignore"));
             (*path, (ignored, in_checkout))
         })
         .collect();
