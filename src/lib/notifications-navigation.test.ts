@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(async () => {}), openThread: vi.fn(async () => {}), invoke: vi.fn(async () => ({ number: 901, title: 'Older pull request' })) }));
 vi.mock('@/lib/router', () => ({ router: { navigate: mocks.navigate } }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@/lib/agents/active-chat-store', () => ({ chatStoreFor: () => ({ getState: () => ({ conversations: { second: { path: '/second' }, first: { path: '/first' } }, openThread: mocks.openThread }) }) }));
+vi.mock('@/lib/agents/active-chat-store', () => ({ chatStoreFor: () => ({ getState: () => ({ conversations: { second: { path: '/second' }, first: { path: '/first' } }, threadsByPath: { '/closed': [{ id: 'closed', path: '/closed' }] }, openThread: mocks.openThread }) }) }));
 import { armRemoteActivityNotifications, navigateToTarget } from './notifications-wiring';
 import { useRemoteOps } from './remote-ops';
 import * as notifications from './notifications';
@@ -40,6 +40,12 @@ describe('notification navigation', () => {
     expect(mocks.openThread).toHaveBeenCalledWith('/second', 'second');
     expect(useRepoStore.getState().activePath).toBe('/second');
     expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/' });
+  });
+  it('finds a session whose live conversation was already released', async () => {
+    useRepoStore.setState({ reload: async () => {}, activePath: null, repos: { '/closed': { path: '/closed', branch: 'main', branches: [], commits: [], tags: [] } }, prs: {} });
+    await navigateToTarget({ view: 'agents', provider: 'codex', threadId: 'closed' });
+    expect(mocks.openThread).toHaveBeenCalledWith('/closed', 'closed');
+    expect(useRepoStore.getState().activePath).toBe('/closed');
   });
   it('loads and focuses an older PR in the requested repository', async () => {
     useRepoStore.setState({ reload: async () => {}, activePath: '/first', repos: { '/first': { path: '/first', branch: 'main', branches: [], commits: [], tags: [] }, '/second': { path: '/second', branch: 'main', branches: [], commits: [], tags: [] } }, prs: {} });
