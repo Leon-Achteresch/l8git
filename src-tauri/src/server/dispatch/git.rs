@@ -270,6 +270,10 @@ pub async fn dispatch(
             crate::git::delete_branch(path, name, force).await
         }
 
+        "rename_branch" (path: String, old_name: String, new_name: String) => {
+            crate::git::rename_branch(path, old_name, new_name).await
+        }
+
         "delete_remote_branch" (path: String, remote_ref: String) => {
             crate::git::delete_remote_branch(path, remote_ref).await
         }

@@ -142,7 +142,7 @@ Instead of switching between windows or terminals, l8git puts every repository o
 - **Capability marketplace** — search GitHub for skills, MCP servers, hooks, commands and plugins, sorted by stars, and install them into the CLI of your choice
 
 ### Quality of Life
-- **Command palette** — every action reachable without the mouse
+- **Command palette** — every action reachable without the mouse; Sublime Merge–style multi-step commands (`Mod+Shift+P`: “Merge Branch…” → pick a branch)
 - **Hotkey rebinding** — remap every shortcut, with conflict detection
 - **Onboarding** — open a repo, see the graph, configure your own AI provider or Ollama and create a commit message; interactive mini tour
 - **Themes** — light, dark, and system theme with smooth transitions

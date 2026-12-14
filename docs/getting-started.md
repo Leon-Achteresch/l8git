@@ -92,7 +92,7 @@ The panel bar itself is configurable under **Settings → Sidebar**: reorder or 
 
 - push, pull, fetch
 - stage or unstage eligible files in the working copy. Both actions recheck the file list and skip merge conflicts and embedded repositories.
-- new branch, rebase, interactive rebase
+- create, rename, delete, merge and rebase branches; interactive rebase
 - jump to any sidebar panel
 - toggle the terminal, toggle the diff layout
 - undo the last operation, open the reflog, open the git command log
@@ -100,6 +100,20 @@ The panel bar itself is configurable under **Settings → Sidebar**: reorder or 
 - open a repository, open settings, restart the tour
 
 `Mod+Enter` on a branch result checks it out instead of jumping to its history. For a full history search (by hash, author, email, subject, body or changed path) use the search in the History toolbar.
+
+#### Commands step by step (Sublime Merge style)
+
+`Mod+Shift+P` (or `Mod+P`) opens the same palette with commands only; typing `>` in `Mod+K` does the same. Matching is fuzzy, so `mb` finds **Merge Branch…** and `co` finds **Checkout…**. The commands you used last appear first in the commands palette, and each row shows the git command it runs and its shortcut.
+
+A command ending in `…` asks for what it needs in the same palette: **Merge Branch…** lists the branches, **Create Branch…** asks for a name, **Push…** offers `--set-upstream`, `--follow-tags` and the force variants. A breadcrumb shows the steps so far. `Backspace` in an empty input or `Escape` goes back one step.
+
+- Type the argument straight away: `merge login` offers **Merge Branch… › feature/login**, `co rel` offers **Checkout… › release/1.2**. In the commands palette Enter runs it; in `Mod+K` it opens the step with that entry selected, so a second Enter runs it.
+- Destructive steps (delete branch, drop stash, force push, `reset --hard`, abort) always start on **Cancel**, so pressing Enter twice never deletes anything.
+- `Mod+Enter` on **Create Branch…**, **Stash…** and **Create Tag…** opens the full dialog with all options. On **Merge Branch…**, **Rebase Branch…** and **Reset to Commit…** it does the same once a branch or commit is picked.
+- **Run Git Command…** runs any `git` command in the embedded terminal.
+- While a merge, rebase or cherry-pick is in progress, **Continue**, **Skip** and **Abort** appear in the list.
+
+Direct shortcuts: `Mod+B` Checkout…, `Mod+Shift+B` Create Branch…, `Mod+Shift+O` Switch Repository…. All of them can be changed under **Settings → Keyboard shortcuts**.
 
 To find a tracked file, enter part of its path or a suffix such as `*.tar.gz` and choose **Find tracked files matching…**. The Blame explorer opens with that filter. Select a file to see who last changed each line. Press **Escape** in the filter to return to the directory tree.
 

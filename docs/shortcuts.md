@@ -8,7 +8,11 @@
 
 | Shortcut | Action |
 |----------|--------|
-| `Mod+K` | Open command palette |
+| `Mod+K` | Open command palette (search and commands) |
+| `Mod+Shift+P` / `Mod+P` | Open command palette with commands only (Sublime Merge style) |
+| `Mod+B` | Checkout… (pick or create a branch) |
+| `Mod+Shift+B` | Create Branch… |
+| `Mod+Shift+O` | Switch Repository… |
 | `Mod+R` | Reload active repository |
 | `F5` | Reload active repository (alternate) |
 | `Mod+Shift+R` | Reload all repositories |
@@ -83,7 +87,10 @@ These are fixed keys inside specific surfaces:
 
 | Key | Action |
 |-----|--------|
-| `Mod+Enter` | Check out the selected branch instead of jumping to its history |
+| `Mod+Enter` | Check out the selected branch instead of jumping to its history; on a command with “More options…” open its full dialog |
+| `>` | As the first character in `Mod+K`: show commands only |
+| `Backspace` (empty input) / `Escape` | Go back one step in a multi-step command |
+| `Enter` | Run the command, pick the option or confirm the input. Confirmation steps start on **Cancel** |
 
 **Agent chat**
 
