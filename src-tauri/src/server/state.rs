@@ -153,54 +153,59 @@ impl ServerState {
     }
 
     pub fn watch(&self, connection: u64, path: &str) -> Result<(), String> {
-        crate::watcher::watch_repo_inner(path.to_string())?;
-        self.watched
+        let added = self
+            .watched
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(path.to_string())
             .or_default()
             .insert(connection);
-        Ok(())
-    }
-
-    pub fn unwatch(&self, connection: u64, path: &str) -> Result<(), String> {
-        let orphaned = {
-            let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-            match watched.get_mut(path) {
-                Some(owners) => {
+        let result = crate::watcher::watch_repo_inner(path.to_string());
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        match &result {
+            Err(_) if added => {
+                if let Some(owners) = watched.get_mut(path) {
                     owners.remove(&connection);
-                    let orphaned = owners.is_empty();
-                    if orphaned {
+                    if owners.is_empty() {
                         watched.remove(path);
                     }
-                    orphaned
                 }
-                None => true,
             }
+            Ok(()) if !watched.contains_key(path) => {
+                let _ = crate::watcher::unwatch_repo_inner(path.to_string());
+            }
+            _ => {}
+        }
+        result
+    }
+    pub fn unwatch(&self, connection: u64, path: &str) -> Result<(), String> {
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        let orphaned = match watched.get_mut(path) {
+            Some(owners) => {
+                owners.remove(&connection);
+                let orphaned = owners.is_empty();
+                if orphaned {
+                    watched.remove(path);
+                }
+                orphaned
+            }
+            None => true,
         };
         if orphaned {
             crate::watcher::unwatch_repo_inner(path.to_string())?;
         }
         Ok(())
     }
-
     pub fn unwatch_connection(&self, connection: u64) {
-        let orphaned: Vec<String> = {
-            let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-            let mut orphaned = Vec::new();
-            watched.retain(|path, owners| {
-                owners.remove(&connection);
-                if owners.is_empty() {
-                    orphaned.push(path.clone());
-                    return false;
-                }
-                true
-            });
-            orphaned
-        };
-        for path in orphaned {
-            let _ = crate::watcher::unwatch_repo_inner(path);
-        }
+        let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        watched.retain(|path, owners| {
+            owners.remove(&connection);
+            if owners.is_empty() {
+                let _ = crate::watcher::unwatch_repo_inner(path.clone());
+                return false;
+            }
+            true
+        });
     }
 
     pub fn watched(&self) -> Vec<String> {
@@ -248,19 +253,30 @@ impl ConnectionHandle {
         self.dropped.notified().await;
     }
 
-    pub fn record_resource(&self, cmd: &str, args: &Value, data: &Value) {
+    pub fn record_resource(&self, state: &ServerState, cmd: &str, args: &Value, data: &Value) {
+        let mut resources = self.resources.lock().unwrap_or_else(|e| e.into_inner());
+        resources.record(cmd, args, data);
+        if resources.released {
+            let late = std::mem::replace(&mut *resources, ConnResources::released());
+            drop(resources);
+            late.close(state);
+        }
+    }
+
+    pub fn is_released(&self) -> bool {
         self.resources
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .record(cmd, args, data);
+            .released
     }
 
     pub fn release_resources(&self, state: &ServerState) {
-        let resources = std::mem::take(
+        let resources = std::mem::replace(
             &mut *self
                 .resources
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()),
+            ConnResources::released(),
         );
         resources.close(state);
         state.unwatch_connection(self.id);
@@ -348,6 +364,29 @@ mod tests {
         drop(slots);
         assert_eq!(state.open_sessions(), 0);
         assert!(state.acquire_session().is_some());
+    }
+
+    #[test]
+    fn resources_opened_after_release_are_closed_instead_of_kept() {
+        let state = state();
+        let (tx, _rx) = mpsc::channel(2);
+        let conn = ConnectionHandle::new(1, tx);
+        conn.record_resource(&state, "pty_open", &json!({}), &json!(3));
+        assert_eq!(conn.resources.lock().unwrap().ptys(), vec![3]);
+
+        conn.release_resources(&state);
+        conn.record_resource(&state, "pty_open", &json!({}), &json!(7));
+        conn.record_resource(
+            &state,
+            "agent_transport_open",
+            &json!({}),
+            &json!({ "id": 8, "sessionId": "late" }),
+        );
+
+        let resources = conn.resources.lock().unwrap();
+        assert!(resources.released);
+        assert!(resources.ptys().is_empty());
+        assert!(resources.agents().is_empty());
     }
 
     #[tokio::test]

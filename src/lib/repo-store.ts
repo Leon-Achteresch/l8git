@@ -6,9 +6,10 @@ import { forgetRepoViewState } from "./repo-view-state";
 import { readPullRequests } from './provider-reads';
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 
 import { toastError } from '@/lib/error-toast';
+import { changedOnlyJSONStorage } from '@/lib/persist-storage';
 import i18n from '@/lib/i18n';
 import { trackPullRequests } from '@/lib/notifications';
 import { runRemoteOp } from '@/lib/remote-ops';
@@ -1001,8 +1002,18 @@ export const useRepoStore = create<RepoState>()(
               if (!current()) return;
               set(s => {
                 const { [path]: __, ...restLoad } = s.loading;
+                const prev = s.repos[path];
+                const known = new Map(prev?.commits.map(c => [c.hash, c.author_avatar]));
+                const next = {
+                  ...opened,
+                  commits: opened.commits.map(c =>
+                    c.author_avatar == null && known.get(c.hash) != null
+                      ? { ...c, author_avatar: known.get(c.hash) }
+                      : c
+                  ),
+                };
                 return {
-                  repos: { ...s.repos, [path]: opened },
+                  repos: sameByJson(prev, next) ? s.repos : { ...s.repos, [path]: next },
                   loading: restLoad,
                 };
               });
@@ -1134,6 +1145,8 @@ export const useRepoStore = create<RepoState>()(
           const handle = window.setTimeout(async () => {
             localStatusPending.delete(path);
             try {
+              const full = statusPending.has(path) ? statusInFlight.get(path) : undefined;
+              if (full) return await full;
               const entries = await invoke<StatusEntry[]>('repo_status', {
                 path,
               });
@@ -1910,7 +1923,7 @@ export const useRepoStore = create<RepoState>()(
     }),
     {
       name: 'l8git-repo',
-      storage: createJSONStorage(() => localStorage),
+      storage: changedOnlyJSONStorage(() => localStorage),
       partialize: state => ({
         paths: state.paths,
         activePath: state.activePath,
@@ -1933,7 +1946,7 @@ function scheduleRemoteCommitAvatars(repoPath: string, commits: Commit[]) {
           .filter(c => c.author_avatar != null)
           .map(c => [c.hash, c.author_avatar!] as const)
       );
-      if (newAvatars.size === 0) return s;
+      if (!r.commits.some(c => newAvatars.has(c.hash) && c.author_avatar !== newAvatars.get(c.hash))) return s;
       const updatedCommits = r.commits.map(c =>
         newAvatars.has(c.hash)
           ? { ...c, author_avatar: newAvatars.get(c.hash) }

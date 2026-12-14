@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useState, type CSSProperties } from "react";
 import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useHotkeys } from "@tanstack/react-hotkeys";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { useEverTrue } from "@/lib/use-ever-true";
 import { cn } from "@/lib/utils";
+import type { PaletteMode, PaletteRequest } from "./app-command-palette";
 
 const AppCommandPalette = lazy(() => import("./app-command-palette").then(m => ({ default: m.AppCommandPalette })));
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
@@ -14,20 +15,41 @@ const MOD_KEY = IS_MAC ? "⌘" : "Ctrl";
 export function AppHeaderSearch({ variant = "pill" }: { variant?: "pill" | "wide" | "icon" } = {}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [request, setRequest] = useState<PaletteRequest>({ mode: "search", flowId: null, nonce: 0 });
   const used = useEverTrue(open);
   const bindings = useHotkeyBindings();
-  useHotkeys([{
-    hotkey: bindings.commandPalette,
-    callback: () => setOpen(previous => !previous),
-    options: { preventDefault: true, meta: { name: t("hotkeys.commandPalette") } },
-  }]);
+  const show = useCallback((mode: PaletteMode, flowId: string | null = null) => {
+    setRequest(previous => ({ mode, flowId, nonce: previous.nonce + 1 }));
+    setOpen(true);
+  }, []);
+  const toggle = (mode: PaletteMode) => () => {
+    if (open && request.mode === mode) setOpen(false);
+    else show(mode);
+  };
+  const options = (name: string) => ({ preventDefault: true, meta: { name: t(name) } });
+  const outsideTerminal = (name: string, action: () => void) => ({
+    callback: (event: KeyboardEvent) => {
+      if (!IS_MAC && event.target instanceof Element && event.target.closest(".xterm")) return;
+      event.preventDefault();
+      action();
+    },
+    options: { preventDefault: false, meta: { name: t(name) } },
+  });
+  useHotkeys([
+    { hotkey: bindings.commandPalette, callback: toggle("search"), options: options("hotkeys.commandPalette") },
+    { hotkey: bindings.commandPaletteCommands, ...outsideTerminal("hotkeys.commandPaletteCommands", toggle("commands")) },
+    { hotkey: bindings.commandPaletteCommandsAlt, ...outsideTerminal("hotkeys.commandPaletteCommandsAlt", toggle("commands")) },
+    { hotkey: bindings.paletteCheckout, ...outsideTerminal("hotkeys.paletteCheckout", () => show("commands", "cmd:checkout")) },
+    { hotkey: bindings.paletteCreateBranch, ...outsideTerminal("hotkeys.paletteCreateBranch", () => show("commands", "cmd:create-branch")) },
+    { hotkey: bindings.paletteSwitchRepo, ...outsideTerminal("hotkeys.paletteSwitchRepo", () => show("commands", "cmd:switch-repo")) },
+  ]);
 
   return <>
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        onClick={() => setOpen(true)}
+        onClick={() => show("search")}
         style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
         aria-label={t("appSearch.triggerPlaceholder")}
         title={`${t("appSearch.triggerPlaceholder")} (${MOD_KEY}K)`}
@@ -61,6 +83,6 @@ export function AppHeaderSearch({ variant = "pill" }: { variant?: "pill" | "wide
         )}
       </Button>
 
-    {used && <Suspense fallback={null}><AppCommandPalette open={open} setOpen={setOpen} /></Suspense>}
+    {used && <Suspense fallback={null}><AppCommandPalette open={open} setOpen={setOpen} request={request} /></Suspense>}
   </>;
 }

@@ -35,6 +35,7 @@ import {
 import {
   closeIdleClients,
   flushStreamEvents,
+  scheduleHiddenClose,
   scheduleStreamEvent,
   updateCapabilities,
   updateConversation,
@@ -269,6 +270,8 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
         runtimeState.surfaceReleaseTimer = null;
         if (runtimeState.surfaceReferences === 0) closeIdleClients();
       }, 1_000);
+    } else if (claudeChatStore.getState().visibleThreadId !== threadId) {
+      scheduleHiddenClose(threadId);
     }
     return;
   }

@@ -1,4 +1,5 @@
 import { invoke } from "@/lib/platform/ipc";
+import { searchRepoFiles } from "@/lib/agents/repo-files";
 import { kvGet, kvSet } from "@/lib/platform/kv";
 import {
   OPENCODE_SESSION_PREFS_KEY as SESSION_PREFS_KEY,
@@ -25,7 +26,6 @@ import type { RpcId } from "@/lib/agents/rpc-client";
 import type {
   AgentAttachment,
   AgentConversation,
-  AgentFileMatch,
   AgentItem,
   AgentMcpServer,
   AgentModelOption,
@@ -48,13 +48,15 @@ const STREAM_FLUSH_MS = 100;
 const MAX_CACHED_CONVERSATIONS = 6;
 const clients = new Map<string, OpenCodeClient>();
 const clientPromises = new Map<string, Promise<OpenCodeClient>>();
+const LIST_ONLY_CLIENT_IDLE_MS = 60_000;
+const listOnlyCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const sessionPaths = new Set<string>();
 const pathByThread = new Map<string, string>();
 const commandsByPath = new Map<string, Command[]>();
 const configByPath = new Map<string, OpenCodeConfigOption[]>();
 const replayingThreads = new Set<string>();
 const conversationLastUsed = new Map<string, number>();
 const permissionOptionsByRequest = new Map<string, Array<{ optionId: string; kind: string }>>();
-const repoFileCache = new Map<string, { expiresAt: number; data: Array<{ path: string; lowerPath: string; fileName: string }> }>();
 const catalogWarmups = new Set<string>();
 const updateQueue = new Map<string, UnknownRecord[]>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -661,6 +663,7 @@ async function connectClient(path: string): Promise<OpenCodeClient> {
     onDiagnostic: (line) =>
       openCodeChatStore.setState((state) => ({ diagnostics: [...state.diagnostics.slice(-99), line] })),
     onExit: () => {
+      if (clients.get(path) !== client) return;
       clients.delete(path);
       clientPromises.delete(path);
       openCodeChatStore.setState((state) => {
@@ -674,10 +677,23 @@ async function connectClient(path: string): Promise<OpenCodeClient> {
   });
   await client.connect();
   clients.set(path, client);
+  scheduleListOnlyClose(path);
   return client;
 }
 
+function scheduleListOnlyClose(path: string): void {
+  clearTimeout(listOnlyCloseTimers.get(path));
+  listOnlyCloseTimers.set(path, setTimeout(() => {
+    listOnlyCloseTimers.delete(path);
+    const client = clients.get(path);
+    if (!client || sessionPaths.has(path)) return;
+    clients.delete(path);
+    void client.close().catch(() => {});
+  }, LIST_ONLY_CLIENT_IDLE_MS));
+}
+
 function ensureClient(path: string): Promise<OpenCodeClient> {
+  scheduleListOnlyClose(path);
   const existing = clients.get(path);
   if (existing) return Promise.resolve(existing);
   const pending = clientPromises.get(path);
@@ -728,24 +744,6 @@ async function applySessionSettings(client: OpenCodeClient, sessionId: string): 
   for (const selection of openCodeChatStore.getState().configSelections) {
     await client.setConfigOption(sessionId, selection.id, selection.value).catch(() => {});
   }
-}
-
-function loadRepoFiles(path: string): Promise<Array<{ path: string; lowerPath: string; fileName: string }>> {
-  const cached = repoFileCache.get(path);
-  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.data);
-  return invoke<string[]>("repo_list_files", { path }).then((files) => {
-    const data = files.map((file) => ({
-      path: file,
-      lowerPath: file.toLocaleLowerCase(),
-      fileName: file.split(/[\\/]/u).pop() ?? file,
-    }));
-    if (repoFileCache.size >= 3) {
-      const oldest = repoFileCache.keys().next().value;
-      if (oldest) repoFileCache.delete(oldest);
-    }
-    repoFileCache.set(path, { expiresAt: Date.now() + 30_000, data });
-    return data;
-  });
 }
 
 function promptBlocks(text: string, attachments: AgentAttachment[]): OpenCodeContentBlock[] {
@@ -1023,6 +1021,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
     // die offene Unterhaltung noch leer ist, wird sie wiederverwendet statt
     // eine weitere leere Session zu hinterlassen.
     if (openId && open && !open.loading && !open.activeTurnId && open.turns.length === 0) return openId;
+    sessionPaths.add(path);
     const client = await ensureClient(path);
     set((state) => ({ sessionStatusByThread: { ...state.sessionStatusByThread, [path]: "connecting" } }));
     const config = await client.newSession();
@@ -1070,6 +1069,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
     }));
     replayingThreads.add(threadId);
     try {
+      sessionPaths.add(path);
       const client = await ensureClient(path);
       // `session/load` replays the transcript as session/update notifications
       // before it resolves, so the queued batch below becomes the history.
@@ -1218,6 +1218,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
     await get().steerMessage(threadId, "/compact");
   },
   forkThread: async (path, threadId) => {
+    sessionPaths.add(path);
     const client = await ensureClient(path);
     const config = await client.forkSession(threadId);
     const forkId = config.sessionId;
@@ -1267,19 +1268,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
     await openCodeCli(["mcp", "auth", name], cwd ?? undefined);
     return "";
   },
-  searchFiles: async (path, query) => {
-    const files = await loadRepoFiles(path);
-    const terms = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-    return files
-      .filter((file) => terms.every((term) => file.lowerPath.includes(term)))
-      .slice(0, 200)
-      .map((file, index): AgentFileMatch => ({
-        root: path,
-        path: file.path,
-        fileName: file.fileName,
-        score: 200 - index,
-      }));
-  },
+  searchFiles: searchRepoFiles,
   listHooks: async () => [],
   listPlugins: async () => [],
   detectExternalAgentConfig: async () => [],

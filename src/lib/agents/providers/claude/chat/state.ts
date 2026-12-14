@@ -73,18 +73,11 @@ export const catalogWarmups = new Set<string>();
 export const transcriptPromises = new Map<string, Promise<ClaudeSessionTranscript>>();
 export const threadListPromises = new Map<string, Promise<ClaudeSessionSummary[]>>();
 export const threadListCache = new Map<string, { expiresAt: number; data: ClaudeSessionSummary[] }>();
-export const repoFileCache = new Map<string, {
-  expiresAt: number;
-  data: Array<{ path: string; lowerPath: string; fileName: string }>;
-}>();
-export const repoFilePromises = new Map<string, Promise<Array<{ path: string; lowerPath: string; fileName: string }>>>();
 export const conversationLastUsed = new Map<string, number>();
 export const HIDDEN_CLIENT_IDLE_MS = 60_000;
 
 export const STREAM_FLUSH_MS = 100;
 export const THREAD_LIST_CACHE_MS = 10_000;
-export const REPO_FILE_CACHE_MS = 30_000;
-export const MAX_REPO_FILE_CACHES = 3;
 export const MAX_CAPABILITY_PATHS = 8;
 export const MAX_THREAD_LIST_CACHES = 8;
 export const MAX_WARM_CLIENTS = 2;

@@ -4,11 +4,11 @@ import i18n, { changeAppLanguage, loadLocaleResources } from "@/lib/i18n";
 import { APP_LOCALES, isAppLocale } from "@/lib/locales";
 
 describe("i18n", () => {
-  it("startet in der Standardsprache und laedt nur sie plus den Fallback", () => {
+  it("startet in der Standardsprache und laedt nur sie", () => {
     expect(i18n.language).toBe("de");
     expect(i18n.t("settings.languageTitle")).toBe("Sprache");
     expect(i18n.hasResourceBundle("de", "translation")).toBe(true);
-    expect(i18n.hasResourceBundle("en", "translation")).toBe(true);
+    expect(i18n.hasResourceBundle("en", "translation")).toBe(false);
     expect(i18n.hasResourceBundle("fr", "translation")).toBe(false);
   });
 

@@ -2,13 +2,13 @@ use crate::coded;
 use crate::error::{required, Label};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use notify_debouncer_full::{new_debouncer_opt, Debouncer, FileIdCache, NoCache};
 
 #[derive(Default)]
 struct Registration {
@@ -61,9 +61,11 @@ const IGNORED_DIR_NAMES: &[&str] = &[
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const MAX_SPLIT_DEPTH: usize = 2;
-const POLL_INTERVAL: Duration = Duration::from_millis(300);
+const DEBOUNCE: Duration = Duration::from_millis(600);
+const IGNORE_CHECK_LIMIT: usize = 1024;
+const IGNORE_CACHE_TTL: Duration = Duration::from_secs(300);
 const CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(3);
-pub(crate) const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
+pub const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
 
 fn is_ignored_dir_name(name: &str) -> bool {
     IGNORED_DIR_NAMES
@@ -79,6 +81,15 @@ fn is_ignored_path(roots: &[PathBuf], path: &Path) -> bool {
     let Some(rel) = relative_to_roots(roots, path) else {
         return false;
     };
+    if rel == Path::new(".git/FETCH_HEAD") {
+        return true;
+    }
+    if rel.starts_with(".git/worktrees") {
+        let depth = rel.components().count();
+        if depth > 4 || (depth == 4 && rel.file_name() != Some(std::ffi::OsStr::new("HEAD"))) {
+            return true;
+        }
+    }
     let mut in_git_dir = false;
     for comp in rel.components() {
         let Component::Normal(raw) = comp else {
@@ -139,6 +150,115 @@ fn is_catalog_change(catalog: &Path, path: &Path, kind: EventKind) -> bool {
         2 => relative.file_name().is_some_and(|name| name == "gitdir" || name == "locked"),
         _ => false,
     }
+}
+
+fn git_rel(path: &Path) -> Option<String> {
+    let parts = path
+        .components()
+        .map(|part| match part {
+            Component::Normal(raw) => raw.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn check_ignore(root: &Path, input: Vec<u8>) -> Option<String> {
+    use std::io::Write;
+    let mut child = crate::cmd::local_git_command()
+        .arg("-C")
+        .arg(root)
+        .args(["check-ignore", "-z", "--stdin", "--verbose", "--non-matching"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let output = child.wait_with_output().ok()?;
+    writer.join().ok()?.ok()?;
+    matches!(output.status.code(), Some(0 | 1)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+struct GitDirs {
+    private: Vec<PathBuf>,
+    common: Vec<PathBuf>,
+}
+
+fn with_canonical(path: PathBuf) -> Vec<PathBuf> {
+    match path.canonicalize() {
+        Ok(canonical) if canonical != path => vec![path, canonical],
+        _ => vec![path],
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum GitDirChange {
+    Index,
+    Meta,
+}
+
+fn outside_git_change(dirs: &GitDirs, path: &Path) -> Option<GitDirChange> {
+    let noise = |rest: &Path| {
+        rest.components().any(|part| matches!(part.as_os_str().to_str(), Some("objects" | "logs")))
+            || rest.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".lock"))
+    };
+    if let Some(rest) = dirs.private.iter().find_map(|dir| path.strip_prefix(dir).ok()) {
+        if rest.as_os_str().is_empty() || rest.starts_with("worktrees") || noise(rest) {
+            return None;
+        }
+        return Some(if rest == Path::new("index") { GitDirChange::Index } else { GitDirChange::Meta });
+    }
+    let rest = dirs.common.iter().find_map(|dir| path.strip_prefix(dir).ok())?;
+    (!noise(rest) && (rest == Path::new("packed-refs") || rest.starts_with("refs") || rest.starts_with("reftable")))
+        .then_some(GitDirChange::Meta)
+}
+
+fn worktree_changed(root: &Path, paths: HashSet<PathBuf>, cache: &mut HashMap<PathBuf, bool>) -> bool {
+    let mut unknown = Vec::new();
+    for path in paths {
+        match cache.get(&path) {
+            Some(true) => {}
+            Some(false) => return true,
+            None => unknown.push(path),
+        }
+    }
+    if unknown.is_empty() {
+        return false;
+    }
+    let Some(rels) = unknown.iter().map(|path| git_rel(path)).collect::<Option<Vec<_>>>() else {
+        return true;
+    };
+    let input = rels.iter().flat_map(|rel| [rel.as_bytes(), b"\0"]).flatten().copied().collect();
+    let Some(out) = check_ignore(root, input) else {
+        return true;
+    };
+    let fields: Vec<&str> = out.split('\0').collect();
+    let ignored: HashMap<&str, (bool, bool)> = fields
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|[source, _, pattern, path]| {
+            let ignored = !source.is_empty() && !pattern.starts_with('!');
+            let source = Path::new(source);
+            let in_checkout = source == Path::new(".git/info/exclude")
+                || (source.is_relative() && !source.starts_with("..") && source.ends_with(".gitignore"));
+            (*path, (ignored, in_checkout))
+        })
+        .collect();
+    if cache.len() > 4 * IGNORE_CHECK_LIMIT {
+        cache.clear();
+    }
+    let mut changed = false;
+    for (path, rel) in unknown.into_iter().zip(&rels) {
+        let (ignored, in_checkout) = ignored.get(rel.as_str()).copied().unwrap_or((false, true));
+        changed |= !ignored;
+        if in_checkout || !ignored {
+            cache.insert(path, ignored);
+        }
+    }
+    changed
 }
 
 fn catalog_stamp(catalog: &Path) -> Result<Option<SystemTime>, std::io::ErrorKind> {
@@ -213,8 +333,8 @@ fn depth_from_root(roots: &[PathBuf], path: &Path) -> Option<usize> {
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn attach_dir<W: Watcher, C: FileIdCache>(
-    watcher: &mut Debouncer<W, C>,
+fn attach_dir<W: Watcher>(
+    watcher: &mut W,
     roots: &[PathBuf],
     dir: &Path,
     depth: usize,
@@ -251,13 +371,13 @@ fn attach_dir<W: Watcher, C: FileIdCache>(
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn attach_git_dir<W: Watcher, C: FileIdCache>(watcher: &mut Debouncer<W, C>, root: &Path) {
+fn attach_git_dir<W: Watcher>(watcher: &mut W, root: &Path) {
     let git_dir = root.join(".git");
     if !git_dir.is_dir() {
         return;
     }
     let _ = watcher.watch(&git_dir, RecursiveMode::NonRecursive);
-    for sub in ["refs", "info"] {
+    for sub in ["refs", "info", "reftable"] {
         let p = git_dir.join(sub);
         if p.is_dir() {
             let _ = watcher.watch(&p, RecursiveMode::Recursive);
@@ -265,9 +385,36 @@ fn attach_git_dir<W: Watcher, C: FileIdCache>(watcher: &mut Debouncer<W, C>, roo
     }
 }
 
+enum WatchJob {
+    Watch(String),
+    Unwatch(String),
+}
+
+fn watch_jobs() -> &'static std::sync::mpsc::Sender<WatchJob> {
+    static JOBS: OnceLock<std::sync::mpsc::Sender<WatchJob>> = OnceLock::new();
+    JOBS.get_or_init(|| {
+        let (tx, rx) = channel::<WatchJob>();
+        std::thread::spawn(move || {
+            for job in rx {
+                let result = match job {
+                    WatchJob::Watch(path) => watch_repo_inner(path),
+                    WatchJob::Unwatch(path) => unwatch_repo_inner(path),
+                };
+                if let Err(error) = result {
+                    log::warn!("repo watcher: {error}");
+                }
+            }
+        });
+        tx
+    })
+}
+
 #[tauri::command]
 pub fn watch_repo(path: String) -> Result<(), String> {
-    watch_repo_inner(path)
+    if path.trim().is_empty() {
+        return Err(required(Label::Path));
+    }
+    watch_jobs().send(WatchJob::Watch(path)).map_err(|err| err.to_string())
 }
 
 pub(crate) fn watch_repo_inner(path: String) -> Result<(), String> {
@@ -301,41 +448,25 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     }
 
     let (tx, rx) = channel();
-    let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
-        Duration::from_millis(600),
-        None,
-        tx,
-        NoCache::new(),
-        notify::Config::default(),
-    )
+    let mut watcher = RecommendedWatcher::new(tx, notify::Config::default())
         .map_err(|e| format!("watcher init failed: {e}"))?;
 
     #[allow(unused_mut)]
     let mut shallow: HashSet<PathBuf> = HashSet::new();
-    #[cfg(target_os = "macos")]
-    {
-        // ponytail: FSEvents streams are always recursive; notify emulates
-        // NonRecursive by filtering, so split watches only multiply events.
-        debouncer
-            .watch(&repo_path, RecursiveMode::Recursive)
-            .map_err(|e| format!("watcher attach failed: {e}"))?;
-    }
+    let mut extra: Vec<(PathBuf, RecursiveMode)> = Vec::new();
     #[cfg(not(target_os = "macos"))]
     {
-        attach_dir(&mut debouncer, &roots, &repo_path, 0, &mut shallow);
+        attach_dir(&mut watcher, &roots, &repo_path, 0, &mut shallow);
         if shallow.is_empty() {
             return Err("watcher attach failed".into());
         }
-        attach_git_dir(&mut debouncer, &repo_path);
+        attach_git_dir(&mut watcher, &repo_path);
     }
 
     let catalog_path = crate::git::repo_common_dir(&repo_path)
         .ok()
         .map(|common| common.join("worktrees"));
     let stamp = catalog_path.as_deref().map(catalog_stamp);
-    let members = catalog_path
-        .as_deref()
-        .and_then(|path| catalog_snapshot(path).ok());
     let catalog = catalog_path.map(|catalog| {
         let common = catalog.parent().expect("catalog has a common directory");
         let inside_root = roots.iter().any(|root| common.starts_with(root));
@@ -346,54 +477,112 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
             let already_watched =
                 !cfg!(target_os = "macos") && roots.iter().any(|root| common == root.join(".git"));
             if !already_watched {
-                let _ = debouncer
-                    .watch(common, RecursiveMode::NonRecursive);
+                extra.push((common.to_path_buf(), RecursiveMode::NonRecursive));
             }
             if catalog.is_dir() {
-                let _ = debouncer
-                    .watch(&catalog, RecursiveMode::Recursive);
+                extra.push((catalog.clone(), RecursiveMode::Recursive));
             }
         }
         (catalog, attach_catalog)
     });
+    let outside = catalog.as_ref().and_then(|(catalog, _)| {
+        let common = catalog.parent()?.to_path_buf();
+        if roots.iter().any(|root| common.starts_with(root)) {
+            return None;
+        }
+        let raw = crate::git::run_git(&repo_path, &["rev-parse", "--absolute-git-dir"]).ok()?;
+        let private = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
+        extra.push((private.clone(), RecursiveMode::Recursive));
+        extra.push((common.join("refs"), RecursiveMode::Recursive));
+        if common.join("reftable").is_dir() {
+            extra.push((common.join("reftable"), RecursiveMode::Recursive));
+        }
+        Some(GitDirs { private: with_canonical(private), common: with_canonical(common) })
+    });
+    let mut paths = watcher.paths_mut();
+    // ponytail: FSEvents streams are always recursive; notify emulates
+    // NonRecursive by filtering, so split watches only multiply events.
+    #[cfg(target_os = "macos")]
+    paths
+        .add(&repo_path, RecursiveMode::Recursive)
+        .map_err(|e| format!("watcher attach failed: {e}"))?;
+    for (path, mode) in &extra {
+        let _ = paths.add(path, *mode);
+    }
+    paths.commit().map_err(|e| format!("watcher attach failed: {e}"))?;
+    let members = catalog
+        .as_ref()
+        .and_then(|(path, _)| catalog_snapshot(path).ok());
 
     std::thread::spawn(move || {
-        let mut debouncer = debouncer;
+        let mut watcher = watcher;
         let mut shallow = shallow;
         let mut members = members;
         let mut stamp = stamp;
         let mut probe_cursor = 0;
         let mut next_probe = Instant::now() + CATALOG_PROBE_INTERVAL;
+        let mut flush_at: Option<Instant> = None;
+        let mut meaningful = false;
+        let mut git_meta = false;
+        let mut catalog_changed = false;
+        let mut worktree_paths: HashSet<PathBuf> = HashSet::new();
+        let mut ignore_cache: HashMap<PathBuf, bool> = HashMap::new();
+        let mut ignore_cache_reset = Instant::now() + IGNORE_CACHE_TTL;
         loop {
-            let events = match rx.recv_timeout(POLL_INTERVAL) {
-                Ok(Ok(events)) => events,
-                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => Vec::new(),
+            let wake_at = flush_at.map_or(next_probe, |at| at.min(next_probe));
+            let event = match rx.recv_timeout(wake_at.saturating_duration_since(Instant::now())) {
+                Ok(Ok(event)) => Some(event),
+                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             if *registration.stopped.lock().unwrap_or_else(|err| err.into_inner()) {
                 break;
             }
-            let mut meaningful = false;
-            let mut git_meta = false;
-            let mut catalog_changed = false;
-            for ev in &events {
-                if read_only_event(ev.kind) {
-                    continue;
+            if let Some(ev) = event.filter(|ev| !read_only_event(ev.kind)) {
+                if ev.need_rescan() {
+                    meaningful = true;
+                    git_meta = true;
+                    catalog_changed = true;
                 }
                 for p in &ev.paths {
                     if let Some((catalog_path, attach_catalog)) = &catalog {
                         if is_catalog_change(catalog_path, p, ev.kind) {
                             catalog_changed = true;
                             if *attach_catalog && p == catalog_path && catalog_path.is_dir() {
-                                let _ = debouncer
+                                let _ = watcher
                                     .watch(catalog_path, RecursiveMode::Recursive);
                             }
                         }
                     }
-                    if relative_to_roots(&roots, p).is_none() || is_ignored_path(&roots, p) {
+                    let Some(rel) = relative_to_roots(&roots, p) else {
+                        match outside.as_ref().and_then(|dirs| outside_git_change(dirs, p)) {
+                            Some(GitDirChange::Index) => {
+                                meaningful = true;
+                                ignore_cache.clear();
+                            }
+                            Some(GitDirChange::Meta) => {
+                                meaningful = true;
+                                git_meta = true;
+                            }
+                            None => {}
+                        }
+                        continue;
+                    };
+                    if is_ignored_path(&roots, p) {
                         continue;
                     }
-                    meaningful = true;
+                    if rel.file_name().is_some_and(|name| name == ".gitignore")
+                        || rel == Path::new(".git/index")
+                        || rel == Path::new(".git/config")
+                        || rel == Path::new(".git/info/exclude")
+                    {
+                        ignore_cache.clear();
+                    }
+                    if rel.starts_with(".git") || worktree_paths.len() >= IGNORE_CHECK_LIMIT {
+                        meaningful = true;
+                    } else {
+                        worktree_paths.insert(rel.to_path_buf());
+                    }
                     if is_git_meta_path(&roots, p) {
                         git_meta = true;
                     }
@@ -414,20 +603,24 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                     let Some(depth) = depth_from_root(&roots, p) else {
                         continue;
                     };
-                    attach_dir(&mut debouncer, &roots, p, depth, &mut shallow);
+                    attach_dir(&mut watcher, &roots, p, depth, &mut shallow);
                 }
             }
             // Recover coalesced events without spawning Git or notifying the
             // renderer until the catalog actually changes.
-            if let Some((path, attach_catalog)) = &catalog {
-                let now = Instant::now();
-                if now >= next_probe {
-                    next_probe = now + CATALOG_PROBE_INTERVAL;
+            let now = Instant::now();
+            if now >= ignore_cache_reset {
+                ignore_cache_reset = now + IGNORE_CACHE_TTL;
+                ignore_cache.clear();
+            }
+            if now >= next_probe {
+                next_probe = now + CATALOG_PROBE_INTERVAL;
+                if let Some((path, attach_catalog)) = &catalog {
                     let next = Some(catalog_stamp(path));
                     if next != stamp {
                         catalog_changed = true;
                         if *attach_catalog && stamp == Some(Ok(None)) && path.is_dir() {
-                            let _ = debouncer.watch(path, RecursiveMode::Recursive);
+                            let _ = watcher.watch(path, RecursiveMode::Recursive);
                         }
                     }
                     if !catalog_changed {
@@ -438,6 +631,13 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                     stamp = next;
                 }
             }
+            if meaningful || git_meta || catalog_changed || !worktree_paths.is_empty() {
+                flush_at.get_or_insert(now + DEBOUNCE);
+            }
+            if flush_at.is_none_or(|at| now < at) {
+                continue;
+            }
+            flush_at = None;
             let notify_catalog = if let Some((path, _)) = catalog.as_ref().filter(|_| catalog_changed) {
                 // One filesystem burst can arrive as multiple debounced batches.
                 // Check membership, moves and lock changes once per relevant batch.
@@ -448,6 +648,11 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
             } else {
                 false
             };
+            catalog_changed = false;
+            let paths = std::mem::take(&mut worktree_paths);
+            let meaningful = std::mem::take(&mut meaningful)
+                || (!paths.is_empty() && worktree_changed(&repo_path, paths, &mut ignore_cache));
+            let git_meta = std::mem::take(&mut git_meta);
             if !notify_catalog && !meaningful && !git_meta {
                 continue;
             }
@@ -474,7 +679,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
 
 #[tauri::command]
 pub fn unwatch_repo(path: String) -> Result<(), String> {
-    unwatch_repo_inner(path)
+    watch_jobs().send(WatchJob::Unwatch(path)).map_err(|err| err.to_string())
 }
 
 pub(crate) fn unwatch_repo_inner(path: String) -> Result<(), String> {
@@ -488,6 +693,29 @@ pub(crate) fn unwatch_repo_inner(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_git_dirs_report_index_and_ref_changes_but_skip_noise() {
+        let dirs = GitDirs {
+            private: vec![PathBuf::from("/c/.git/worktrees/wt")],
+            common: vec![PathBuf::from("/c/.git")],
+        };
+        let change = |path: &str| outside_git_change(&dirs, Path::new(path));
+        assert_eq!(change("/c/.git/worktrees/wt/index"), Some(GitDirChange::Index));
+        assert_eq!(change("/c/.git/worktrees/wt/HEAD"), Some(GitDirChange::Meta));
+        assert_eq!(change("/c/.git/worktrees/wt/rebase-merge/done"), Some(GitDirChange::Meta));
+        assert_eq!(change("/c/.git/refs/stash"), Some(GitDirChange::Meta));
+        assert_eq!(change("/c/.git/packed-refs"), Some(GitDirChange::Meta));
+        assert_eq!(change("/c/.git/reftable/tables.list"), Some(GitDirChange::Meta));
+        assert_eq!(change("/c/.git/worktrees/wt/index.lock"), None);
+        assert_eq!(change("/c/.git/worktrees/wt/logs/HEAD"), None);
+        assert_eq!(change("/c/.git/worktrees/other/index"), None);
+        assert_eq!(change("/c/.git/objects/ab/cd"), None);
+        assert_eq!(change("/c/.git/index"), None);
+        let separate = GitDirs { private: vec![PathBuf::from("/g")], common: vec![PathBuf::from("/g")] };
+        assert_eq!(outside_git_change(&separate, Path::new("/g/worktrees/x/HEAD")), None);
+        assert_eq!(outside_git_change(&separate, Path::new("/g/refs/heads/main")), Some(GitDirChange::Meta));
+    }
 
     #[test]
     fn catalog_probe_checks_later_registrations_without_a_directory_change() {
@@ -536,6 +764,7 @@ mod tests {
     fn ignores_git_noise_but_keeps_index_and_refs() {
         let roots = vec![PathBuf::from("/r")];
         assert!(is_ignored_path(&roots, Path::new("/r/.git/index.lock")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/FETCH_HEAD")));
         assert!(is_ignored_path(&roots, Path::new("/r/.git/objects/ab/cd")));
         assert!(is_ignored_path(&roots, Path::new("/r/node_modules/x/y.js")));
         assert!(!is_ignored_path(&roots, Path::new("/r/.git/index")));
@@ -545,6 +774,47 @@ mod tests {
             Path::new("/r/.git/refs/heads/main")
         ));
         assert!(!is_ignored_path(&roots, Path::new("/r/src/main.rs")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/index")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/index.lock")));
+        assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/logs/HEAD")));
+        assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/HEAD")));
+        assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt")));
+    }
+
+    #[test]
+    fn worktree_changes_skip_gitignored_paths_but_keep_tracked_ones() {
+        let root = std::env::temp_dir().join(format!("l8git-watch-ignore-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let git = |args: &[&str]| {
+            assert!(crate::cmd::git_command().arg("-C").arg(&root).args(args).output().unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join(".gitignore"), "reports/\n*.log\n!keep.log\n").unwrap();
+        std::fs::write(root.join("forced.log"), "x").unwrap();
+        git(&["add", "-f", "forced.log"]);
+        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<HashSet<_>>();
+        let mut cache = HashMap::new();
+        assert!(!worktree_changed(&root, paths(&["reports/run/a.png", "debug.log"]), &mut cache));
+        assert_eq!(cache.get(Path::new("debug.log")), Some(&true));
+        assert!(worktree_changed(&root, paths(&["forced.log"]), &mut cache));
+        assert!(worktree_changed(&root, paths(&["keep.log"]), &mut cache));
+        assert!(worktree_changed(&root, paths(&["reports/b.png", "src/main.rs"]), &mut cache));
+        assert!(!worktree_changed(&root, paths(&["debug.log"]), &mut HashMap::from([(PathBuf::from("debug.log"), true)])));
+
+        let excludes = root.join(".git").join("global-excludes");
+        std::fs::write(&excludes, "scratch/\n").unwrap();
+        git(&["config", "core.excludesFile", excludes.to_str().unwrap()]);
+        assert!(!worktree_changed(&root, paths(&["scratch/a.txt"]), &mut cache));
+        assert_eq!(cache.get(Path::new("scratch/a.txt")), None);
+        std::fs::write(&excludes, "").unwrap();
+        assert!(worktree_changed(&root, paths(&["scratch/a.txt"]), &mut cache));
     }
 
     #[test]

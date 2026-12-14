@@ -57,7 +57,7 @@ export function PrConversationWithDescription({
                 transition={{ duration: 0.18 }}
                 className="overflow-hidden"
               >
-                <div className="max-h-60 overflow-y-auto rounded-xl border border-border/60 bg-background/60 p-3 text-[0.8125rem] leading-relaxed shadow-2xs backdrop-blur-xs [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted/80 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-[0.85em] [&_code]:font-mono [&_p+p]:mt-2 [&_p]:m-0 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/60 [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5">
+                <div className="max-h-60 overflow-y-auto rounded-xl border border-border/60 bg-background/60 p-3 text-[0.8125rem] leading-relaxed shadow-2xs [&_a]:font-medium [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted/80 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-[0.85em] [&_code]:font-mono [&_p+p]:mt-2 [&_p]:m-0 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/60 [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5">
                   <PrReviewMarkdown prUrl={detail.html_url} headSha={detail.head_sha} path={path} number={number} body={detail.body_markdown} onPosted={() => { setRevision(r => r + 1); onCommented(); }} />
                 </div>
               </m.div>

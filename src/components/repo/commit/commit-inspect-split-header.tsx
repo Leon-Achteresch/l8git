@@ -12,7 +12,7 @@ export function CommitInspectSplitHeader({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex w-full shrink-0 bg-muted/10 backdrop-blur-md">
+    <div className="flex w-full shrink-0 bg-muted/10">
       <div
         className="flex min-w-0 items-center gap-2.5 px-3 py-3"
         style={{ flex: `${filesFlex} 1 0%` }}

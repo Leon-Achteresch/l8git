@@ -338,13 +338,93 @@ pub fn provider_capabilities(provider: Provider, host: &str) -> ProviderCapabili
     }
 }
 
+const REMOTE_CONFIG_TTL: Duration = Duration::from_secs(10);
+
+fn git_config_files(repo: &std::path::Path) -> Option<[PathBuf; 2]> {
+    let dot_git = repo.join(".git");
+    if dot_git.is_dir() {
+        return Some([dot_git.join("config"), dot_git.join("config.worktree")]);
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir = repo.join(text.strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(gitdir.join("commondir"))
+        .map(|dir| gitdir.join(dir.trim()))
+        .unwrap_or_else(|_| gitdir.clone());
+    Some([common.join("config"), gitdir.join("config.worktree")])
+}
+
+type ConfigStamp = Vec<Option<(std::time::SystemTime, u64)>>;
+
+#[derive(Clone, Default)]
+struct RemoteConfig {
+    origin: Option<String>,
+    provider: Option<String>,
+}
+
+type RemoteConfigCache = Mutex<HashMap<PathBuf, (Instant, ConfigStamp, RemoteConfig)>>;
+
+fn config_stamp(repo: &std::path::Path) -> Option<ConfigStamp> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".config")));
+    let [config, worktree] = git_config_files(repo)?;
+    let files = [
+        Some(config),
+        Some(worktree),
+        home.map(|home| home.join(".gitconfig")),
+        xdg.map(|xdg| xdg.join("git").join("config")),
+    ];
+    Some(
+        files
+            .iter()
+            .map(|file| {
+                let meta = std::fs::metadata(file.as_ref()?).ok()?;
+                Some((meta.modified().ok()?, meta.len()))
+            })
+            .collect(),
+    )
+}
+
+fn remote_config(path: &PathBuf) -> RemoteConfig {
+    static CACHE: OnceLock<RemoteConfigCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let stamp = config_stamp(path);
+    if let Some(stamp) = &stamp {
+        let cache = cache.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((_, _, config)) = cache
+            .get(path)
+            .filter(|(at, seen, _)| at.elapsed() < REMOTE_CONFIG_TTL && seen == stamp)
+        {
+            return config.clone();
+        }
+    }
+    let raw = run_git(path, &["config", "-z", "--list"]);
+    let mut config = RemoteConfig::default();
+    for (key, value) in raw.as_deref().unwrap_or_default().split('\0').filter_map(|entry| entry.split_once('\n')) {
+        match key {
+            "remote.origin.url" => config.origin = Some(value.trim().to_string()),
+            "l8git.provider" => config.provider = Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    if let (Ok(_), Some(stamp)) = (&raw, stamp) {
+        cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(path.clone(), (Instant::now(), stamp, config.clone()));
+    }
+    config
+}
+
 pub fn parse_origin_url(path: &PathBuf) -> Result<RemoteHandle, String> {
     if let Some(spec) = path.to_str().and_then(|p| p.strip_prefix(HUB_PATH_PREFIX)) {
         return crate::hub::remote_handle(spec);
     }
-    let raw = run_git(path, &["config", "--get", "remote.origin.url"])
-        .map_err(|_| coded!(GitNoOrigin))?;
-    let url = raw.trim().to_string();
+    let config = remote_config(path);
+    let url = config.origin.ok_or_else(|| coded!(GitNoOrigin))?;
     if url.is_empty() {
         return Err(coded!(GitNoOrigin));
     }
@@ -387,9 +467,10 @@ pub fn parse_origin_url(path: &PathBuf) -> Result<RemoteHandle, String> {
     if segments.len() < 2 {
         return Err(format!("Unerwartetes Remote-URL-Format: {url}"));
     }
-    let provider = run_git(path, &["config", "--get", "l8git.provider"])
-        .ok()
-        .and_then(|raw| Provider::from_id(raw.trim()))
+    let provider = config
+        .provider
+        .as_deref()
+        .and_then(Provider::from_id)
         .unwrap_or_else(|| detect_provider(&host));
     let owner = segments[0].to_string();
     let repo = segments[1..].join("/");
@@ -410,11 +491,14 @@ fn is_hub_path(path: &str) -> bool {
     path.starts_with(HUB_PATH_PREFIX)
 }
 
-fn credential(h: &RemoteHandle) -> Result<HttpsCredential, String> {
-    match &h.account {
-        Some(login) => crate::hub::credential(&h.host, login),
-        None => read_https_credential(&h.host),
-    }
+async fn credential(h: &RemoteHandle) -> Result<HttpsCredential, String> {
+    let (host, account) = (h.host.clone(), h.account.clone());
+    tokio::task::spawn_blocking(move || match account {
+        Some(login) => crate::hub::credential(&host, &login),
+        None => read_https_credential(&host),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub const PROVIDER_UNKNOWN_CODE: &str = "__PROVIDER_UNKNOWN__";
@@ -825,7 +909,7 @@ pub async fn pr_create(
         return Err(coded!(PrHeadBaseSame));
     }
 
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => {
@@ -980,7 +1064,7 @@ pub async fn resolve_repo_commit_avatars(
         Ok(h) => h,
         Err(_) => return Ok(cached),
     };
-    let cred = match credential(&remote) {
+    let cred = match credential(&remote).await {
         Ok(c) => c,
         Err(_) => return Ok(cached),
     };
@@ -1061,7 +1145,7 @@ fn origin_head_ref(repo: &PathBuf) -> Option<String> {
 
 async fn fetch_default_branch(p: &PathBuf) -> Option<String> {
     let h = parse_origin_url(p).ok()?;
-    let cred = credential(&h).ok()?;
+    let cred = credential(&h).await.ok()?;
     let client = http_client().ok()?;
     let value = match h.provider {
         Provider::GitHub | Provider::Gitea => {
@@ -1160,14 +1244,14 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
 pub async fn pr_list_page(path: String, page: u64, history: bool) -> Result<PullRequestPage, String> {
     if page == 0 || page > 1_000_000 { return Err("Invalid page".into()); }
     let h = parse_origin_url(&repo_path(&path))?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     list_page(&http_client()?, &cred, &h, page, history).await
 }
 
 #[tauri::command]
 pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let h = parse_origin_url(&repo_path(&path))?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let mut out = Vec::new();
     let mut page = 1;
@@ -1186,7 +1270,7 @@ pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
 pub async fn pr_detail(path: String, number: u64) -> Result<PullRequestDetail, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_detail(&client, &cred, &h, number).await,
@@ -1200,7 +1284,7 @@ pub async fn pr_detail(path: String, number: u64) -> Result<PullRequestDetail, S
 pub async fn pr_commits(path: String, number: u64) -> Result<Vec<PrCommit>, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_commits(&client, &cred, &h, number).await,
@@ -1214,7 +1298,7 @@ pub async fn pr_commits(path: String, number: u64) -> Result<Vec<PrCommit>, Stri
 pub async fn pr_files(path: String, number: u64) -> Result<Vec<PrFile>, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_files(&client, &cred, &h, number).await,
@@ -1243,7 +1327,7 @@ pub async fn pr_file_patch(
         if !matches!(h.provider, Provider::GitHub | Provider::Gitea) {
             return Err("Pinned PR patch reads currently require GitHub or Gitea comparison revisions".into());
         }
-        let cred = credential(&h)?;
+        let cred = credential(&h).await?;
         let client = http_client()?;
         let url = github_repo_api_url(&h, &format!("pulls/{number}"));
         return guards::with_pinned_patch(&expected,
@@ -1251,7 +1335,7 @@ pub async fn pr_file_patch(
             || gh_file_patch(&client, &cred, &h, number, &file),
         ).await;
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => {
@@ -1267,7 +1351,7 @@ pub async fn pr_file_patch(
 pub async fn pr_conversation(path: String, number: u64) -> Result<PrConversation, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => gh_conversation(&client, &cred, &h, number).await,
@@ -1281,7 +1365,7 @@ pub async fn pr_conversation(path: String, number: u64) -> Result<PrConversation
 pub async fn pr_checks(path: String, number: u64) -> Result<Vec<PrCheck>, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub => {
@@ -1305,7 +1389,7 @@ pub async fn repo_commit_checks(path: String) -> Result<RepoCommitChecks, String
         return Err(coded!(PathNotFolder));
     }
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let head_sha = if is_hub_path(&path) {
         // No clone in the hub: use the default branch tip.
@@ -1407,7 +1491,7 @@ pub async fn pr_add_comment(
 ) -> Result<(), String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let reply = in_reply_to.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let anchor = match (file_path.as_deref(), line) {
@@ -1541,7 +1625,7 @@ pub async fn pr_submit_review(
 ) -> Result<(), String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let ev = event.to_uppercase();
     let drafts = comments.unwrap_or_default();
@@ -1675,7 +1759,7 @@ pub async fn pr_merge(
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
     let expected_head_sha = guards::merge_precondition(h.provider, expected_head_sha.as_deref())?;
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let delete_source = delete_source_branch.unwrap_or(false);
     match h.provider {
@@ -1788,7 +1872,7 @@ pub async fn pr_checkout(path: String, number: u64) -> Result<PrCheckoutResult, 
         ),
         Provider::Bitbucket => {
             let client = http_client()?;
-            let cred = credential(&h)?;
+            let cred = credential(&h).await?;
             let detail = bb_detail(&client, &cred, &h, number).await?;
             let src = detail.base.source_branch.clone();
             if src.is_empty() {
@@ -1886,7 +1970,7 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::WorkflowRuns));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, "actions/runs?per_page=30");
     let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
@@ -1946,7 +2030,7 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::WorkflowJobs));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/jobs?per_page=100"));
     let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
@@ -2012,7 +2096,7 @@ pub async fn rerun_workflow(path: String, run_id: u64) -> Result<(), String> {
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::Rerun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/rerun"));
     let res =
@@ -2035,7 +2119,7 @@ pub async fn cancel_workflow(path: String, run_id: u64) -> Result<(), String> {
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::CancelRun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/cancel"));
     let res = github_request(&client, &cred, reqwest::Method::POST, &url, None).await?;
@@ -2062,7 +2146,7 @@ pub async fn pr_rerun_check(path: String, check_run_id: String) -> Result<(), St
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::CheckRunRerun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("check-runs/{check_run_id}/rerequest"));
     let res =
@@ -2086,7 +2170,7 @@ pub async fn pr_rerun_check_suite(path: String, suite_id: String) -> Result<(), 
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::CheckSuiteRerun));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("check-suites/{suite_id}/rerequest"));
     let res =
@@ -2131,7 +2215,7 @@ pub async fn pr_check_annotations(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::Annotations));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let mut out = Vec::new();
     for page in 1..=10u32 {
@@ -2197,7 +2281,7 @@ pub async fn pr_branch_protection(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::BranchProtection));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let enc_branch = encode_uri_component(&branch);
     let url = github_repo_api_url(&h, &format!("branches/{enc_branch}/protection"));
@@ -2275,7 +2359,7 @@ pub async fn pr_set_auto_merge(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::AutoMerge));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let gql_url = github_graphql_endpoint(&h.host);
 
@@ -2418,7 +2502,7 @@ pub async fn pr_review_threads(path: String, number: u64) -> Result<Vec<GhReview
     if h.provider != Provider::GitHub {
         return Ok(Vec::new());
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let body = json!({
         "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 100) { nodes { databaseId } } } } } } }",
@@ -2439,7 +2523,7 @@ pub async fn pr_resolve_thread(
     if h.provider != Provider::GitHub {
         return Err(github_only(Label::ResolveThreads));
     }
-    let cred = credential(&h)?;
+    let cred = credential(&h).await?;
     let client = http_client()?;
     let query = if resolved {
         "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id isResolved } } }"
@@ -2518,4 +2602,52 @@ pub fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, St
         return Err(unsupported_provider_err(&h.host));
     }
     Ok(provider_capabilities(h.provider, &h.host))
+}
+
+#[cfg(test)]
+mod origin_url_tests {
+    use super::*;
+
+    fn origin_url(path: &PathBuf) -> Option<String> {
+        remote_config(path).origin
+    }
+
+    #[test]
+    fn origin_url_follows_config_changes_in_main_and_linked_checkouts() {
+        let root = std::env::temp_dir().join(format!("l8git-origin-url-{}", std::process::id()));
+        let main = root.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let git = |args: &[&str]| {
+            let out = crate::cmd::git_command().arg("-C").arg(&main).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        assert_eq!(origin_url(&main), None);
+        git(&["remote", "add", "origin", "https://github.com/a/one.git"]);
+        assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/one.git"));
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"]);
+        let linked = root.join("linked");
+        git(&["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
+        assert_eq!(git_config_files(&linked).map(|[config, _]| config.canonicalize().unwrap()), Some(main.join(".git/config").canonicalize().unwrap()));
+        assert_eq!(origin_url(&linked).as_deref(), Some("https://github.com/a/one.git"));
+        git(&["remote", "set-url", "origin", "https://github.com/a/second.git"]);
+        assert_eq!(origin_url(&main).as_deref(), Some("https://github.com/a/second.git"));
+        assert_eq!(origin_url(&linked).as_deref(), Some("https://github.com/a/second.git"));
+        assert_eq!(remote_config(&main).provider, None);
+        git(&["config", "l8git.provider", "gitlab"]);
+        assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitlab"));
+        assert!(parse_origin_url(&main).unwrap().provider == Provider::GitLab);
+        git(&["config", "extensions.worktreeConfig", "true"]);
+        let out = crate::cmd::git_command().arg("-C").arg(&linked).args(["config", "--worktree", "l8git.provider", "gitea"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitea"));
+        assert_eq!(remote_config(&main).provider.as_deref(), Some("gitlab"));
+    }
 }

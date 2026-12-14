@@ -399,28 +399,56 @@ fn text_from_content(content: &Value) -> Option<String> {
     Some(text.trim().to_string()).filter(|value| !value.is_empty())
 }
 
+const TRANSCRIPT_RESULT_KEYS: [&str; 6] =
+    ["structuredPatch", "usage", "interrupted", "stdout", "stderr", "returnCode"];
+const TRANSCRIPT_ENTRY_KEYS: [&str; 6] =
+    ["type", "message", "toolUseResult", "uuid", "promptId", "timestamp"];
+const TRANSCRIPT_MESSAGE_KEYS: [&str; 2] = ["id", "content"];
+
+fn drop_inline_data(block: &mut Value) {
+    if let Some(source) = block.get_mut("source").and_then(Value::as_object_mut) {
+        if source.get("type").and_then(Value::as_str) == Some("base64") {
+            source.remove("data");
+        }
+    }
+}
+
 fn sanitize_entry(mut entry: Value) -> Value {
+    if let Some(object) = entry.as_object_mut() {
+        object.retain(|key, _| TRANSCRIPT_ENTRY_KEYS.contains(&key.as_str()));
+        match object.get_mut("toolUseResult") {
+            Some(Value::Object(result)) => {
+                result.retain(|key, _| TRANSCRIPT_RESULT_KEYS.contains(&key.as_str()))
+            }
+            Some(_) => {
+                object.remove("toolUseResult");
+            }
+            None => {}
+        }
+    }
+    if let Some(message) = entry.get_mut("message").and_then(Value::as_object_mut) {
+        message.retain(|key, _| TRANSCRIPT_MESSAGE_KEYS.contains(&key.as_str()));
+    }
     if let Some(content) = entry
         .get_mut("message")
         .and_then(|message| message.get_mut("content"))
         .and_then(Value::as_array_mut)
     {
         for block in content {
+            drop_inline_data(block);
+            if let Some(inner) = block.get_mut("content").and_then(Value::as_array_mut) {
+                inner.iter_mut().for_each(drop_inline_data);
+            }
             if let Some(object) = block.as_object_mut() {
                 object.remove("signature");
             }
-        }
-    }
-    if let Some(message) = entry.get_mut("message").and_then(Value::as_object_mut) {
-        if let Some(usage) = message.get_mut("usage").and_then(Value::as_object_mut) {
-            usage.remove("iterations");
-            usage.remove("server_tool_use");
         }
     }
     entry
 }
 
 const SUMMARY_EDGE_BYTES: usize = 512 * 1024;
+const PREVIEW_CHARS: usize = 500;
 
 #[derive(Default)]
 struct SummaryFields {
@@ -480,7 +508,7 @@ fn update_summary_fields(entry: &Value, fields: &mut SummaryFields) {
             .get("message")
             .and_then(|message| message.get("content"))
             .and_then(text_from_content)
-            .map(|text| summary_preview(&text))
+            .map(|text| summary_preview(&text).chars().take(PREVIEW_CHARS).collect::<String>())
             .filter(|text| !text.is_empty());
     }
     if entry.get("type").and_then(Value::as_str) == Some("assistant") {
@@ -628,9 +656,9 @@ fn session_file(session_id: &str, path: &str, config_dir: Option<&str>) -> Resul
     Err(coded!(AgentConversationNotFound, agent = "Claude"))
 }
 
-type SummaryCacheKey = (PathBuf, u64, u64);
+type SummaryCacheEntry = (u64, u64, Option<ClaudeSessionSummary>);
 static SUMMARY_CACHE: once_cell::sync::Lazy<
-    std::sync::Mutex<std::collections::HashMap<SummaryCacheKey, Option<ClaudeSessionSummary>>>,
+    std::sync::Mutex<std::collections::HashMap<PathBuf, SummaryCacheEntry>>,
 > = once_cell::sync::Lazy::new(Default::default);
 
 fn cached_summary(
@@ -639,8 +667,13 @@ fn cached_summary(
     size: u64,
     accepted_paths: &[String],
 ) -> Option<ClaudeSessionSummary> {
-    let key = (path.to_path_buf(), modified, size);
-    if let Some(hit) = SUMMARY_CACHE.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+    let hit = SUMMARY_CACHE.lock().ok().and_then(|cache| {
+        cache
+            .get(path)
+            .filter(|(at, len, _)| (*at, *len) == (modified, size))
+            .map(|(_, _, summary)| summary.clone())
+    });
+    if let Some(hit) = hit {
         return hit;
     }
     let summary = summarize_file(path, accepted_paths);
@@ -648,7 +681,7 @@ fn cached_summary(
         if cache.len() > 4_000 {
             cache.clear();
         }
-        cache.insert(key, summary.clone());
+        cache.insert(path.to_path_buf(), (modified, size, summary.clone()));
     }
     summary
 }
@@ -740,7 +773,7 @@ pub async fn claude_read_session(
             .filter(|entry| {
                 matches!(
                     entry.get("type").and_then(Value::as_str),
-                    Some("user") | Some("assistant") | Some("system") | Some("result")
+                    Some("user") | Some("assistant")
                 )
             })
             .map(sanitize_entry)
@@ -1698,7 +1731,7 @@ mod tests {
         atomic_write, claude_install_owner_info, claude_version_status_from_output, classify_install_owner,
         fork_jsonl_contents, hooks_from_file, login_process_key, managed_path, merge_settings, parse_claude_version,
         project_dir_name, record_stderr, recent_stderr_snapshot, sanitize_entry, scan_skills, settings_scope_paths,
-        summarize_file, summary_preview, BARE_CAVEAT_PREFIX, SUMMARY_EDGE_BYTES,
+        summarize_file, summary_preview, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
     };
     use serde_json::{json, Value};
     use std::fs;
@@ -1876,7 +1909,45 @@ mod tests {
         let summary = summarize_file(&file, &["/repo".into()]).unwrap();
         assert_eq!(summary.preview, "Bitte aufräumen");
         assert_eq!(summary.title, "Bitte aufräumen");
+
+        let long = "ä".repeat(PREVIEW_CHARS + 100);
+        fs::write(&file, format!("{{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{{\"content\":\"{long}\"}}}}\n")).unwrap();
+        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        assert_eq!(summary.preview.chars().count(), PREVIEW_CHARS);
+        assert_eq!(summary.title.chars().count(), 80);
         fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn transcript_entries_keep_only_the_tool_result_fields_the_ui_reads() {
+        let entry = sanitize_entry(serde_json::json!({
+            "type": "user",
+            "uuid": "u1",
+            "cwd": "/repo",
+            "wireToolInputs": {"t1": {"content": "big"}},
+            "message": {"id": "m1", "role": "user", "usage": {"input_tokens": 1}, "content": "hi"},
+            "toolUseResult": {"stdout": "ok", "returnCode": 0, "originalFile": "big", "file": {"content": "big"}}
+        }));
+        assert_eq!(entry, serde_json::json!({
+            "type": "user",
+            "uuid": "u1",
+            "message": {"id": "m1", "content": "hi"},
+            "toolUseResult": {"stdout": "ok", "returnCode": 0}
+        }));
+        let entry = sanitize_entry(serde_json::json!({"type": "user", "toolUseResult": [{"type": "image"}]}));
+        assert!(entry.get("toolUseResult").is_none());
+        assert_eq!(entry["type"], "user");
+        let image = serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}});
+        let entry = sanitize_entry(serde_json::json!({"type": "user", "message": {"content": [
+            image,
+            {"type": "tool_result", "content": [{"type": "text", "text": "shot"}, image]},
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}}
+        ]}}));
+        let stripped = serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png"}});
+        assert_eq!(entry["message"]["content"][0], stripped);
+        assert_eq!(entry["message"]["content"][1]["content"][1], stripped);
+        assert_eq!(entry["message"]["content"][1]["content"][0]["text"], "shot");
+        assert!(entry["message"]["content"][2]["source"].get("data").is_none());
     }
 
     #[test]

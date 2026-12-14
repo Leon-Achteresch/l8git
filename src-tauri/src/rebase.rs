@@ -137,20 +137,6 @@ fn map_error(message: String) -> String {
     trimmed
 }
 
-fn git_path(repo: &Path, name: &str) -> Option<PathBuf> {
-    let raw = run_git(&repo.to_path_buf(), &["rev-parse", "--git-path", name]).ok()?;
-    let value = raw.strip_suffix('\n').unwrap_or(&raw);
-    if value.is_empty() {
-        return None;
-    }
-    let p = Path::new(value);
-    Some(if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        repo.join(p)
-    })
-}
-
 fn absolute_git_dir(repo: &Path) -> Result<PathBuf, String> {
     let raw = run_git(&repo.to_path_buf(), &["rev-parse", "--absolute-git-dir"])
         .map_err(|e| map_error(e))?;
@@ -317,15 +303,11 @@ fn stopped_info(repo: &Path, rev: &str) -> Option<RebaseStopped> {
 }
 
 fn build_status(repo: &Path) -> Result<RebaseStatus, String> {
-    absolute_git_dir(repo)?;
+    let git_dir = absolute_git_dir(repo)?;
 
-    let merge_dir = git_path(repo, "rebase-merge");
-    let apply_dir = git_path(repo, "rebase-apply");
-
-    if let Some(dir) = merge_dir.filter(|d| d.is_dir()) {
-        let ours = helper_dir(repo)
-            .map(|d| d.join("todo").is_file())
-            .unwrap_or(false);
+    let dir = git_dir.join("rebase-merge");
+    if dir.is_dir() {
+        let ours = git_dir.join(HELPER_DIR).join("todo").is_file();
         let interactive = ours
             || (dir.join("interactive").exists()
                 && !dir.join("drop_redundant_commits").exists());
@@ -357,7 +339,8 @@ fn build_status(repo: &Path) -> Result<RebaseStatus, String> {
     }
 
     // `applying` marks a `git am` session, which shares this directory.
-    if let Some(dir) = apply_dir.filter(|d| d.is_dir() && !d.join("applying").exists()) {
+    let dir = git_dir.join("rebase-apply");
+    if dir.is_dir() && !dir.join("applying").exists() {
         let head_name = read_trimmed(&dir.join("head-name"))
             .map(|s| s.trim_start_matches("refs/heads/").to_string());
         let onto = read_trimmed(&dir.join("onto"));

@@ -142,6 +142,51 @@ export function seedAuditFixture(scene: string) {
   let reviewBaseHead = base;
   let recoveryVersion = 0;
   const restoredBranches: { name: string; tip: string; is_current: boolean; is_remote: boolean }[] = [];
+  const palette = scene === 'palette';
+  let paletteBranches = palette ? [
+    { name: 'feature/login', tip: base.hash, is_current: false, is_remote: false },
+    { name: 'feature/logout', tip: base.hash, is_current: false, is_remote: false },
+    { name: 'max-assignment', tip: base.hash, is_current: false, is_remote: false },
+    { name: 'origin/HEAD', tip: commits[0].hash, is_current: false, is_remote: true },
+    { name: 'origin/main', tip: commits[0].hash, is_current: false, is_remote: true },
+    { name: 'origin/feature/remote-only', tip: base.hash, is_current: false, is_remote: true },
+  ] : [];
+  let paletteTags = palette ? [{ name: 'v1.0.0', commit: base.hash, kind: 'lightweight' as const, message: null, tagger: null }] : [];
+  let paletteStashes = palette ? [{ index: 0, refname: 'stash@{0}', branch: 'main', subject: 'WIP on login form', date: base.date, hash: '8'.repeat(40), message: 'On main: WIP on login form' }] : [];
+  const paletteCommand = (command: string, args?: Record<string, unknown>): unknown => {
+    switch (command) {
+      case 'list_git_remotes':
+        return new URLSearchParams(location.search).get('remotes') === '2'
+          ? [{ name: 'origin', url: 'git@example.com:o.git' }, { name: 'upstream', url: 'git@example.com:u.git' }]
+          : [{ name: 'origin', url: 'git@example.com:o.git' }];
+      case 'list_stashes': return paletteStashes;
+      case 'git_checkout': return null;
+      case 'git_create_branch':
+        paletteBranches = [...paletteBranches, { name: String(args?.name), tip: commits[0].hash, is_current: false, is_remote: false }];
+        return null;
+      case 'rename_branch':
+        paletteBranches = paletteBranches.map(branch => branch.name === args?.oldName ? { ...branch, name: String(args?.newName) } : branch);
+        return null;
+      case 'delete_branch':
+        if (args?.name === 'feature/logout' && !args?.force) throw Error("error: the branch 'feature/logout' is not fully merged.");
+        paletteBranches = paletteBranches.filter(branch => branch.name !== args?.name);
+        return null;
+      case 'delete_remote_branch': return 'Deleted remote branch';
+      case 'git_merge': return `Merged ${String(args?.branch)}`;
+      case 'rebase_start': return { status: 'completed', message: `Rebased onto ${String(args?.upstream)}`, state: { in_progress: false, kind: 'none', step: 0, total: 0, head_name: null, onto: null, onto_short: null, stopped: null, current_action: null, conflicted_paths: [], todo: [] } };
+      case 'git_push': case 'git_pull': case 'git_fetch': return '';
+      case 'git_stash_push': return 'Saved working directory';
+      case 'git_stash_pop': case 'git_stash_apply': return 'Restored stash';
+      case 'git_stash_drop': paletteStashes = []; return null;
+      case 'git_tag_commit':
+        paletteTags = [...paletteTags, { name: String(args?.name), commit: String(args?.commit), kind: 'lightweight' as const, message: null, tagger: null }];
+        return null;
+      case 'delete_tag': paletteTags = paletteTags.filter(tag => tag.name !== args?.name); return null;
+      case 'git_revert_commit': case 'git_cherry_pick': return 'Applied';
+      case 'commit_full_message': return 'Fixture subject\n\nFixture body';
+      default: return undefined;
+    }
+  };
   const reviewBasePath = '/tmp/base-fixture';
   const fileFingerprint = async (file: string) => {
     const data = new TextEncoder().encode(JSON.stringify([file, commits[0].hash, entries.find(entry => entry.path === file), PATCH,
@@ -190,13 +235,18 @@ export function seedAuditFixture(scene: string) {
       ] : []),
       ...(reviewing && !reviewBranchDeleted ? [{ name: 'agents/fixture', tip: commits[0].hash, is_current: branch === 'agents/fixture', is_remote: false }] : []),
       ...restoredBranches,
-    ], tags: scene === 'compare-qualified' && path === FIXTURE_PATH
+      ...paletteBranches,
+    ], tags: palette ? paletteTags : scene === 'compare-qualified' && path === FIXTURE_PATH
       ? [{ name: 'release', commit: 'd'.repeat(40), kind: 'annotated' as const, message: 'Fixture release', tagger: null }]
       : [] };
   };
   window.__L8GIT_TEST_CALLS__ = [];
   window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
     window.__L8GIT_TEST_CALLS__!.push({ command, args });
+    if (palette) {
+      const handled = paletteCommand(command, args);
+      if (handled !== undefined) return handled;
+    }
     if (scene === 'health') {
       if (command === 'repo_contributor_summary') return { total: 0, leaders: [], other_commits: 0 };
       if (['repo_activity_buckets', 'repo_branch_activity', 'repo_language_stats', 'repo_contributor_stats', 'pr_list'].includes(command)) return [];

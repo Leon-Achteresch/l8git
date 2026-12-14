@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Activity, History, ScrollText, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,8 @@ import { useUiStore } from '@/lib/ui-store';
 import { useInboxStore } from '@/lib/inbox-store';
 import { useInboxPaths } from '@/components/inbox/use-inbox-paths';
 import { toastError } from '@/lib/error-toast';
-import { WorkspaceFetchPreview } from '@/components/app/workspace-fetch-preview';
+
+const WorkspaceFetchPreview = lazy(() => import('@/components/app/workspace-fetch-preview').then(m => ({ default: m.WorkspaceFetchPreview })));
 
 const EMPTY_OPS: RemoteOpEntry[] = [];
 
@@ -38,7 +39,7 @@ export function ActivityCenter() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader><DialogTitle>{t('audit.activity')}</DialogTitle><DialogDescription>{t('audit.activityHint')}</DialogDescription></DialogHeader>
-        {open && <WorkspaceFetchPreview />}
+        {open && <Suspense fallback={null}><WorkspaceFetchPreview /></Suspense>}
         {path && <section className="rounded-lg border p-3">
           <h3 className="text-sm font-semibold">{t('audit.recovery')} · {repoLabel(path)}</h3>
           <p className="mt-1 text-xs text-muted-foreground">{t('audit.recoveryHint')}</p>

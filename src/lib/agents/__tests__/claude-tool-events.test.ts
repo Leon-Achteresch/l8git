@@ -57,6 +57,27 @@ describe("EVT-05 tool results", () => {
     expect(duplicate.items[0].error).toBe("boom");
   });
 
+  it("keeps no base64 image bytes from a tool result in the conversation", () => {
+    const turn: AgentTurn = {
+      id: "turn-1",
+      items: [{ id: "i1", type: "dynamicToolCall", tool: "Screenshot", toolUseId: "tu-1", status: "inProgress" }],
+      status: "inProgress",
+    };
+    const done = applyToolResult(turn, {
+      tool_use_id: "tu-1",
+      content: [
+        { type: "text", text: "shot" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBE" } },
+      ],
+    });
+    expect(done.items[0].result).toEqual([
+      { type: "text", text: "shot" },
+      { type: "image", source: { type: "base64", media_type: "image/png" } },
+      { type: "document", source: { type: "base64", media_type: "application/pdf" } },
+    ]);
+  });
+
   it("ignores a tool_result with no matching item instead of creating a foreign card", () => {
     const turn: AgentTurn = { id: "turn-1", items: [], status: "inProgress" };
     const next = applyToolResult(turn, { tool_use_id: "unknown", content: "x" });

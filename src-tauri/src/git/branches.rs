@@ -104,6 +104,31 @@ pub async fn delete_branch(path: String, name: String, force: bool) -> Result<()
 }
 
 #[tauri::command]
+pub async fn rename_branch(path: String, old_name: String, new_name: String) -> Result<(), String> {
+    spawn_git(move || {
+        let repo = PathBuf::from(&path);
+        let coordination = repo_coordination_mutex(&repo)?;
+        let _coordination = coordination.lock().map_err(|error| error.to_string())?;
+        let lock = repo_mutation_mutex(&repo)?;
+        let _guard = lock.lock().map_err(|error| error.to_string())?;
+        rename_branch_in(&repo, &old_name, &new_name)
+    })
+    .await
+}
+
+fn rename_branch_in(repo: &PathBuf, old_name: &str, new_name: &str) -> Result<(), String> {
+    let old = old_name.trim();
+    let new = new_name.trim();
+    if old.is_empty() || new.is_empty() {
+        return Err(required(Label::BranchName));
+    }
+    reject_dash_arg(old, Label::BranchName)?;
+    validate_branch_name(repo, new)?;
+    run_git(repo, &["branch", "-m", old, new])?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn delete_remote_branch(path: String, remote_ref: String) -> Result<String, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
@@ -280,4 +305,37 @@ pub async fn repo_branch_activity(path: String) -> Result<Vec<BranchActivity>, S
         collect_branch_activity(&repo)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(repo: &PathBuf, args: &[&str]) -> String {
+        run_git(repo, args).unwrap_or_else(|error| panic!("git {args:?} failed: {error}"))
+    }
+
+    #[test]
+    fn rename_branch_moves_the_ref_and_rejects_bad_names() {
+        let repo = std::env::temp_dir().join(format!("l8git-rename-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["-c", "init.defaultBranch=main", "init", "-q", "."]);
+        git(&repo, &["-c", "user.name=Test", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&repo, &["branch", "feature/old"]);
+
+        rename_branch_in(&repo, "feature/old", "feature/new").unwrap();
+        let branches = git(&repo, &["branch", "--format=%(refname:short)"]);
+        assert!(branches.lines().any(|line| line == "feature/new"));
+        assert!(!branches.lines().any(|line| line == "feature/old"));
+
+        assert!(rename_branch_in(&repo, "feature/new", "bad name").is_err());
+        assert!(rename_branch_in(&repo, "feature/new", "-x").is_err());
+        assert!(rename_branch_in(&repo, "feature/new", "main").is_err());
+        assert!(rename_branch_in(&repo, "", "next").is_err());
+
+        rename_branch_in(&repo, "main", "trunk").unwrap();
+        assert_eq!(git(&repo, &["symbolic-ref", "--short", "HEAD"]).trim(), "trunk");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
 }

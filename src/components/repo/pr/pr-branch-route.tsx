@@ -17,7 +17,7 @@ export function PrBranchRoute({ head, base }: { head: string; base: string }) {
   };
 
   return (
-    <div className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2 py-0.5 shadow-2xs backdrop-blur-xs">
+    <div className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2 py-0.5 shadow-2xs">
       <div className="group flex items-center gap-1">
         <GitBranch className="h-3 w-3 text-muted-foreground/70" />
         <button

@@ -24,6 +24,36 @@ const ACTION_DEFS = [
     labelKey: 'hotkeys.commandPalette',
   },
   {
+    id: 'commandPaletteCommands',
+    group: 'global',
+    defaultHotkey: 'Mod+Shift+P',
+    labelKey: 'hotkeys.commandPaletteCommands',
+  },
+  {
+    id: 'commandPaletteCommandsAlt',
+    group: 'global',
+    defaultHotkey: 'Mod+P',
+    labelKey: 'hotkeys.commandPaletteCommandsAlt',
+  },
+  {
+    id: 'paletteCheckout',
+    group: 'global',
+    defaultHotkey: 'Mod+B',
+    labelKey: 'hotkeys.paletteCheckout',
+  },
+  {
+    id: 'paletteCreateBranch',
+    group: 'global',
+    defaultHotkey: 'Mod+Shift+B',
+    labelKey: 'hotkeys.paletteCreateBranch',
+  },
+  {
+    id: 'paletteSwitchRepo',
+    group: 'global',
+    defaultHotkey: 'Mod+Shift+O',
+    labelKey: 'hotkeys.paletteSwitchRepo',
+  },
+  {
     id: 'reloadActive',
     group: 'global',
     defaultHotkey: 'Mod+R',

@@ -201,7 +201,7 @@ pub struct AgentStreamEvent {
     session_id: String,
     sequence: u64,
     stream: &'static str,
-    payload: serde_json::Value,
+    payload: Box<serde_json::value::RawValue>,
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), String> {
@@ -223,17 +223,25 @@ fn encode_json_line(message: &serde_json::Value) -> Result<Vec<u8>, String> {
     Ok(encoded)
 }
 
+fn json_line(line: &str) -> serde_json::Result<&serde_json::value::RawValue> {
+    let payload = serde_json::from_str::<&serde_json::value::RawValue>(line)?;
+    if line.contains("\\ud") || line.contains("\\uD") {
+        serde_json::from_str::<serde_json::Value>(line)?;
+    }
+    Ok(payload)
+}
+
 fn stream_event(
     transport: &AgentTransport,
     stream: &'static str,
-    payload: serde_json::Value,
+    payload: impl Serialize,
 ) -> AgentStreamEvent {
     transport.last_activity.store(now_secs(), Ordering::Relaxed);
     AgentStreamEvent {
         session_id: transport.session_id.clone(),
         sequence: transport.sequence.fetch_add(1, Ordering::Relaxed),
         stream,
-        payload,
+        payload: serde_json::value::to_raw_value(&payload).expect("stream payload serializes"),
     }
 }
 
@@ -361,14 +369,85 @@ pub(crate) fn redact(text: &str) -> String {
 
 const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
+const ELIDED_KEY: &[u8] = b"\"result\":\"";
+const MIN_ELIDED_BASE64: usize = 64 * 1024;
+
+#[derive(Default)]
+struct Base64Elider {
+    matched: usize,
+    value_start: Option<usize>,
+    eliding: bool,
+    escaped: bool,
+}
+
+impl Base64Elider {
+    fn push(&mut self, buffer: &mut Vec<u8>, bytes: &[u8]) {
+        let mut index = 0;
+        while index < bytes.len() {
+            if self.eliding {
+                if self.escaped {
+                    self.escaped = false;
+                    index += 1;
+                    continue;
+                }
+                let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[index..]) else {
+                    break;
+                };
+                index += offset + 1;
+                if bytes[index - 1] == b'\\' {
+                    self.escaped = true;
+                } else {
+                    self.eliding = false;
+                    buffer.push(b'"');
+                }
+                continue;
+            }
+            if self.matched == 0 && self.value_start.is_none() {
+                let run = memchr::memchr(b'"', &bytes[index..]).unwrap_or(bytes.len() - index);
+                buffer.extend_from_slice(&bytes[index..index + run]);
+                index += run;
+                if index == bytes.len() {
+                    break;
+                }
+            }
+            let byte = bytes[index];
+            index += 1;
+            buffer.push(byte);
+            if let Some(start) = self.value_start {
+                if !(byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=')) {
+                    self.value_start = None;
+                } else if buffer.len() - start >= MIN_ELIDED_BASE64 {
+                    buffer.truncate(start);
+                    self.value_start = None;
+                    self.eliding = true;
+                }
+                continue;
+            }
+            self.matched = if byte == ELIDED_KEY[self.matched] {
+                self.matched + 1
+            } else {
+                usize::from(byte == b'"')
+            };
+            if self.matched == ELIDED_KEY.len() {
+                self.matched = 0;
+                self.value_start = Some(buffer.len());
+            }
+        }
+    }
+}
+
 enum FramedLine {
     Line(String),
     Oversized(usize),
     Eof,
 }
 
-fn read_framed_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<FramedLine> {
+fn read_framed_line<R: std::io::BufRead>(
+    reader: &mut R,
+    elide_base64_results: bool,
+) -> std::io::Result<FramedLine> {
     let mut buffer: Vec<u8> = Vec::new();
+    let mut elider = Base64Elider::default();
     let mut overflowed = false;
     loop {
         let available = match reader.fill_buf() {
@@ -382,10 +461,14 @@ fn read_framed_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<Fram
         let newline = available.iter().position(|byte| *byte == b'\n');
         let take = newline.map(|pos| pos + 1).unwrap_or(available.len());
         if !overflowed {
-            if buffer.len() + take > MAX_LINE_BYTES {
-                overflowed = true;
+            if elide_base64_results {
+                elider.push(&mut buffer, &available[..take]);
             } else {
                 buffer.extend_from_slice(&available[..take]);
+            }
+            if buffer.len() > MAX_LINE_BYTES {
+                overflowed = true;
+                buffer = Vec::new();
             }
         }
         reader.consume(take);
@@ -421,6 +504,7 @@ fn spawn_pumps(
     stdout: ChildStdout,
     stderr: ChildStderr,
     on_event: Channel<AgentStreamEvent>,
+    elide_base64_results: bool,
 ) -> Result<(), String> {
     let stdout_process = Arc::downgrade(transport);
     let stdout_events = on_event.clone();
@@ -430,7 +514,7 @@ fn spawn_pumps(
             let mut reader = BufReader::new(stdout);
             let mut burst_count: u32 = 0;
             loop {
-                let framed = read_framed_line(&mut reader);
+                let framed = read_framed_line(&mut reader, elide_base64_results);
                 let Some(process) = stdout_process.upgrade() else {
                     break;
                 };
@@ -452,7 +536,7 @@ fn spawn_pumps(
                     }
                     Ok(FramedLine::Line(line)) => {
                         burst_count += 1;
-                        let event = match serde_json::from_str(&line) {
+                        let event = match json_line(&line) {
                             Ok(payload) => stream_event(&process, "json", payload),
                             Err(error) => stream_event(
                                 &process,
@@ -500,7 +584,7 @@ fn spawn_pumps(
         .spawn(move || {
             let mut reader = BufReader::new(stderr);
             loop {
-                let framed = read_framed_line(&mut reader);
+                let framed = read_framed_line(&mut reader, false);
                 let Some(process) = stderr_process.upgrade() else {
                     break;
                 };
@@ -857,7 +941,7 @@ pub(crate) async fn agent_transport_open_inner(
             last_activity: AtomicU64::new(now_secs()),
         });
 
-        spawn_pumps(id, &transport, stdout, stderr, on_event)?;
+        spawn_pumps(id, &transport, stdout, stderr, on_event, provider == "codex")?;
 
         Ok::<_, String>((transport, label))
     })
@@ -924,12 +1008,17 @@ pub fn agent_session_claim(session_id: String) -> serde_json::Value {
 }
 
 #[tauri::command]
-pub fn agent_transport_close(
-    state: tauri::State<AgentTransportState>,
+pub async fn agent_transport_close(
+    state: tauri::State<'_, AgentTransportState>,
     id: u32,
     session_id: String,
 ) -> Result<(), String> {
-    agent_transport_close_inner(&state, id, session_id)
+    let Some(transport) = take_transport(&state, id, session_id)? else {
+        return Ok(());
+    };
+    tokio::task::spawn_blocking(move || stop_transport(id, &transport))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn agent_transport_close_inner(
@@ -937,40 +1026,57 @@ pub(crate) fn agent_transport_close_inner(
     id: u32,
     session_id: String,
 ) -> Result<(), String> {
+    if let Some(transport) = take_transport(state, id, session_id)? {
+        stop_transport(id, &transport);
+    }
+    Ok(())
+}
+
+fn take_transport(
+    state: &AgentTransportState,
+    id: u32,
+    session_id: String,
+) -> Result<Option<Arc<AgentTransport>>, String> {
     let mut sessions = state.sessions.write().unwrap();
     if let Some(transport) = sessions.get(&id) {
         if transport.session_id != session_id {
             return Err(coded!(AgentSessionMismatch));
         }
     }
-    if let Some(transport) = sessions.remove(&id) {
-        let session_id = transport.session_id.clone();
-        drop(sessions);
-        transport.stop();
-        log::info!("agent transport closed id={id} session={session_id}");
-    }
-    Ok(())
+    Ok(sessions.remove(&id))
+}
+
+fn stop_transport(id: u32, transport: &AgentTransport) {
+    transport.stop();
+    log::info!(
+        "agent transport closed id={id} session={}",
+        transport.session_id
+    );
 }
 
 #[tauri::command]
-pub fn agent_transport_close_all(
-    state: tauri::State<AgentTransportState>,
+pub async fn agent_transport_close_all(
+    state: tauri::State<'_, AgentTransportState>,
 ) -> Result<usize, String> {
-    agent_transport_close_all_inner(&state)
+    let sessions = drain_transports(&state);
+    let count = sessions.len();
+    tokio::task::spawn_blocking(move || sessions.iter().for_each(|session| session.stop()))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(count)
 }
 
 pub(crate) fn agent_transport_close_all_inner(
     state: &AgentTransportState,
 ) -> Result<usize, String> {
-    let sessions: Vec<Arc<AgentTransport>> = {
-        let mut guard = state.sessions.write().unwrap();
-        guard.drain().map(|(_, session)| session).collect()
-    };
-    let count = sessions.len();
-    for session in sessions {
-        session.stop();
-    }
-    Ok(count)
+    let sessions = drain_transports(state);
+    sessions.iter().for_each(|session| session.stop());
+    Ok(sessions.len())
+}
+
+fn drain_transports(state: &AgentTransportState) -> Vec<Arc<AgentTransport>> {
+    let mut guard = state.sessions.write().unwrap();
+    guard.drain().map(|(_, session)| session).collect()
 }
 
 const OPENCODE_ALLOWED_COMMANDS: [&str; 4] = ["mcp", "agent", "models", "stats"];
@@ -1051,14 +1157,24 @@ pub async fn opencode_delete_session(path: String, session_id: String) -> Result
 #[cfg(test)]
 mod tests {
     use super::{
-        add_cursor_directories, cli_command, cursor_process, encode_json_line, is_idle,
+        add_cursor_directories, cli_command, cursor_process, encode_json_line, is_idle, json_line,
         is_over_capacity, now_secs, over_burst_limit, provider_process, read_framed_line, redact,
         safe_path_argument, safe_prompt, validate_session_id, AgentStreamEvent, AgentTransport,
         AgentTransportOptions, AgentTransportState, FramedLine, IDLE_TIMEOUT, MAX_BURST_LINES,
-        MAX_CONCURRENT_TRANSPORTS, MAX_LINE_BYTES,
+        MAX_CONCURRENT_TRANSPORTS, MAX_LINE_BYTES, MIN_ELIDED_BASE64,
     };
     use std::collections::HashMap;
     use std::time::Duration;
+
+    #[test]
+    fn json_lines_with_lone_surrogates_stay_diagnostics() {
+        assert!(json_line(r#"{"text":"\ud83d"}"#).is_err());
+        let paired = r#"{"text":"\ud83d\ude00"}"#;
+        assert_eq!(json_line(paired).unwrap().get(), paired);
+        let escaped = r#"{"path":"C:\\udata"}"#;
+        assert_eq!(json_line(escaped).unwrap().get(), escaped);
+        assert!(json_line("{\"a\":").is_err());
+    }
 
     #[test]
     fn directory_arguments_preserve_exact_path_bytes_and_reject_nul() {
@@ -1268,15 +1384,15 @@ mod tests {
     #[test]
     fn framed_lines_split_on_newline_across_reads() {
         let mut reader = std::io::Cursor::new(b"{\"a\":1}\n{\"b\":2}".to_vec());
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, r#"{"a":1}"#),
             _ => panic!("expected a full line"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, r#"{"b":2}"#),
             _ => panic!("expected the trailing frame without a newline"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Eof => {}
             _ => panic!("expected EOF"),
         }
@@ -1285,13 +1401,56 @@ mod tests {
     #[test]
     fn framed_lines_trim_crlf() {
         let mut reader = std::io::Cursor::new(b"line-one\r\nline-two\r\n".to_vec());
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, "line-one"),
             _ => panic!("expected a line"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, "line-two"),
             _ => panic!("expected a line"),
+        }
+    }
+
+    #[test]
+    fn framed_lines_drop_large_base64_results() {
+        let image = "QUJD".repeat(MIN_ELIDED_BASE64);
+        let text = "word ".repeat(MIN_ELIDED_BASE64 / 2);
+        let line = format!(
+            "{{\"id\":1,\"result\":{{\"items\":[{{\"type\":\"imageGeneration\",\"result\":\"{image}\",\"savedPath\":\"/a.png\"}},{{\"result\":\"QUJD\"}},{{\"result\":\"{text}\"}},{{\"result\":\"\"}}]}}}}\n"
+        );
+        let expected = format!(
+            "{{\"id\":1,\"result\":{{\"items\":[{{\"type\":\"imageGeneration\",\"result\":\"\",\"savedPath\":\"/a.png\"}},{{\"result\":\"QUJD\"}},{{\"result\":\"{text}\"}},{{\"result\":\"\"}}]}}}}"
+        );
+        for capacity in [3, 7, 8192] {
+            let mut reader = std::io::BufReader::with_capacity(capacity, line.as_bytes());
+            match read_framed_line(&mut reader, true).unwrap() {
+                FramedLine::Line(framed) => {
+                    assert_eq!(framed, expected);
+                    serde_json::from_str::<serde_json::Value>(&framed).unwrap();
+                }
+                _ => panic!("expected a line"),
+            }
+        }
+        let escaped = format!("{{\"result\":\"{}\\\"x\\\"\",\"k\":1}}\n", "A".repeat(MIN_ELIDED_BASE64));
+        for capacity in [2, 8192] {
+            let mut reader = std::io::BufReader::with_capacity(capacity, escaped.as_bytes());
+            match read_framed_line(&mut reader, true).unwrap() {
+                FramedLine::Line(framed) => assert_eq!(framed, "{\"result\":\"\",\"k\":1}"),
+                _ => panic!("expected a line"),
+            }
+        }
+        let huge = format!(
+            "{{\"result\":\"{}\"}}\nnext\n",
+            "A".repeat(MAX_LINE_BYTES + 10)
+        );
+        let mut reader = std::io::Cursor::new(huge.into_bytes());
+        match read_framed_line(&mut reader, true).unwrap() {
+            FramedLine::Line(framed) => assert_eq!(framed, "{\"result\":\"\"}"),
+            _ => panic!("an elided image must not count against the line limit"),
+        }
+        match read_framed_line(&mut reader, true).unwrap() {
+            FramedLine::Line(framed) => assert_eq!(framed, "next"),
+            _ => panic!("expected the next line"),
         }
     }
 
@@ -1301,11 +1460,11 @@ mod tests {
         oversized.push(b'\n');
         oversized.extend_from_slice(b"next\n");
         let mut reader = std::io::Cursor::new(oversized);
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Oversized(size) => assert!(size >= MAX_LINE_BYTES),
             _ => panic!("expected an oversized diagnostic"),
         }
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert_eq!(line, "next"),
             _ => panic!("the stream must keep working after an oversized frame"),
         }
@@ -1316,7 +1475,7 @@ mod tests {
         let mut bytes = vec![0xff, 0xfe, b'!'];
         bytes.push(b'\n');
         let mut reader = std::io::Cursor::new(bytes);
-        match read_framed_line(&mut reader).unwrap() {
+        match read_framed_line(&mut reader, false).unwrap() {
             FramedLine::Line(line) => assert!(line.ends_with('!')),
             _ => panic!("expected a lossily-decoded line"),
         }
@@ -1544,6 +1703,7 @@ mod tests {
             stdout,
             stderr,
             tauri::ipc::Channel::new(|_| Ok(())),
+            false,
         )
         .unwrap();
 
@@ -1564,7 +1724,7 @@ mod tests {
             session_id: "codex-thread:a".into(),
             sequence: 42,
             stream: "json",
-            payload: serde_json::json!({ "id": 7, "result": {} }),
+            payload: serde_json::value::to_raw_value(&serde_json::json!({ "id": 7, "result": {} })).unwrap(),
         };
         let json = serde_json::to_value(event).unwrap();
         assert_eq!(json["sessionId"], "codex-thread:a");

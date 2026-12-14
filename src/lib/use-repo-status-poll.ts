@@ -23,6 +23,7 @@ export function useRepoStatusPoll() {
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let dueAt = 0;
     const unlistenFns: (() => void)[] = [];
     let gitDirty = false;
 
@@ -40,6 +41,13 @@ export function useRepoStatusPoll() {
     });
     const tick = refresh.request;
 
+    const worktreeRefresh = createCoalescedRefresh(async () => {
+      await Promise.allSettled([
+        reloadLocalStatus(activePath),
+        useRepoStore.getState().rebaseState[activePath]?.in_progress ? reloadRebaseState(activePath) : null,
+      ]);
+    });
+
     const repoRefresh = createCoalescedRefresh(() => refreshOpenRepo(activePath));
     const tickRepo = repoRefresh.request;
 
@@ -55,8 +63,10 @@ export function useRepoStatusPoll() {
     const scheduleAfter = (ms: number) => {
       if (cancelled) return;
       if (timer != null) clearTimeout(timer);
+      dueAt = Date.now() + ms;
       timer = setTimeout(loop, ms);
     };
+    const reschedule = () => scheduleAfter(Math.min(Math.max(0, dueAt - Date.now()), pollIntervalMs()));
 
     const loop = async () => {
       if (cancelled) return;
@@ -82,7 +92,7 @@ export function useRepoStatusPoll() {
         // While hidden, the fallback timer provides bounded refreshes. The
         // visibility handler catches up immediately when the user returns.
         if (document.visibilityState !== "visible") return;
-        void tick();
+        void worktreeRefresh.request();
       }),
     );
 
@@ -100,15 +110,15 @@ export function useRepoStatusPoll() {
 
     const onVisibility = () => {
       if (cancelled) return;
-      if (timer != null) clearTimeout(timer);
-      if (document.visibilityState === "visible") {
-        void tick();
-        if (gitDirty) {
-          gitDirty = false;
-          void tickRepo();
-        }
+      if (document.visibilityState !== "visible") {
+        reschedule();
+        return;
       }
+      const repoChanged = gitDirty;
+      gitDirty = false;
+      void tick();
       scheduleAfter(pollIntervalMs());
+      if (repoChanged) void tickRepo();
     };
 
     document.addEventListener("visibilitychange", onVisibility);
@@ -116,6 +126,7 @@ export function useRepoStatusPoll() {
     return () => {
       cancelled = true;
       refresh.dispose();
+      worktreeRefresh.dispose();
       repoRefresh.dispose();
       if (timer != null) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);

@@ -162,7 +162,7 @@ export function StashInspectDetail({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background/95 backdrop-blur-sm">
+    <div className="flex h-full flex-col overflow-hidden bg-background/95">
       <CommitInspectHeader
         title={t("stash.inspectHeaderTitle")}
         onRefresh={refreshAll}

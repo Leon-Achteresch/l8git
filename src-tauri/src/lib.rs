@@ -317,6 +317,7 @@ pub fn run() {
             git::git_discard_worktree_changes,
             git::git_restore_files_at_commit,
             git::delete_branch,
+            git::rename_branch,
             git::delete_remote_branch,
             git::delete_tag,
             git::delete_remote_tag,

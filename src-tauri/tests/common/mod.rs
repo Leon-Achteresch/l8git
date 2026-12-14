@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,7 +71,7 @@ impl TestRepo {
     }
 
     fn configure(&self) {
-        for pair in [
+        let pairs = [
             ("user.email", "test@example.com"),
             ("user.name", "Test User"),
             ("commit.gpgsign", "false"),
@@ -80,9 +81,31 @@ impl TestRepo {
             ("advice.detachedHead", "false"),
             ("merge.conflictstyle", "merge"),
             ("protocol.file.allow", "always"),
-        ] {
-            self.git(&["config", pair.0, pair.1]);
+            ("maintenance.auto", "false"),
+        ];
+        let dot_git = self.path.join(".git");
+        if !dot_git.is_dir() {
+            for (key, value) in pairs {
+                self.git(&["config", key, value]);
+            }
+            return;
         }
+        let text: String = pairs
+            .iter()
+            .map(|(key, value)| {
+                let (section, name) = key.rsplit_once('.').unwrap();
+                let section = match section.split_once('.') {
+                    Some((section, subsection)) => format!("{section} \"{subsection}\""),
+                    None => section.to_string(),
+                };
+                format!("[{section}]\n\t{name} = {value}\n")
+            })
+            .collect();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(dot_git.join("config"))
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .unwrap();
     }
 
     pub fn s(&self) -> String {

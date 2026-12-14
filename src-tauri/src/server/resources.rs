@@ -26,9 +26,17 @@ fn as_u32(value: Option<&Value>) -> Option<u32> {
 pub struct ConnResources {
     ptys: HashSet<u32>,
     agents: HashMap<u32, String>,
+    pub released: bool,
 }
 
 impl ConnResources {
+    pub fn released() -> Self {
+        Self {
+            released: true,
+            ..Self::default()
+        }
+    }
+
     pub fn record(&mut self, cmd: &str, args: &Value, data: &Value) {
         match cmd {
             "pty_open" => {

@@ -29,7 +29,7 @@ import {
 } from "@/lib/agents/agents-page";
 import { AGENT_PROVIDERS } from "@/lib/agents/provider-meta";
 import { loadModelCatalog } from "@/lib/agents/model-catalog";
-import { useAgentProviderStore, type NativeAgentProvider } from "@/lib/agents/provider-store";
+import { NATIVE_AGENT_PROVIDERS, useAgentProviderStore, type NativeAgentProvider } from "@/lib/agents/provider-store";
 import { estimateCost } from "@/lib/agents/token-cost";
 import type { AgentPendingRequest } from "@/lib/agents/types";
 import { useRepoStore } from "@/lib/repo-store";
@@ -181,7 +181,11 @@ export function AgentsPage() {
   }, [path]);
 
   useEffect(() => {
-    useAgentChatStore.getState().setVisibleThread(threadId);
+    for (const candidate of NATIVE_AGENT_PROVIDERS) {
+      const store = chatStoreFor(candidate).getState();
+      const visible = candidate === provider ? threadId : null;
+      if (candidate === provider || store.visibleThreadId !== visible) store.setVisibleThread(visible);
+    }
   }, [threadId, provider]);
 
   const rows = useMemo(

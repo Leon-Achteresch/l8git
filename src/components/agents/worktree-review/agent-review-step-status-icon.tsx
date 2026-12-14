@@ -5,7 +5,7 @@ import {
   Loader2,
   TriangleAlert,
 } from "lucide-react";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { AnimatePresence, m, useReducedMotionConfig } from "motion/react";
 
 import { spinTransition } from "@/components/motion/kit";
 import { SPRING_SWAP } from "@/lib/motion/ease";
@@ -18,7 +18,7 @@ const STEP_ICONS: Record<AgentReviewStepId, typeof Check> = {
 };
 
 export function AgentReviewStepStatusIcon({ step }: { step: AgentReviewStep }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   const Icon = STEP_ICONS[step.id];
 
   return (
@@ -34,7 +34,7 @@ export function AgentReviewStepStatusIcon({ step }: { step: AgentReviewStep }) {
         {step.status === "running" ? (
           <m.span
             className="inline-flex"
-            animate={reduce ? undefined : { rotate: 360 }}
+            animate={reduce ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }}
             transition={reduce ? undefined : spinTransition}
           >
             <Loader2 className="size-3.5 text-primary" />

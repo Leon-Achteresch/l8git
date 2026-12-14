@@ -9,6 +9,8 @@ use serde::Serialize;
 
 use crate::cmd::git_command;
 
+const FAST_POLL_WINDOW: Duration = Duration::from_secs(2);
+
 fn git_credential(
     action: &str,
     input: &str,
@@ -38,7 +40,8 @@ fn git_credential(
             .map_err(|e| format!("failed to write credential input: {e}"))?;
     }
 
-    let deadline = Instant::now() + max_wait;
+    let started = Instant::now();
+    let deadline = started + max_wait;
     loop {
         if Instant::now() > deadline {
             let _ = child.kill();
@@ -70,7 +73,11 @@ fn git_credential(
                 }
                 return Ok(String::from_utf8_lossy(&stdout_buf).to_string());
             }
-            None => thread::sleep(Duration::from_millis(60)),
+            None => thread::sleep(if started.elapsed() < FAST_POLL_WINDOW {
+                Duration::from_millis(5)
+            } else {
+                Duration::from_millis(60)
+            }),
         }
     }
 }
@@ -78,6 +85,13 @@ fn git_credential(
 pub struct HttpsCredential {
     pub username: Option<String>,
     pub password: String,
+}
+
+pub async fn https_credential(host: &str) -> Result<HttpsCredential, String> {
+    let host = host.to_string();
+    tokio::task::spawn_blocking(move || read_https_credential(&host))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub fn read_https_credential(host: &str) -> Result<HttpsCredential, String> {

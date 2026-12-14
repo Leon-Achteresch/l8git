@@ -58,7 +58,7 @@ export function AgentDock({ path }: { path: string }) {
       initial={{ y: 16, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.6 }}
-      className="pointer-events-auto z-30 my-2 flex max-w-full shrink-0 self-center items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-background/80 p-1 shadow-sm backdrop-blur-md"
+      className="pointer-events-auto z-30 my-2 flex max-w-full shrink-0 self-center items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-background/80 p-1 shadow-sm"
     >
       <DockButton
         label={t("dock.shell")}

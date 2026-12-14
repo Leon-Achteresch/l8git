@@ -21,6 +21,7 @@ import {
   hooksByPath,
   mcpByPath,
   runtimeState,
+  HIDDEN_CLIENT_IDLE_MS,
   skillsByPath,
   streamEventsByThread,
 } from "@/lib/agents/providers/claude/chat/state";
@@ -70,13 +71,15 @@ export function cacheConversation(
   return conversations;
 }
 
-export function closeIdleClients(keepVisible = false): void {
+export function closeIdleClients(keepVisible = false, onlyThreadId?: string): void {
   const state = claudeChatStore.getState();
   const closedThreadIds: string[] = [];
   for (const [threadId, client] of clients) {
+    if (onlyThreadId && threadId !== onlyThreadId) continue;
     if (keepVisible && threadId === state.visibleThreadId) continue;
     if (clientConnectPromises.has(threadId)) continue;
     if (state.conversations[threadId]?.activeTurnId || (state.requestsByThread[threadId]?.length ?? 0) > 0) continue;
+    if (keepVisible && hasBackgroundWork(state.conversations[threadId])) continue;
     clients.delete(threadId);
     clientLastUsed.delete(threadId);
     clientConnectPromises.delete(threadId);
@@ -90,6 +93,22 @@ export function closeIdleClients(keepVisible = false): void {
       return { sessionStatusByThread };
     });
   }
+}
+
+const hiddenCloseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function hasBackgroundWork(conversation: AgentConversation | undefined): boolean {
+  return conversation?.turns.some((turn) =>
+    turn.items.some((item) => item.background === true || item.status === "detached"
+      || (item.type === "collabAgentToolCall" && Object(item.arguments).run_in_background === true))) ?? false;
+}
+
+export function scheduleHiddenClose(threadId: string): void {
+  clearTimeout(hiddenCloseTimers.get(threadId));
+  hiddenCloseTimers.set(threadId, setTimeout(() => {
+    hiddenCloseTimers.delete(threadId);
+    closeIdleClients(true, threadId);
+  }, HIDDEN_CLIENT_IDLE_MS));
 }
 
 export function emptyConversation(thread: AgentThreadSummary): AgentConversation {

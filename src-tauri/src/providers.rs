@@ -6,7 +6,7 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::credentials::{read_https_credential, HttpsCredential};
+use crate::credentials::{https_credential, HttpsCredential};
 
 #[derive(Serialize)]
 pub struct RemoteRepo {
@@ -172,7 +172,7 @@ fn bitbucket_remote_repo_from_value(v: &Value) -> Option<RemoteRepo> {
 }
 
 async fn github_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
-    let cred = read_https_credential(host)?;
+    let cred = https_credential(host).await?;
     let client = http_client()?;
     let mut out: Vec<RemoteRepo> = Vec::new();
     // Paginate: GitHub returns max 100 per page; large GHE installations can
@@ -233,7 +233,7 @@ async fn github_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
 }
 
 async fn gitlab_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
-    let cred = read_https_credential(host)?;
+    let cred = https_credential(host).await?;
     let client = http_client()?;
     let base = format!("https://{host}");
     let url = format!(
@@ -285,7 +285,7 @@ async fn gitlab_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
 }
 
 async fn bitbucket_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
-    let cred = read_https_credential(host)?;
+    let cred = https_credential(host).await?;
     let client = http_client()?;
     let workspaces_url = "https://api.bitbucket.org/2.0/user/workspaces?pagelen=100";
     let workspace_rows =
@@ -352,7 +352,7 @@ async fn github_create(
     private: bool,
     description: Option<&str>,
 ) -> Result<CreatedRepo, String> {
-    let cred = read_https_credential(host)?;
+    let cred = https_credential(host).await?;
     let client = http_client()?;
     let url = format!("{}/user/repos", github_api_base(host));
     let mut body = serde_json::json!({
@@ -406,7 +406,7 @@ async fn gitlab_create(
     private: bool,
     description: Option<&str>,
 ) -> Result<CreatedRepo, String> {
-    let cred = read_https_credential(host)?;
+    let cred = https_credential(host).await?;
     let client = http_client()?;
     let base = format!("https://{host}");
     let url = format!("{}/api/v4/projects", base.trim_end_matches('/'));
@@ -485,7 +485,7 @@ async fn bitbucket_create(
     private: bool,
     description: Option<&str>,
 ) -> Result<CreatedRepo, String> {
-    let cred = read_https_credential(host)?;
+    let cred = https_credential(host).await?;
     let client = http_client()?;
     let workspace = bitbucket_first_workspace(&client, &cred, host).await?;
     // Bitbucket uses a slug in the URL; lowercase is the safest normalisation.

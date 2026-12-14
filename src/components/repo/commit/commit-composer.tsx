@@ -191,7 +191,7 @@ export function CommitComposer({
         transition={spring}
         onKeyDown={onKeyCommit}
         className={cn(
-          "mx-2 mb-2 mt-1 overflow-hidden rounded-2xl border bg-background/80 shadow-[0_1px_0_rgba(255,255,255,0.04)_inset,0_8px_24px_-12px_rgba(0,0,0,0.35)] backdrop-blur-sm transition-[border-color,box-shadow] duration-300",
+          "mx-2 mb-2 mt-1 overflow-hidden rounded-2xl border bg-background/80 shadow-[0_1px_0_rgba(255,255,255,0.04)_inset,0_8px_24px_-12px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] duration-300",
           focused
             ? "border-ring/50 shadow-[0_1px_0_rgba(255,255,255,0.06)_inset,0_10px_28px_-10px_rgba(0,0,0,0.4)]"
             : "border-border/50",

@@ -1,4 +1,4 @@
-import { m, useReducedMotion } from "motion/react";
+import { m, useReducedMotionConfig } from "motion/react";
 
 import { cn } from "@/lib/utils";
 
@@ -11,7 +11,7 @@ export function AgentWorkingRing({
   thickness?: number;
   className?: string;
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   const radius = (size - thickness) / 2;
   const circumference = 2 * Math.PI * radius;
 
@@ -23,7 +23,7 @@ export function AgentWorkingRing({
       height={size}
       viewBox={`0 0 ${size} ${size}`}
       className={cn("text-current", className)}
-      animate={reduce ? undefined : { rotate: 360 }}
+      animate={reduce ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }}
       transition={reduce ? undefined : { repeat: Infinity, duration: 1.05, ease: "linear" }}
     >
       <circle

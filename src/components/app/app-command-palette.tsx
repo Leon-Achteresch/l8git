@@ -35,7 +35,6 @@ import {
   History,
   Keyboard,
   LayoutDashboard,
-  Layers,
   ListChecks,
   ListOrdered,
   Minus,
@@ -50,6 +49,7 @@ import {
   Webhook,
   Wrench,
   Link2,
+  ChevronRight,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -98,6 +98,13 @@ import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { openCommitInRepo, useCrossRepoCommitSearch } from "@/lib/cross-repo-commit-search";
 import { CrossRepoCommitGroups } from "@/components/app/cross-repo-commit-groups";
 import { getWorkflowGuides, normalizeHelpSearch } from "@/lib/workflow-help";
+import { formatForDisplay } from "@tanstack/react-hotkeys";
+import { useHotkeyBindings, type HotkeyActionId } from "@/lib/hotkey-prefs";
+import { fuzzyMatch } from "@/lib/command-palette/fuzzy";
+import { CONFIRM_NO, inlineArgMatches, type InlineArgMatch, type PaletteFlow, type PaletteStep } from "@/lib/command-palette/flow";
+import { recencyBonus, usePaletteHistory } from "@/lib/command-palette/history";
+import { buildGitFlows, type GitFlowEntry, type PaletteGroupId } from "@/components/app/palette/git-flows";
+import { firstStepValue, Highlight, PaletteRowMeta, PaletteStepView } from "@/components/app/palette/palette-step-view";
 
 // The palette's dialogs are the app's single largest eager import — the
 // interactive rebase editor alone drags all of dnd-kit into the startup chunk.
@@ -137,8 +144,20 @@ const IS_MAC =
 
 const MOD_KEY = IS_MAC ? "⌘" : "Ctrl";
 
-const MERGE_SUGGESTION_LIMIT = 8;
 const PREVIEW_ACTIONS_PER_GROUP = 4;
+const RECENT_LIMIT = 5;
+
+export type PaletteMode = "search" | "commands";
+export type PaletteRequest = { mode: PaletteMode; flowId: string | null; nonce: number };
+
+type FlowState = {
+  id: string;
+  args: string[];
+  labels: string[];
+  queries: string[];
+  base: number;
+  direct: boolean;
+};
 
 function reportRemoteError(error: unknown) {
   if (isRemoteCanceled(error)) {
@@ -148,12 +167,16 @@ function reportRemoteError(error: unknown) {
   toastError(String(error));
 }
 
+function inlineValue(match: InlineArgMatch): string {
+  return `inline:${match.flow.id}:${match.option.id}`;
+}
+
 function repoLabel(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
 }
 
-type ActionGroupId = "repos" | "git" | "views" | "repo" | "prci" | "help";
+type ActionGroupId = PaletteGroupId;
 
 type ActionItem = {
   id: string;
@@ -163,7 +186,13 @@ type ActionItem = {
   onSelect: () => void;
   keywords?: string;
   disabled?: boolean;
+  hint?: string;
+  hotkey?: HotkeyActionId;
+  flowId?: string;
+  alias?: string;
 };
+
+type RankedAction = { item: ActionItem; score: number; positions: number[] };
 
 async function applyBulkStaging(path: string, action: "stage" | "unstage") {
   const entries = await invoke<StatusEntry[]>("repo_status", { path });
@@ -193,9 +222,10 @@ function firstMatches<T>(items: readonly T[], limit: number, test: (item: T) => 
   return out;
 }
 
-export function AppCommandPalette({ open, setOpen }: {
+export function AppCommandPalette({ open, setOpen, request }: {
   open: boolean;
   setOpen: (open: boolean | ((previous: boolean) => boolean)) => void;
+  request?: PaletteRequest;
 }) {
   const { t, i18n: translation } = useTranslation();
   const router = useRouter();
@@ -203,7 +233,6 @@ export function AppCommandPalette({ open, setOpen }: {
   const hubAccounts = useHubStore((s) => s.accounts);
   // 21: a pasted GitHub issue/PR URL for a connected account opens internally.
   const githubLink = useMemo(() => parseGithubSubjectUrl(query.trim(), hubAccounts), [query, hubAccounts]);
-  const highlightedValue = useRef<string>("");
   const pickRepo = usePickRepo();
   const { activePath, repo } = useRepoStore(
     useShallow((s) => ({
@@ -223,6 +252,19 @@ export function AppCommandPalette({ open, setOpen }: {
   const statusEntries = useRepoStore((s) =>
     activePath ? s.status[activePath] : undefined,
   );
+  const mergeState = useRepoStore((s) => (activePath ? s.mergeState[activePath] : undefined));
+  const rebaseState = useRepoStore((s) => (activePath ? s.rebaseState[activePath] : undefined));
+  const cherryPickState = useRepoStore((s) => (activePath ? s.cherryPickState[activePath] : undefined));
+  const bindings = useHotkeyBindings();
+  const recentCommands = usePaletteHistory((s) => s.recent);
+  const recordCommand = usePaletteHistory((s) => s.record);
+  const [flowState, setFlowState] = useState<FlowState | null>(null);
+  const [selection, setSelection] = useState("");
+  const flowByIdRef = useRef(new Map<string, PaletteFlow>());
+  const [remotes, setRemotes] = useState<string[]>([]);
+  const mode = request?.mode ?? "search";
+  const commandsOnly = !flowState && (mode === "commands" || query.startsWith(">"));
+  const searchQuery = !flowState && query.startsWith(">") ? query.slice(1) : query;
   const focusCommitFromBranchTip = useUiStore(
     (s) => s.focusCommitFromBranchTip,
   );
@@ -252,6 +294,7 @@ export function AppCommandPalette({ open, setOpen }: {
     run: string;
   } | null>(null);
   const [rebaseOpen, setRebaseOpen] = useState(false);
+  const [rebaseUpstream, setRebaseUpstream] = useState<string | undefined>();
   const [compareOpen, setCompareOpen] = useState(false);
   const compareUsed = useEverTrue(compareOpen);
   const [undoOpen, setUndoOpen] = useState(false);
@@ -280,6 +323,14 @@ export function AppCommandPalette({ open, setOpen }: {
     if (open && activePath) {
       void loadTools(activePath);
       void reloadStashes(activePath);
+      const store = useRepoStore.getState();
+      void Promise.allSettled([store.reloadMergeState(activePath), store.reloadRebaseState(activePath), store.reloadCherryPickState(activePath)]);
+      let stale = false;
+      setRemotes([]);
+      void invoke<{ name: string }[]>("list_git_remotes", { path: activePath })
+        .then((rows) => { if (!stale) setRemotes(rows.map((row) => row.name)); })
+        .catch(() => { if (!stale) setRemotes([]); });
+      return () => { stale = true; };
     }
   }, [open, activePath, loadTools, reloadStashes]);
 
@@ -312,7 +363,7 @@ export function AppCommandPalette({ open, setOpen }: {
   }, [repo, query]);
 
   const otherRepoPaths = useMemo(() => openPaths.filter((p) => p !== activePath), [openPaths, activePath]);
-  const otherRepoCommits = useCrossRepoCommitSearch(otherRepoPaths, query, open);
+  const otherRepoCommits = useCrossRepoCommitSearch(otherRepoPaths, flowState || commandsOnly ? "" : query, open);
 
   const selectedCommit = useMemo(() => {
     if (!activePath || !historySelection) return null;
@@ -369,6 +420,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:push",
+            hint: "git push",
             group: "git",
             label: t("appSearch.actionPush"),
             icon: <ArrowUpToLine className="size-3.5" />,
@@ -384,6 +436,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:pull",
+            hint: "git pull",
             group: "git",
             label: t("appSearch.actionPull"),
             icon: <ArrowDownToLine className="size-3.5" />,
@@ -399,6 +452,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:fetch",
+            hint: "git fetch --prune",
             group: "git",
             label: t("appSearch.actionFetch"),
             icon: <CloudDownload className="size-3.5" />,
@@ -427,6 +481,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:stage-all",
+            hint: "git add -A",
             disabled: statusEntries !== undefined && unstagedCount === 0,
             group: "git",
             label: t("appSearch.actionStageAll"),
@@ -439,6 +494,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:unstage-all",
+            hint: "git reset",
             disabled: statusEntries !== undefined && stagedCount === 0,
             group: "git",
             label: t("appSearch.actionUnstageAll"),
@@ -449,21 +505,11 @@ export function AppCommandPalette({ open, setOpen }: {
               void applyBulkStaging(activePath, "unstage").catch(e => toastError(String(e)));
             },
           },
-          {
-            id: "action:stash-push",
-            group: "git",
-            label: t("appSearch.actionStashPush"),
-            icon: <Archive className="size-3.5" />,
-            keywords: "stash push save wegpacken sichern aenderungen änderungen",
-            onSelect: () => {
-              setOpen(false);
-              setStashCreateOpen(true);
-            },
-          },
           ...(stashCount > 0
             ? [
                 {
                   id: "action:stash-pop",
+                  hint: "git stash pop",
                   group: "git" as const,
                   label: t("appSearch.actionStashPop"),
                   icon: <Archive className="size-3.5" />,
@@ -482,73 +528,8 @@ export function AppCommandPalette({ open, setOpen }: {
               ]
             : []),
           {
-            id: "action:new-branch",
-            group: "git",
-            label: t("appSearch.actionNewBranch"),
-            icon: <GitBranch className="size-3.5" />,
-            keywords: "branch new create neuer zweig anlegen",
-            onSelect: () => {
-              setOpen(false);
-              setNewBranchOpen(true);
-            },
-          },
-          ...(selectedCommit || headCommit
-            ? [
-                {
-                  id: "action:new-tag",
-                  group: "git" as const,
-                  label: selectedCommit
-                    ? t("appSearch.actionNewTagOnCommit", {
-                        hash: selectedCommit.shortHash,
-                      })
-                    : t("appSearch.actionNewTag"),
-                  icon: <Tag className="size-3.5" />,
-                  keywords: "tag new create version release markieren",
-                  onSelect: () => {
-                    setOpen(false);
-                    const target = selectedCommit
-                      ? {
-                          hash: selectedCommit.hash,
-                          shortHash: selectedCommit.shortHash,
-                        }
-                      : headCommit
-                        ? { hash: headCommit.hash, shortHash: headCommit.short_hash }
-                        : null;
-                    if (target) setTagTarget(target);
-                  },
-                },
-              ]
-            : []),
-          ...branches
-            .filter((b) => !b.is_remote && !b.is_current)
-            .slice(0, MERGE_SUGGESTION_LIMIT)
-            .map((b) => ({
-              id: `action:merge:${b.name}`,
-              group: "git" as const,
-              label: t("appSearch.actionMergeBranch", {
-                source: b.name,
-                target: currentBranch,
-              }),
-              icon: <GitMerge className="size-3.5" />,
-              keywords: `merge zusammenfuehren zusammenführen ${b.name}`,
-              onSelect: () => {
-                setOpen(false);
-                setMergeSource(b.name);
-              },
-            })),
-          {
-            id: "action:rebase",
-            group: "git",
-            label: t("appSearch.actionRebase"),
-            icon: <Layers className="size-3.5" />,
-            keywords: "rebase onto upstream umbasieren",
-            onSelect: () => {
-              setOpen(false);
-              setRebaseOpen(true);
-            },
-          },
-          {
             id: "action:rebase-interactive",
+            hint: "git rebase -i",
             group: "git",
             label: t("appSearch.actionRebaseInteractive"),
             icon: <ListOrdered className="size-3.5" />,
@@ -562,6 +543,7 @@ export function AppCommandPalette({ open, setOpen }: {
             ? [
                 {
                   id: "action:cherry-pick",
+                  hint: "git cherry-pick",
                   group: "git" as const,
                   label: t("appSearch.actionCherryPick", {
                     hash: selectedCommit.shortHash,
@@ -581,6 +563,7 @@ export function AppCommandPalette({ open, setOpen }: {
                 },
                 {
                   id: "action:checkout-commit",
+                  hint: "git checkout --detach",
                   group: "git" as const,
                   label: t("appSearch.actionCheckoutCommit", {
                     hash: selectedCommit.shortHash,
@@ -612,23 +595,6 @@ export function AppCommandPalette({ open, setOpen }: {
                 },
               ]
             : []),
-          ...(selectedCommit || headCommit
-            ? [
-                {
-                  id: "action:reset",
-                  group: "git" as const,
-                  label: t("appSearch.actionReset"),
-                  icon: <Undo2 className="size-3.5" />,
-                  keywords: "reset soft mixed hard zuruecksetzen zurücksetzen",
-                  onSelect: () => {
-                    setOpen(false);
-                    setResetTarget(
-                      selectedCommit?.hash ?? headCommit?.hash ?? null,
-                    );
-                  },
-                },
-              ]
-            : []),
           {
             id: "action:undo-last",
             group: "git",
@@ -642,6 +608,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:reflog",
+            hint: "git reflog",
             group: "views",
             label: t("appSearch.actionReflog"),
             icon: <FileClock className="size-3.5" />,
@@ -664,6 +631,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:blame",
+            hint: "git blame",
             group: "views",
             label: t("appSearch.actionBlame"),
             icon: <Search className="size-3.5" />,
@@ -698,6 +666,7 @@ export function AppCommandPalette({ open, setOpen }: {
           },
           {
             id: "action:terminal",
+            hotkey: "terminalToggle",
             group: "views",
             label: t("appSearch.actionToggleTerminal"),
             icon: <Code2 className="size-3.5" />,
@@ -799,6 +768,7 @@ export function AppCommandPalette({ open, setOpen }: {
     const globalActions: ActionItem[] = [
       {
         id: "action:help",
+        hotkey: "helpCenter",
         group: "views",
         label: t("helpCenter.title"),
         icon: <BookOpen className="size-3.5" />,
@@ -807,6 +777,7 @@ export function AppCommandPalette({ open, setOpen }: {
       },
       {
         id: "action:open-repo",
+        hotkey: "openRepo",
         group: "repos",
         label: t("appSearch.actionOpenRepo"),
         icon: <FolderGit2 className="size-3.5" />,
@@ -818,6 +789,7 @@ export function AppCommandPalette({ open, setOpen }: {
       },
       {
         id: "action:clone-repo",
+        hint: "git clone",
         group: "repos",
         label: t("appSearch.actionCloneRepo"),
         icon: <Download className="size-3.5" />,
@@ -829,6 +801,7 @@ export function AppCommandPalette({ open, setOpen }: {
       },
       {
         id: "action:init-repo",
+        hint: "git init",
         group: "repos",
         label: t("appSearch.actionInitRepo"),
         icon: <FolderPlus className="size-3.5" />,
@@ -876,6 +849,7 @@ export function AppCommandPalette({ open, setOpen }: {
       },
       {
         id: "action:shortcuts",
+        hotkey: "showShortcuts",
         group: "views",
         label: t("appSearch.actionShortcuts"),
         icon: <Keyboard className="size-3.5" />,
@@ -887,6 +861,7 @@ export function AppCommandPalette({ open, setOpen }: {
       },
       {
         id: "action:settings",
+        hotkey: "settings",
         group: "views",
         label: t("appSearch.actionSettings"),
         icon: <Settings className="size-3.5" />,
@@ -921,10 +896,8 @@ export function AppCommandPalette({ open, setOpen }: {
   }, [
     activePath,
     addRepo,
-    branches,
     checkoutBranch,
     currentBranch,
-    headCommit,
     ideLaunchCommand,
     openBlameEditor,
     openCommandLog,
@@ -949,17 +922,208 @@ export function AppCommandPalette({ open, setOpen }: {
     translation.language,
   ]);
 
+  const flowEntries = useMemo((): GitFlowEntry[] => buildGitFlows({
+    t,
+    activePath,
+    branches,
+    tags,
+    commits: repo?.commits ?? [],
+    stashes: stashes ?? [],
+    remotes,
+    currentBranch,
+    headHash: headCommit && headCommit.hash !== "HEAD" ? headCommit.hash : null,
+    selectedCommit: selectedCommit ? { hash: selectedCommit.hash, shortHash: selectedCommit.shortHash } : null,
+    stagedCount,
+    statusKnown: statusEntries !== undefined,
+    mergeState,
+    rebaseState,
+    cherryPickState,
+    repoPaths: [...openPaths, ...recentPaths.filter((p) => !openPaths.includes(p))].filter((p) => p !== activePath),
+    repoLabel,
+    switchRepo: (p) => {
+      if (useRepoStore.getState().paths.includes(p)) setActiveRepo(p);
+      else void addRepo(p);
+    },
+    focusRef: (tip) => {
+      if (!activePath) return;
+      focusCommitFromBranchTip(activePath, tip);
+      void router.navigate({ to: "/" });
+    },
+    focusCommit: (hash) => {
+      if (!activePath) return;
+      requestCommitHistoryFocus(activePath, hash);
+      setRepoSidebarTab("history");
+      void router.navigate({ to: "/" });
+    },
+    openTerminal: (label, command) => {
+      if (activePath) openTerminalTab(activePath, label, command);
+    },
+    resume: (id, args) => {
+      setQuery("");
+      setFlowState({ id, args, labels: args, queries: ["", ...args.map(() => "")], base: args.length, direct: true });
+      const step = flowByIdRef.current.get(id)?.step(args);
+      if (step) setSelection(firstStepValue(step, `${id}/${args.length}`, ""));
+      setOpen(true);
+    },
+    dialogs: {
+      merge: setMergeSource,
+      rebase: (upstream) => {
+        setRebaseUpstream(upstream);
+        setRebaseOpen(true);
+      },
+      reset: setResetTarget,
+      newBranch: () => setNewBranchOpen(true),
+      tag: (hash, shortHash) => setTagTarget({ hash, shortHash }),
+      stash: () => setStashCreateOpen(true),
+    },
+  }), [
+    t, activePath, branches, tags, repo, stashes, remotes, currentBranch, headCommit, selectedCommit, stagedCount,
+    statusEntries, mergeState, rebaseState, cherryPickState, openPaths, recentPaths, setActiveRepo, addRepo,
+    focusCommitFromBranchTip, requestCommitHistoryFocus, setRepoSidebarTab, router, openTerminalTab, setOpen,
+  ]);
+  const flowById = useMemo(() => new Map(flowEntries.map((entry) => [entry.flow.id, entry.flow])), [flowEntries]);
+  flowByIdRef.current = flowById;
+  const entryById = useMemo(() => new Map(flowEntries.map((entry) => [entry.flow.id, entry])), [flowEntries]);
+  const activeFlow = flowState ? flowById.get(flowState.id) ?? null : null;
+  const activeStep: PaletteStep | null = activeFlow && flowState ? activeFlow.step(flowState.args) : null;
+  const stepToken = flowState ? `${flowState.id}/${flowState.args.length}` : "";
+
+  const runFlow = useCallback((flow: PaletteFlow, args: string[], alt: boolean) => {
+    setOpen(false);
+    setFlowState(null);
+    setQuery("");
+    setSelection("");
+    void Promise.resolve(flow.run(args, alt)).catch((e) => toastError(String(e)));
+  }, [setOpen]);
+
+  const advanceFlow = useCallback((flow: PaletteFlow, next: Omit<FlowState, "id">) => {
+    const step = flow.step(next.args);
+    if (!step) {
+      runFlow(flow, next.args, false);
+      return;
+    }
+    const nextQuery = step.kind === "input" && typeof step.initial === "string" ? step.initial : "";
+    setFlowState({ id: flow.id, ...next });
+    setQuery(nextQuery);
+    setSelection(firstStepValue(step, `${flow.id}/${next.args.length}`, nextQuery));
+    if (step.kind === "input" && typeof step.initial === "function") {
+      void step.initial().then((value) => setQuery((current) => current || value)).catch(() => {});
+    }
+  }, [runFlow]);
+
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const startFlow = useCallback((id: string, args: string[] = [], labels: string[] = args, direct = false) => {
+    const flow = flowById.get(id);
+    if (!flow) return;
+    recordCommand(id);
+    advanceFlow(flow, { args, labels, queries: [direct ? "" : queryRef.current, ...args.map(() => "")], base: 0, direct });
+  }, [advanceFlow, flowById, recordCommand]);
+
+  const stageInline = useCallback((match: InlineArgMatch) => {
+    if (match.flow.step([])?.kind !== "pick") return;
+    recordCommand(match.flow.id);
+    setFlowState({ id: match.flow.id, args: [], labels: [], queries: [queryRef.current], base: 0, direct: false });
+    setQuery(match.option.label);
+    setSelection(`opt:${match.flow.id}/0:${match.option.id}`);
+  }, [recordCommand]);
+
+  const goBackRef = useRef<() => void>(() => {});
+  const pickInFlow = useCallback((id: string, label: string) => {
+    if (!activeFlow || !flowState) return;
+    if (id === CONFIRM_NO) {
+      goBackRef.current();
+      return;
+    }
+    advanceFlow(activeFlow, {
+      ...flowState,
+      args: [...flowState.args, id],
+      labels: [...flowState.labels, label],
+      queries: [...flowState.queries, query],
+    });
+  }, [activeFlow, advanceFlow, flowState, query]);
+
+  const goBack = useCallback(() => {
+    if (!flowState) return;
+    if (flowState.args.length <= flowState.base) {
+      if (flowState.direct) setOpen(false);
+      setQuery(flowState.queries[0] ?? "");
+      setFlowState(null);
+      return;
+    }
+    const args = flowState.args.slice(0, -1);
+    const restored = flowState.queries[flowState.queries.length - 1] ?? "";
+    setFlowState({
+      ...flowState,
+      args,
+      labels: flowState.labels.slice(0, -1),
+      queries: flowState.queries.slice(0, -1),
+    });
+    setQuery(restored);
+    const step = activeFlow?.step(args);
+    if (step) setSelection(firstStepValue(step, `${flowState.id}/${args.length}`, restored));
+  }, [activeFlow, flowState, setOpen]);
+  goBackRef.current = goBack;
+
+  const allCommands = useMemo((): ActionItem[] => [
+    ...allActions,
+    ...flowEntries.filter((entry) => !entry.hidden).map((entry): ActionItem => ({
+      id: entry.flow.id,
+      group: entry.group,
+      label: entry.flow.title,
+      icon: entry.icon,
+      keywords: entry.keywords,
+      hint: entry.hint,
+      hotkey: entry.hotkey,
+      disabled: entry.disabled,
+      flowId: entry.flow.id,
+      alias: entry.flow.alias,
+      onSelect: () => startFlow(entry.flow.id),
+    })),
+  ], [allActions, flowEntries, startFlow]);
+
   // Normalized once per action list, not on every keystroke.
   const actionHaystacks = useMemo(
-    () => allActions.map((a) => normalizeHelpSearch(`${a.label} ${a.keywords ?? ""}`)),
-    [allActions],
+    () => allCommands.map((a) => normalizeHelpSearch(`${a.label} ${a.keywords ?? ""}`)),
+    [allCommands],
   );
-  const filteredActions = useMemo(() => {
-    const q = normalizeHelpSearch(query);
-    if (!q) return allActions;
+  const rankedActions = useMemo((): RankedAction[] => {
+    const q = normalizeHelpSearch(searchQuery);
+    const pool = allCommands
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => !commandsOnly || (!item.id.startsWith("help:") && !item.id.startsWith("action:switch-repo:")));
+    if (!q) return pool.map(({ item }) => ({ item, score: 0, positions: [] }));
     const tokens = q.split(/\s+/);
-    return allActions.filter((_, i) => tokens.every(token => actionHaystacks[i].includes(token)));
-  }, [allActions, actionHaystacks, query]);
+    const ranked: RankedAction[] = [];
+    for (const { item, index } of pool) {
+      const own = fuzzyMatch(searchQuery.trim(), item.label);
+      const alias = item.alias ? fuzzyMatch(searchQuery.trim(), item.alias) : null;
+      const label = alias && (!own || alias.score > own.score) ? { score: alias.score, positions: own?.positions ?? [] } : own;
+      const keywordHit = tokens.every((token) => actionHaystacks[index].includes(token));
+      const strongLabel = label && label.score >= q.replace(/\s+/g, "").length * 3;
+      if (!keywordHit && !(commandsOnly ? label : strongLabel)) continue;
+      ranked.push({
+        item,
+        score: (label?.score ?? -10) + recencyBonus(recentCommands, item.id),
+        positions: label?.positions ?? [],
+      });
+    }
+    return ranked.sort((a, b) => b.score - a.score);
+  }, [allCommands, actionHaystacks, commandsOnly, recentCommands, searchQuery]);
+  const filteredActions = useMemo(() => rankedActions.map((r) => r.item), [rankedActions]);
+  const positionsById = useMemo(() => new Map(rankedActions.map((r) => [r.item.id, r.positions])), [rankedActions]);
+
+  const recentActions = useMemo((): ActionItem[] => {
+    if (!commandsOnly || searchQuery.trim()) return [];
+    const byId = new Map(filteredActions.map((item) => [item.id, item]));
+    return recentCommands.map((id) => byId.get(id)).filter((item): item is ActionItem => !!item && !item.disabled).slice(0, RECENT_LIMIT);
+  }, [commandsOnly, filteredActions, recentCommands, searchQuery]);
+
+  const inlineMatches = useMemo((): InlineArgMatch[] => {
+    if (flowState) return [];
+    const usable = flowEntries.filter((entry) => !entry.hidden && !entry.disabled).map((entry) => entry.flow);
+    return inlineArgMatches(searchQuery, usable);
+  }, [flowEntries, flowState, searchQuery]);
 
   const actionGroups = useMemo(() => {
     const order: ActionGroupId[] = ["repos", "git", "views", "repo", "prci", "help"];
@@ -971,7 +1135,12 @@ export function AppCommandPalette({ open, setOpen }: {
       prci: t("appSearch.groupPrCi"),
       help: t("helpCenter.paletteGroup"),
     };
-    const previewOnly = query.trim().length === 0;
+    const previewOnly = searchQuery.trim().length === 0;
+    if (commandsOnly) {
+      const recentIds = new Set(recentActions.map((item) => item.id));
+      return [{ id: "commands", heading: t("palette.groupCommands"), items: filteredActions.filter((item) => !recentIds.has(item.id)) }]
+        .filter((g) => g.items.length > 0);
+    }
     return order
       .map((id) => {
         const items = filteredActions.filter((a) => a.group === id);
@@ -982,7 +1151,7 @@ export function AppCommandPalette({ open, setOpen }: {
         };
       })
       .filter((g) => g.items.length > 0);
-  }, [filteredActions, query, t]);
+  }, [commandsOnly, filteredActions, recentActions, searchQuery, t]);
 
   // ─── primary action ───────────────────────────────────────────────────────
 
@@ -1057,37 +1226,105 @@ export function AppCommandPalette({ open, setOpen }: {
     [activePath, branches, checkoutBranch],
   );
 
+  const altTarget = useCallback((value: string): { flow: PaletteFlow; args: string[]; start?: boolean } | null => {
+    if (activeFlow && flowState) {
+      if (activeStep?.kind === "input") return { flow: activeFlow, args: [...flowState.args, query] };
+      const prefix = `opt:${stepToken}:`;
+      if (activeStep?.kind === "pick" && value.startsWith(prefix)) return { flow: activeFlow, args: [...flowState.args, value.slice(prefix.length)] };
+      return null;
+    }
+    if (value.startsWith("inline:")) {
+      const match = inlineMatches.find((entry) => inlineValue(entry) === value);
+      return match ? { flow: match.flow, args: [match.option.id] } : null;
+    }
+    const flow = flowById.get(value.replace(/^recent:/, ""));
+    if (!flow) return null;
+    return flow.step([])?.kind === "pick" ? { flow, args: [], start: true } : { flow, args: [] };
+  }, [activeFlow, activeStep, flowById, flowState, inlineMatches, query, stepToken]);
+
   const handleCommandKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === "Backspace" && flowState && query === "" && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        goBack();
+        return;
+      }
       const isModifier = IS_MAC ? e.metaKey : e.ctrlKey;
       if (!isModifier || e.key !== "Enter") return;
       e.preventDefault();
-      const val = highlightedValue.current;
-      if (val.startsWith("branch:")) {
-        performCheckout(val.slice("branch:".length));
+      if (!flowState && selection.startsWith("branch:")) {
+        performCheckout(selection.slice("branch:".length));
+        return;
+      }
+      const target = altTarget(selection);
+      if (target?.start) {
+        startFlow(target.flow.id);
+        return;
+      }
+      if (target?.flow.altLabel) {
+        recordCommand(target.flow.id);
+        runFlow(target.flow, target.args, true);
       }
     },
-    [performCheckout],
+    [altTarget, flowState, goBack, performCheckout, query, recordCommand, runFlow, selection, startFlow],
   );
 
-  useEffect(() => { if (!open) setQuery(""); }, [open]);
+  useEffect(() => {
+    if (open) return;
+    setQuery("");
+    setFlowState(null);
+    setSelection("");
+  }, [open]);
+
+  const startFlowRef = useRef(startFlow);
+  startFlowRef.current = startFlow;
+  useEffect(() => {
+    if (!request) return;
+    setFlowState(null);
+    setQuery("");
+    setSelection("");
+    if (request.flowId) startFlowRef.current(request.flowId, [], [], true);
+  }, [request]);
 
   const handleOpenChange = useCallback((next: boolean) => {
     setOpen(next);
-    if (!next) setQuery("");
+    if (!next) {
+      setQuery("");
+      setFlowState(null);
+    }
   }, [setOpen]);
 
+  const shortcutFor = (item: ActionItem) => (item.hotkey ? formatForDisplay(bindings[item.hotkey]) : undefined);
+  const renderAction = (item: ActionItem, value = item.id) => (
+    <CommandItem key={value} value={value} disabled={item.disabled} onSelect={() => {
+      if (!item.flowId) recordCommand(item.id);
+      item.onSelect();
+    }}>
+      {item.icon}
+      <span className="min-w-0 flex-1 truncate text-xs">
+        <Highlight text={item.label} positions={value === item.id ? positionsById.get(item.id) : undefined} />
+      </span>
+      <PaletteRowMeta hint={item.hint} shortcut={shortcutFor(item)} />
+    </CommandItem>
+  );
+
   const queryTrimmed = query.trim();
-  const findTrackedFiles = !!activePath && !repo?.is_bare && !!queryTrimmed && !githubLink;
+  const searchMode = !flowState && !commandsOnly;
+  const findTrackedFiles = searchMode && !!activePath && !repo?.is_bare && !!queryTrimmed && !githubLink;
+  const showRefs = searchMode;
   const hasResults = findTrackedFiles ||
-    filteredBranches.length > 0 ||
-    filteredTags.length > 0 ||
-    filteredCommits.length > 0 ||
+    inlineMatches.length > 0 ||
     filteredActions.length > 0 ||
-    otherRepoCommits.groups.length > 0;
+    (showRefs && (filteredBranches.length > 0 ||
+      filteredTags.length > 0 ||
+      filteredCommits.length > 0 ||
+      otherRepoCommits.groups.length > 0));
 
   const showDeepSearchHint =
-    queryTrimmed.length > 0 && filteredCommits.length === 0 && totalCommits > 0;
+    searchMode && queryTrimmed.length > 0 && filteredCommits.length === 0 && totalCommits > 0;
+  const breadcrumb = activeFlow && flowState && activeStep
+    ? [activeFlow.title, ...flowState.labels.filter((label) => label !== CONFIRM_NO), activeStep.title]
+    : null;
 
   return (
     <>
@@ -1095,29 +1332,76 @@ export function AppCommandPalette({ open, setOpen }: {
       <CommandDialog
         open={open}
         onOpenChange={handleOpenChange}
-        title={t("appSearch.dialogTitle")}
-        description={t("appSearch.dialogDescription")}
+        onEscapeKeyDown={(event) => {
+          if (!flowState) return;
+          event.preventDefault();
+          goBack();
+        }}
+        title={commandsOnly || flowState ? t("palette.commandsTitle") : t("appSearch.dialogTitle")}
+        description={commandsOnly || flowState ? t("palette.commandsDescription") : t("appSearch.dialogDescription")}
         className="sm:max-w-3xl"
       >
         <Command
           className="flex min-h-0 flex-col"
           shouldFilter={false}
-          onValueChange={(v) => {
-            highlightedValue.current = v;
-          }}
+          value={selection}
+          onValueChange={setSelection}
           onKeyDown={handleCommandKeyDown}
         >
+          {breadcrumb && (
+            <nav aria-label={t("palette.breadcrumb")} className="flex min-w-0 items-center gap-1 px-3 pt-2 text-[0.6875rem] text-muted-foreground">
+              {breadcrumb.map((part, index) => (
+                <Fragment key={breadcrumb.slice(0, index + 1).join("\u203a")}>
+                  {index > 0 && <ChevronRight className="size-3 shrink-0 opacity-60" />}
+                  <span className={index === breadcrumb.length - 1 ? "truncate font-medium text-foreground" : "max-w-48 truncate"}>{part}</span>
+                </Fragment>
+              ))}
+            </nav>
+          )}
           <CommandInput
-            placeholder={t("appSearch.inputPlaceholder")}
+            aria-label={activeStep?.title ?? (commandsOnly ? t("palette.commandsTitle") : t("appSearch.dialogTitle"))}
+            placeholder={activeStep
+              ? activeStep.kind === "confirm" ? t("palette.placeholderOption") : activeStep.placeholder
+              : commandsOnly ? t("palette.commandsPlaceholder") : t("appSearch.inputPlaceholder")}
             value={query}
             onValueChange={setQuery}
           />
           <CommandList className="max-h-none flex-1">
-            {!hasResults && !githubLink && otherRepoCommits.pending === 0 && (
+            {activeStep ? (
+              <PaletteStepView step={activeStep} query={query} token={stepToken} onPick={pickInFlow} />
+            ) : (
+            <>
+            {!hasResults && !githubLink && (!searchMode || otherRepoCommits.pending === 0) && (
               <CommandEmpty>{t("appSearch.empty")}</CommandEmpty>
             )}
 
-            {githubLink && (
+            {inlineMatches.length > 0 && (
+              <CommandGroup heading={commandsOnly ? t("palette.groupTopHits") : t("palette.groupCommands")}>
+                {inlineMatches.map((match) => {
+                  const entry = entryById.get(match.flow.id);
+                  const hint = entry?.hint && match.option.id === match.option.label ? `${entry.hint} ${match.option.id}` : entry?.hint;
+                  return (
+                    <CommandItem key={inlineValue(match)} value={inlineValue(match)} onSelect={() => commandsOnly ? startFlow(match.flow.id, [match.option.id], [match.option.label]) : stageInline(match)}>
+                      {entry?.icon}
+                      <span className="flex min-w-0 flex-1 items-center gap-1 text-xs">
+                        <span className="shrink-0 text-muted-foreground">{match.flow.title}</span>
+                        <ChevronRight className="size-3 shrink-0 opacity-60" />
+                        <span className="truncate font-mono"><Highlight text={match.option.label} positions={match.argPositions} /></span>
+                      </span>
+                      <PaletteRowMeta hint={hint} detail={match.option.detail} />
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            )}
+
+            {recentActions.length > 0 && (
+              <CommandGroup heading={t("palette.groupRecent")}>
+                {recentActions.map((item) => renderAction(item, `recent:${item.id}`))}
+              </CommandGroup>
+            )}
+
+            {githubLink && searchMode && (
               <CommandGroup heading="GitHub">
                 <CommandItem
                   value={`github-link ${query}`}
@@ -1141,21 +1425,13 @@ export function AppCommandPalette({ open, setOpen }: {
               <Fragment key={group.id}>
                 {idx > 0 && <CommandSeparator />}
                 <CommandGroup heading={group.heading}>
-                  {group.items.map((a) => (
-                    <CommandItem
-                      key={a.id}
-                      value={a.id}
-                      disabled={a.disabled}
-                      onSelect={a.onSelect}
-                    >
-                      {a.icon}
-                      <span className="min-w-0 flex-1 truncate text-xs">{a.label}</span>
-                    </CommandItem>
-                  ))}
+                  {group.items.map((a) => renderAction(a))}
                 </CommandGroup>
               </Fragment>
             ))}
 
+            {showRefs && (
+            <>
             {actionGroups.length > 0 &&
               (filteredBranches.length > 0 || filteredTags.length > 0 || filteredCommits.length > 0) && (
                 <CommandSeparator />
@@ -1249,16 +1525,41 @@ export function AppCommandPalette({ open, setOpen }: {
                 <span className="min-w-0 flex-1 truncate text-xs">{t("appSearch.findTrackedFiles", { query: queryTrimmed })}</span>
               </CommandItem>
             </CommandGroup>}
+            </>
+            )}
+            </>
+            )}
           </CommandList>
 
           {/* Footer */}
           <div className="flex flex-wrap items-center gap-3 border-t border-border/40 px-3 py-1.5 text-[0.625rem] text-muted-foreground/60">
+            {activeStep ? (
+              <>
+                <span><kbd className="font-sans">↵</kbd> {activeStep.kind === "confirm" ? t("palette.footerChoose") : activeStep.kind === "input" ? t("palette.footerSubmit") : t("palette.footerSelect")}</span>
+                <span><kbd className="font-sans">⌫</kbd> / <kbd className="font-sans">Esc</kbd> {t("palette.footerBack")}</span>
+                {activeFlow?.altLabel && activeStep.kind !== "confirm" && (
+                  <span><kbd className="font-sans">{MOD_KEY}↵</kbd> {activeFlow.altLabel}</span>
+                )}
+              </>
+            ) : commandsOnly ? (
+              <>
+                <span><kbd className="font-sans">↵</kbd> {t("palette.footerRun")}</span>
+                <span><kbd className="font-sans">{MOD_KEY}↵</kbd> {t("palette.altMoreOptions")}</span>
+                <span className="ml-auto">{t("palette.footerFuzzy")}</span>
+              </>
+            ) : (
+              <>
             <span>
               <kbd className="font-sans">↵</kbd> {t("appSearch.footerJumpHistory")}
             </span>
             <span>
               <kbd className="font-sans">{MOD_KEY}↵</kbd> {t("appSearch.footerCheckout")}
             </span>
+            {!query && (
+              <span>
+                <kbd className="font-sans">&gt;</kbd> {t("palette.footerCommandsOnly")}
+              </span>
+            )}
             {stagedCount + unstagedCount > 0 && (
               <span className="text-muted-foreground/50">
                 {t("appSearch.footerChanges", {
@@ -1282,6 +1583,8 @@ export function AppCommandPalette({ open, setOpen }: {
                 {t("appSearch.deepSearchHint")}
               </span>
             )}
+              </>
+            )}
           </div>
         </Command>
       </CommandDialog>
@@ -1298,6 +1601,7 @@ export function AppCommandPalette({ open, setOpen }: {
                 open={rebaseOpen}
                 onClose={() => setRebaseOpen(false)}
                 path={activePath}
+                upstream={rebaseUpstream}
               />
             ) : null}
             {undoUsed ? (

@@ -58,16 +58,11 @@ export async function changeAppLanguage(locale: AppLocale): Promise<void> {
 const initialLng = readInitialLng();
 applyDocumentLang(initialLng);
 
-const preload = Array.from(new Set<AppLocale>([initialLng, FALLBACK_LOCALE]));
-const bundles = await Promise.all(
-  preload.map(async (code) => [code, (await loaders[code]()).default] as const),
-);
-for (const code of preload) loaded.add(code);
+const initialBundle = (await loaders[initialLng]()).default;
+loaded.add(initialLng);
 
 await i18n.use(initReactI18next).init({
-  resources: Object.fromEntries(
-    bundles.map(([code, translation]) => [code, { translation }]),
-  ),
+  resources: { [initialLng]: { translation: initialBundle } },
   lng: initialLng,
   fallbackLng: FALLBACK_LOCALE,
   interpolation: { escapeValue: false },

@@ -1,8 +1,8 @@
 import { invoke } from "@/lib/platform/ipc";
+import { searchRepoFiles } from "@/lib/agents/repo-files";
 import type { AgentChatState } from "@/lib/agents/chat-store";
 import { saveResumeCursors } from "@/lib/agents/resume-cursor";
 import type {
-  AgentFileMatch,
   AgentHook,
   AgentMcpServer,
   AgentPlugin,
@@ -44,7 +44,6 @@ import {
 import {
   ensureClient,
   loadCapabilities,
-  loadRepoFiles,
   warmClaudeModelCatalog,
 } from "@/lib/agents/providers/claude/chat/connect";
 import { clearThreadSuggestions, messageQueues } from "@/lib/agents/providers/claude/chat/queue";
@@ -193,19 +192,7 @@ export const claudeSessionActions = (
     await invoke("claude_mcp_login", { path, name });
     return "";
   },
-  searchFiles: async (path, query) => {
-    const files = await loadRepoFiles(path);
-    const terms = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-    return files
-      .filter((file) => terms.every((term) => file.lowerPath.includes(term)))
-      .slice(0, 200)
-      .map((file, index): AgentFileMatch => ({
-        root: path,
-        path: file.path,
-        fileName: file.fileName,
-        score: 200 - index,
-      }));
-  },
+  searchFiles: searchRepoFiles,
   listHooks: async (path) => {
     const hooks = await invoke<AgentHook[]>("claude_list_hooks", { path }).catch(() => hooksByPath.get(path) ?? []);
     hooksByPath.set(path, hooks);

@@ -1,5 +1,5 @@
 import { Check, Loader2, X } from "lucide-react";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { AnimatePresence, m, useReducedMotionConfig } from "motion/react";
 
 import type { AgentRunStatus } from "./types";
 import { spinTransition } from "@/components/motion/kit";
@@ -13,7 +13,7 @@ export function AgentRunStatusIcon({
   status: AgentRunStatus;
   className?: string;
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
 
   return (
     <AnimatePresence mode="wait" initial={false}>
@@ -38,7 +38,7 @@ export function AgentRunStatusIcon({
         ) : (
           <m.span
             className="inline-flex"
-            animate={reduce || status !== "running" ? undefined : { rotate: 360 }}
+            animate={reduce || status !== "running" ? undefined : { transform: ["rotate(0deg)", "rotate(360deg)"] }}
             transition={reduce || status !== "running" ? undefined : spinTransition}
           >
             <Loader2 className="size-3.5" strokeWidth={2.5} aria-hidden />

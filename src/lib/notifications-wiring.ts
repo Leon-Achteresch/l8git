@@ -75,14 +75,15 @@ export async function navigateToTarget(target: NotificationTarget): Promise<void
     if (!PROVIDERS.includes(target.provider as NativeAgentProvider)) return;
     const provider = target.provider as NativeAgentProvider;
     const store = chatStoreFor(provider).getState();
-    const thread = store.conversations[target.threadId];
-    if (!thread?.path) throw new Error("Session is no longer available");
+    const path = store.conversations[target.threadId]?.path
+      ?? Object.values(store.threadsByPath ?? {}).flat().find((thread) => thread.id === target.threadId)?.path;
+    if (!path) throw new Error("Session is no longer available");
     useAgentProviderStore.getState().setProvider(provider);
-    await store.openThread(thread.path, target.threadId);
+    await store.openThread(path, target.threadId);
     const repoStore = useRepoStore.getState();
-    if (!repoStore.repos[thread.path]) await repoStore.addRepo(thread.path);
-    if (!useRepoStore.getState().repos[thread.path]) throw new Error("Repository is unavailable");
-    repoStore.setActive(thread.path);
+    if (!repoStore.repos[path]) await repoStore.addRepo(path);
+    if (!useRepoStore.getState().repos[path]) throw new Error("Repository is unavailable");
+    repoStore.setActive(path);
     await router.navigate({ to: "/" });
     return;
   }

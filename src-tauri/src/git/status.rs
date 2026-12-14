@@ -100,12 +100,7 @@ fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
         let r = match file.read(&mut buf) {
             Ok(0) => break,
             Ok(r) => r,
-            Err(_) => {
-                return Some((
-                    false,
-                    newlines.saturating_add(u32::from(last_byte != Some(b'\n'))),
-                ))
-            }
+            Err(_) => return None,
         };
         newlines = newlines.saturating_add(memchr::memchr_iter(b'\n', &buf[..r]).count() as u32);
         last_byte = Some(buf[r - 1]);
@@ -187,6 +182,15 @@ fn status_paths<'a>(mut records: impl Iterator<Item = &'a str>) -> impl Iterator
     })
 }
 
+type SniffStamp = (u64, Option<std::time::SystemTime>);
+type SniffCache = HashMap<String, (SniffStamp, (bool, u32))>;
+
+fn sniff_cache() -> &'static std::sync::Mutex<HashMap<PathBuf, SniffCache>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, SniffCache>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
 fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<FullStatus, String> {
     let mut args = STATUS_PATH_ARGS.to_vec();
     if include_upstream {
@@ -198,18 +202,30 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
             .unwrap_or_default()
     };
     let (out, staged_numstat, unstaged_numstat) = std::thread::scope(|scope| {
-        let staged = scope.spawn(|| numstat(&["diff", "--cached", "--numstat", "-z"]));
         let unstaged = scope.spawn(|| numstat(&["diff", "--numstat", "-z"]));
         let status = run_git(repo, &args)?;
+        let mut records = status.split_terminator('\0').peekable();
+        if include_upstream {
+            records.next_if(|record| record.starts_with("## "));
+        }
+        let any_staged = status_paths(records)
+            .any(|entry| !entry.untracked && entry.index_status != " " && entry.index_status != "?");
+        let staged = if any_staged {
+            numstat(&["diff", "--cached", "--numstat", "-z"])
+        } else {
+            HashMap::new()
+        };
         Ok::<_, String>((
             status,
-            staged.join().map_err(|_| "staged diff thread panicked")?,
+            staged,
             unstaged
                 .join()
                 .map_err(|_| "unstaged diff thread panicked")?,
         ))
     })?;
 
+    let previous = sniff_cache().lock().ok().and_then(|mut cache| cache.remove(repo)).unwrap_or_default();
+    let mut sniffed = SniffCache::new();
     let mut entries = Vec::new();
     let mut iter = out.split_terminator('\0').peekable();
     let (has_upstream, upstream_sync) = if include_upstream {
@@ -237,9 +253,8 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
 
         if untracked {
             let abs = repo.join(file_path.trim_end_matches('/'));
-            let kind = std::fs::symlink_metadata(&abs)
-                .ok()
-                .map(|meta| meta.file_type());
+            let meta = std::fs::symlink_metadata(&abs).ok();
+            let kind = meta.as_ref().map(|meta| meta.file_type());
             if kind.is_some_and(|kind| kind.is_symlink()) {
                 // Git stores the link text itself. Its target can be huge or a device.
                 if let Ok(target) = std::fs::read_link(&abs) {
@@ -249,7 +264,22 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
                 }
             } else if kind.is_some_and(|kind| kind.is_dir()) {
                 embedded_repo = abs.join(".git").exists();
-            } else if let Some((is_binary, lines)) = sniff_untracked(&abs) {
+            } else if let Some((is_binary, lines)) = meta.and_then(|meta| {
+                let settled = meta.modified().ok().filter(|mtime| {
+                    mtime
+                        .elapsed()
+                        .is_ok_and(|age| age > std::time::Duration::from_secs(2))
+                });
+                let stamp = (meta.len(), settled);
+                let result = match previous.get(&file_path) {
+                    Some((known, result)) if *known == stamp => Some(*result),
+                    _ => sniff_untracked(&abs),
+                };
+                if let (Some(result), Some(_)) = (result, settled) {
+                    sniffed.insert(file_path.clone(), (stamp, result));
+                }
+                result
+            }) {
                 if is_binary {
                     binary = true;
                 } else {
@@ -276,6 +306,9 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
         });
     }
 
+    if let Ok(mut cache) = sniff_cache().lock() {
+        cache.insert(repo.clone(), sniffed);
+    }
     Ok(FullStatus {
         entries,
         has_upstream,

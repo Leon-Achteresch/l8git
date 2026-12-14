@@ -31,7 +31,7 @@ export function compact(n: number): string {
 export function UserAvatar({ src, login, size = 20, className }: { src: string | null | undefined; login: string; size?: number; className?: string }) {
   return src ? (
     <img
-      src={avatarSrc(src.includes("githubusercontent") ? `${src}${src.includes("?") ? "&" : "?"}s=${size * 2}` : src)}
+      src={avatarSrc(src, size * 2)}
       alt=""
       title={login}
       width={size}
