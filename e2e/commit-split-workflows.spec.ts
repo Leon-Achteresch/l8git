@@ -67,6 +67,15 @@ test('the actual split dialog creates two reviewed groups with one checked RPC e
   expect(mutations).toEqual([]);
 });
 
+test('a disabled menu trigger stays closed when pressed', async ({ page }) => {
+  const { dialog } = await openSplit(page);
+  const trigger = dialog.locator('button[aria-haspopup="menu"]:disabled').first();
+  await expect(trigger).toHaveCSS('cursor', 'not-allowed');
+  await trigger.click({ force: true });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
 test('whole-file edits and later index changes reject the captured plan with visible guidance and preserve staging', async ({ page }) => {
   const { dialog } = await openSplit(page);
   // The whole-file unit has no displayed text hunk: its raw worktree token still guards it.

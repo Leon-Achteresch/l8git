@@ -37,12 +37,17 @@ function DropdownMenu({
 
 function DropdownMenuTrigger({
   className,
+  onPointerDown,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
   return (
     <DropdownMenuPrimitive.Trigger
       data-slot="dropdown-menu-trigger"
       className={cn("select-none outline-none", className)}
+      onPointerDown={(event) => {
+        if (event.currentTarget.matches(":disabled")) event.preventDefault();
+        else onPointerDown?.(event);
+      }}
       {...props}
     />
   );
