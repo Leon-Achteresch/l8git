@@ -541,7 +541,7 @@ function SplitGroupCard({
                   event.dataTransfer.effectAllowed = "move";
                 }}
                 className={cn(
-                  "flex cursor-grab items-center gap-2 rounded-md px-1.5 py-1 text-[0.6875rem] hover:bg-muted/60",
+                  "flex cursor-grab items-center active:cursor-grabbing gap-2 rounded-md px-1.5 py-1 text-[0.6875rem] hover:bg-muted/60",
                   selection.has(unitId) && "bg-primary/10",
                 )}
               >

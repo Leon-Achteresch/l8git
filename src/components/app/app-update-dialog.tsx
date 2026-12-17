@@ -214,7 +214,7 @@ export function AppUpdateDialog() {
               onClick={() => dismissAppUpdateDialog()}
               disabled={busy}
               aria-label={t("updates.close")}
-              className="absolute right-3 top-3 z-20 flex size-7 items-center justify-center rounded-full bg-black/40 text-white/90 backdrop-blur-md transition-colors hover:bg-black/60 hover:text-white disabled:pointer-events-none disabled:opacity-0"
+              className="absolute right-3 top-3 z-20 flex size-7 items-center justify-center rounded-full bg-black/40 text-white/90 backdrop-blur-md transition-colors hover:bg-black/60 hover:text-white disabled:opacity-0"
             >
               <X className="size-4 stroke-[2.5]" />
             </button>

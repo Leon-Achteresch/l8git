@@ -92,7 +92,7 @@ export function AppHeaderBranchSelect({ className }: { className?: string } = {}
           className={cn(
             "mr-0.5 inline-flex h-7 max-w-[min(10rem,calc(100vw-300px))] shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/95 px-1.5 text-xs font-medium text-foreground shadow-none",
             disabled
-              ? cn("cursor-default", !unborn && "opacity-50")
+              ? !unborn && "opacity-50"
               : "cursor-pointer hover:bg-muted/50",
             className,
           )}

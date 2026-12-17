@@ -6,6 +6,13 @@
 @import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant hover {
+  @media (hover: hover) {
+    &:hover:where(:not(:disabled)) {
+      @slot;
+    }
+  }
+}
 
 /* Agents theme tokens. Component styling lives in colocated Tailwind utilities. */
 :root {
@@ -331,6 +338,34 @@
     outline: 2px solid var(--ring);
     outline-offset: -2px;
     background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  }
+  :where([data-slot="tooltip-trigger"], abbr[title]) {
+    cursor: help;
+  }
+  :where([aria-busy="true"]) {
+    cursor: progress;
+  }
+  :where(
+    a[href], button, summary, select,
+    input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]),
+    [role="button"], [role="link"], [role="tab"], [role="option"], [role="treeitem"],
+    [role="checkbox"], [role="radio"], [role="switch"],
+    [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"],
+    label:has(input:is([type="checkbox"], [type="radio"], [type="file"]), [role="checkbox"], [role="radio"], [role="switch"]),
+    :is([type="checkbox"], [type="radio"], [role="checkbox"], [role="radio"], [role="switch"]) + label
+  ) {
+    cursor: pointer;
+  }
+  :where(button, input, select, textarea):disabled,
+  :where(button, a, [role]):where([aria-disabled="true"]),
+  :where(label):has(:is([type="checkbox"], [type="radio"], [type="file"], [role="checkbox"], [role="radio"], [role="switch"]):disabled) {
+    cursor: not-allowed !important;
+  }
+  :where(button)[aria-busy="true"] {
+    cursor: progress !important;
+  }
+  [aria-roledescription="sortable"][aria-pressed="true"] {
+    cursor: grabbing !important;
   }
   ::selection {
     background: color-mix(in oklab, var(--git-branch) 28%, transparent);
