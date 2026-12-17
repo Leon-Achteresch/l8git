@@ -252,7 +252,7 @@ export function CreateRemoteRepoDialog({
                       className={cn(
                         "group h-auto w-full justify-start gap-3 rounded-xl border-border bg-background/50 p-3 text-left transition-all",
                         "hover:border-primary/40 hover:bg-muted hover:shadow-sm",
-                        "disabled:pointer-events-none disabled:opacity-50",
+                        "disabled:opacity-50",
                       )}
                     >
                       <div
