@@ -63,7 +63,14 @@ fn start_or_reuse_scan(path: &str, head: String, days: u32) -> Arc<CommitScan> {
     }
     let scan = CommitScan::start(PathBuf::from(path), head.clone(), days);
     agg_cache_put(scan_cache(), path.to_string(), head, scan.clone());
+    crate::cache_sweep::schedule();
     scan
+}
+
+pub(crate) fn sweep_stats_cache() -> bool {
+    let mut cache = scan_cache().lock().unwrap_or_else(PoisonError::into_inner);
+    cache.retain(|_, entry| entry.recorded.elapsed() < AGG_CACHE_TTL);
+    !cache.is_empty()
 }
 
 fn shared_scan(path: &str, days: u32) -> Result<Arc<CommitScan>, String> {

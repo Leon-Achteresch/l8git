@@ -278,6 +278,7 @@ impl ConnectionHandle {
             let late = std::mem::replace(&mut *resources, ConnResources::released());
             drop(resources);
             late.close(state);
+            super::dispatch::agents::release_connection_owners(self.id);
         }
     }
 
@@ -297,6 +298,7 @@ impl ConnectionHandle {
             ConnResources::released(),
         );
         resources.close(state);
+        super::dispatch::agents::release_connection_owners(self.id);
         state.unwatch_connection(self.id);
     }
 

@@ -25,7 +25,19 @@ type SharedClient = Mutex<Option<(Instant, reqwest::Client)>>;
 
 pub(crate) fn http_client() -> Result<reqwest::Client, String> {
     static SHARED: SharedClient = Mutex::new(None);
-    shared_client(&SHARED, reqwest::redirect::Policy::default())
+    shared_client(&SHARED, gitlab_safe_redirects())
+}
+
+fn gitlab_safe_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let leaves_gitlab = attempt.previous().first().is_some_and(|start| {
+            start.path().starts_with("/api/v4/") && start.origin() != attempt.url().origin()
+        });
+        if leaves_gitlab {
+            return attempt.stop();
+        }
+        reqwest::redirect::Policy::default().redirect(attempt)
+    })
 }
 
 pub(crate) fn http_client_without_redirects() -> Result<reqwest::Client, String> {
@@ -217,7 +229,7 @@ async fn github_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
     const MAX_PAGES: u32 = 20;
     for page in 1..=MAX_PAGES {
         let url = format!(
-            "{}/user/repos?per_page=100&sort=updated&page={page}",
+            "{}/user/repos?per_page=100&limit=100&sort=updated&page={page}",
             github_api_base(host)
         );
         let res = client
@@ -238,6 +250,7 @@ async fn github_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
         if let Some(error) = crate::provider_rate_limit::body_error(response_status, &body) { return Err(error); }
             return Err(format!("GitHub: {}", body.trim()));
         }
+        let linked = crate::pr::has_next_page(&res);
         let arr: Vec<serde_json::Value> =
             res.json().await.map_err(|e| format!("GitHub: {e}"))?;
         let page_len = arr.len();
@@ -260,8 +273,7 @@ async fn github_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
                 default_branch,
             });
         }
-        // GitHub returns fewer than 100 items on the last page.
-        if page_len < 100 {
+        if !linked && page_len < 100 {
             break;
         }
     }

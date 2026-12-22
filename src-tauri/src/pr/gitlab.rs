@@ -599,8 +599,9 @@ async fn gl_diff_page(
         .map(str::to_owned);
     let body = gl_read_json(response, host).await?;
     let diffs = body.as_array().or_else(|| body["changes"].as_array());
-    let files = diffs.into_iter().flatten().map(gl_cached_file).collect();
-    let page = FilePage { url, etag, pins: None, files: Arc::new(files) };
+    let files: Vec<_> = diffs.into_iter().flatten().map(gl_cached_file).collect();
+    let more = files.len() >= DIFFS_PER_PAGE;
+    let page = FilePage { url, etag, pins: None, more, files: Arc::new(files) };
     if !page.files.is_empty() {
         file_cache().store(mr_url, page.clone());
     }
@@ -617,7 +618,7 @@ async fn gl_diff_pages(
     for number in 1..=MAX_DIFF_PAGES {
         let url = format!("{mr_url}/diffs?per_page={DIFFS_PER_PAGE}&page={number}");
         let page = gl_diff_page(client, cred, host, mr_url, url).await?;
-        if visit(&page) || page.files.len() < DIFFS_PER_PAGE {
+        if visit(&page) || !page.more {
             break;
         }
     }
@@ -858,6 +859,40 @@ mod tests {
         let patch = gl_file_patch_at(&client, &cred, "fixture", &mr_url, "f2.txt").await.unwrap();
         assert_eq!(patch, Some(gl_diff_patch(&diffs(2..3, 1)[0])));
         assert_eq!(server.requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_host_never_carries_the_token() {
+        let token_seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = token_seen.clone();
+        let other = Fixture::start(move |_, headers| {
+            seen.lock().unwrap().push(headers.to_ascii_lowercase().contains("fixture"));
+            reply(200, "", "{}")
+        });
+        let target = other.url.clone();
+        let gitlab = Fixture::start(move |line, headers| match line.split(' ').nth(1).unwrap() {
+            "/api/v4/away" => reply(302, &format!("Location: {target}/steal\r\n"), ""),
+            "/api/v4/hop" => reply(302, "Location: /relay\r\n", ""),
+            "/relay" => reply(307, &format!("Location: {target}/api/v4/steal\r\n"), ""),
+            "/api/v4/renamed" => reply(301, "Location: /api/v4/project\r\n", ""),
+            _ => reply(200, "", &json!({ "authed": headers.to_ascii_lowercase().contains("private-token: fixture") }).to_string()),
+        });
+        let client = http_client().unwrap();
+        let (_, cred) = setup();
+        for path in ["away", "hop"] {
+            for method in [reqwest::Method::GET, reqwest::Method::POST] {
+                let url = format!("{}/api/v4/{path}", gitlab.url);
+                let response = gl_request(&client, &cred, method, &url, None).await.unwrap();
+                assert!(response.status().is_redirection());
+                assert!(gl_read_json(response, "fixture").await.is_err());
+            }
+        }
+        assert!(other.requests().is_empty());
+        let url = format!("{}/api/v4/renamed", gitlab.url);
+        let response = gl_request(&client, &cred, reqwest::Method::GET, &url, None).await.unwrap();
+        assert_eq!(gl_read_json(response, "fixture").await.unwrap()["authed"], json!(true));
+        client.get(format!("{}/relay", gitlab.url)).send().await.unwrap();
+        assert_eq!(*token_seen.lock().unwrap(), [false]);
     }
 
     #[tokio::test]

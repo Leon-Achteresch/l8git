@@ -60,7 +60,7 @@ fn parse_follow_log(raw: &str) -> Result<Vec<HistoryEntry>, String> {
 
 /// `--follow` cannot skip, so each page re-reads all earlier rows. Windows are cached per repo path
 /// and log arguments, valid while refs, Git configuration and history boundaries are unchanged.
-struct FollowWindow { state: FollowState, max_count: usize, entries: Vec<HistoryEntry> }
+struct FollowWindow { state: FollowState, max_count: usize, entries: Vec<HistoryEntry>, used: std::time::Instant }
 
 // shortcut: pages beyond the bounded window use uncached reads; use a streaming cursor if deeper paging is common.
 const FOLLOW_CACHE_SLOTS: usize = 8;
@@ -76,6 +76,12 @@ pub(super) fn release_history_cache(repo: &str) {
     if let Ok(mut cache) = follow_cache().lock() {
         cache.retain(|(key, _)| key.split('\0').next() != Some(repo));
     }
+}
+
+pub(crate) fn sweep_history_cache() -> bool {
+    let mut cache = follow_cache().lock().unwrap_or_else(|error| error.into_inner());
+    cache.retain(|(_, window)| window.used.elapsed() < crate::cache_sweep::UNUSED_FOR);
+    !cache.is_empty()
 }
 
 type FollowState = [u8; 32];
@@ -110,8 +116,9 @@ fn follow_page(repo: &PathBuf, args: &[String], cacheable: bool, skip: usize, li
     let key = format!("{}\0{}", repo.display(), args.join("\0"));
     let state = if cacheable && need <= FOLLOW_CACHE_MAX_WINDOW { follow_state(repo) } else { None };
     let mut window = need;
-    if let (Some(state), Ok(cache)) = (&state, follow_cache().lock()) {
-        if let Some((_, cached)) = cache.iter().find(|(k, w)| *k == key && w.state == *state) {
+    if let (Some(state), Ok(mut cache)) = (&state, follow_cache().lock()) {
+        if let Some((_, cached)) = cache.iter_mut().find(|(k, w)| *k == key && w.state == *state) {
+            cached.used = std::time::Instant::now();
             if cached.max_count >= need || cached.entries.len() < cached.max_count {
                 return Ok(cached.entries.iter().skip(skip).take(limit).cloned().collect());
             }
@@ -130,7 +137,9 @@ fn follow_page(repo: &PathBuf, args: &[String], cacheable: bool, skip: usize, li
     if let (Some(state), true, Ok(mut cache)) = (state, raw.len() <= FOLLOW_CACHE_MAX_BYTES, follow_cache().lock()) {
         cache.retain(|(k, _)| *k != key);
         if cache.len() >= FOLLOW_CACHE_SLOTS { cache.remove(0); }
-        cache.push((key, FollowWindow { state, max_count: window, entries }));
+        cache.push((key, FollowWindow { state, max_count: window, entries, used: std::time::Instant::now() }));
+        drop(cache);
+        crate::cache_sweep::schedule();
     }
     Ok(page)
 }

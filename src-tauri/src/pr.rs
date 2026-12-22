@@ -25,6 +25,10 @@ use crate::credentials::{read_https_credential, HttpsCredential};
 use crate::git::{run_git, run_git_merged_output};
 use crate::providers::{bitbucket_collect_paginated_values, bitbucket_send_authed, http_client};
 
+pub(crate) fn sweep_patch_caches() -> bool {
+    sweep_file_cache() | sweep_diff_cache()
+}
+
 fn into_array(value: Value) -> Vec<Value> {
     match value {
         Value::Array(items) => items,
@@ -428,10 +432,9 @@ fn remote_config(path: &PathBuf) -> RemoteConfig {
         }
     }
     if let (Ok(_), Some(stamp)) = (&raw, stamp) {
-        cache
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .insert(path.clone(), (Instant::now(), stamp, config.clone()));
+        let mut cache = cache.lock().unwrap_or_else(|err| err.into_inner());
+        cache.retain(|_, (at, _, _)| at.elapsed() < REMOTE_CONFIG_TTL);
+        cache.insert(path.clone(), (Instant::now(), stamp, config.clone()));
     }
     config
 }
@@ -723,7 +726,7 @@ async fn github_listed_commits(
     commits_url: &str,
     sha: &str,
 ) -> Option<Vec<ListedCommit>> {
-    let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}", encode_uri_component(sha));
+    let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}&limit={AVATARS_PER_LIST}", encode_uri_component(sha));
     let res = github_request(client, cred, reqwest::Method::GET, &url, None).await.ok()?;
     if !res.status().is_success() {
         return None;
@@ -1089,20 +1092,38 @@ pub async fn pr_create(
     }
 }
 
-// Per-session avatar cache. Keys are `(repo_path, commit_hash)`; entries
-// expire after 24h so long-running instances re-verify occasionally.
-// `Option<String>` preserves "known to have no avatar" so we don't retry the
-// API for those hashes every reload.
-struct AvatarCacheEntry {
-    url: Option<String>,
-    fetched_at: Instant,
+// Per-session avatar cache. Entries expire after 24h so long-running instances
+// re-verify occasionally. `None` preserves "known to have no avatar" so we
+// don't retry the API for those hashes every reload.
+#[derive(Default)]
+struct RepoAvatars {
+    urls: HashSet<Arc<str>>,
+    commits: HashMap<Box<str>, (Option<Arc<str>>, Instant)>,
 }
 
-fn avatar_cache() -> &'static Mutex<HashMap<(String, String), AvatarCacheEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), AvatarCacheEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+impl RepoAvatars {
+    fn insert(&mut self, hash: &str, url: Option<&str>, now: Instant) {
+        if self.commits.len() >= MAX_CACHED_AVATARS {
+            *self = Self::default();
+        }
+        let url = url.map(|url| match self.urls.get(url) {
+            Some(known) => known.clone(),
+            None => {
+                let url: Arc<str> = url.into();
+                self.urls.insert(url.clone());
+                url
+            }
+        });
+        self.commits.insert(hash.into(), (url, now));
+    }
 }
 
+fn avatar_cache() -> &'static Mutex<HashMap<String, RepoAvatars>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, RepoAvatars>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+const MAX_CACHED_AVATARS: usize = 20_000;
 const AVATAR_CACHE_TTL: Duration = Duration::from_secs(60 * 60 * 24);
 
 #[tauri::command]
@@ -1135,22 +1156,19 @@ pub async fn resolve_repo_commit_avatars(
     let mut missing: Vec<String> = Vec::new();
     let now = Instant::now();
     {
-        let mut cache = avatar_cache().lock().map_err(|e| e.to_string())?;
+        let cache = avatar_cache().lock().map_err(|e| e.to_string())?;
+        let known = cache.get(&path);
         for h in &unique {
-            let key = (path.clone(), h.clone());
-            if let Some(entry) = cache.get(&key) {
-                if now.duration_since(entry.fetched_at) < AVATAR_CACHE_TTL {
+            match known.and_then(|repo| repo.commits.get(h.as_str())) {
+                Some((url, at)) if now.duration_since(*at) < AVATAR_CACHE_TTL => {
                     cached.push(CommitAvatarEntry {
                         hash: h.clone(),
-                        author_avatar: entry.url.clone(),
+                        author_avatar: url.as_deref().map(str::to_owned),
                     });
-                    continue;
                 }
+                _ => missing.push(h.clone()),
             }
-            missing.push(h.clone());
         }
-        // Drop expired entries opportunistically to cap memory growth.
-        cache.retain(|_, v| now.duration_since(v.fetched_at) < AVATAR_CACHE_TTL);
     }
 
     if missing.is_empty() {
@@ -1184,26 +1202,18 @@ pub async fn resolve_repo_commit_avatars(
     // don't spam the API on subsequent reloads.
     {
         let mut cache = avatar_cache().lock().map_err(|e| e.to_string())?;
+        // Drop expired entries opportunistically to cap memory growth.
+        cache.retain(|_, repo| {
+            repo.commits.retain(|_, (_, at)| now.duration_since(*at) < AVATAR_CACHE_TTL);
+            !repo.commits.is_empty()
+        });
+        let repo = cache.entry(path).or_default();
         let answered: HashSet<&str> = fetched.iter().map(|e| e.hash.as_str()).collect();
         for entry in &fetched {
-            cache.insert(
-                (path.clone(), entry.hash.clone()),
-                AvatarCacheEntry {
-                    url: entry.author_avatar.clone(),
-                    fetched_at: now,
-                },
-            );
+            repo.insert(&entry.hash, entry.author_avatar.as_deref(), now);
         }
-        for h in &missing {
-            if !answered.contains(h.as_str()) {
-                cache.insert(
-                    (path.clone(), h.clone()),
-                    AvatarCacheEntry {
-                        url: None,
-                        fetched_at: now,
-                    },
-                );
-            }
+        for h in missing.iter().filter(|hash| !answered.contains(hash.as_str())) {
+            repo.insert(h, None, now);
         }
     }
 
@@ -1310,11 +1320,14 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
     let (items, more): (Vec<PullRequest>, bool) = match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
-            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page=50&page={page}&sort=updated&direction=desc"));
+            let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
+            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page=50&limit=50&page={page}&sort={sort}&direction=desc"));
             let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
+            let linked = has_next_page(&res);
             let val = github_read_json(res, &h.host).await?;
             let arr = val.as_array().ok_or("Invalid pull request response")?;
-            (arr.iter().map(gh_map_pr).collect(), arr.len() == 50)
+            let more = linked || (h.provider == Provider::GitHub && arr.len() == 50);
+            (arr.iter().map(gh_map_pr).collect(), more)
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
@@ -2779,6 +2792,18 @@ mod avatar_tests {
 
     fn sha(n: usize) -> String {
         format!("{n:040x}")
+    }
+
+    #[test]
+    fn cached_avatars_share_their_urls_and_stay_bounded() {
+        let mut repo = RepoAvatars::default();
+        let now = Instant::now();
+        for n in 0..MAX_CACHED_AVATARS {
+            repo.insert(&sha(n), (n % 2 == 0).then_some("https://avatar/1"), now);
+        }
+        assert_eq!((repo.commits.len(), repo.urls.len()), (MAX_CACHED_AVATARS, 1));
+        repo.insert("next", None, now);
+        assert_eq!((repo.commits.len(), repo.urls.len()), (1, 0));
     }
 
     fn history(pushed_from: usize) -> Fixture {

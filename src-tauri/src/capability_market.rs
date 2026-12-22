@@ -104,6 +104,47 @@ static DETAIL_CACHE: Lazy<Mutex<HashMap<String, (Instant, MarketDetail)>>> =
 static TREE_CACHE: Lazy<Mutex<HashMap<String, (Instant, Arc<Vec<String>>)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static TOKEN_CACHE: Lazy<Mutex<Option<(Instant, Option<String>)>>> = Lazy::new(|| Mutex::new(None));
+const TREE_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
+fn tree_bytes(files: &[String]) -> usize {
+    files.iter().map(|file| file.capacity() + size_of::<String>()).sum()
+}
+
+fn store_tree(
+    cache: &mut HashMap<String, (Instant, Arc<Vec<String>>)>,
+    key: String,
+    files: Arc<Vec<String>>,
+) {
+    if tree_bytes(&files) > TREE_CACHE_BYTES {
+        return;
+    }
+    cache.insert(key, (Instant::now(), files));
+    while cache.values().map(|(_, files)| tree_bytes(files)).sum::<usize>() > TREE_CACHE_BYTES {
+        let Some(oldest) = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone()) else {
+            return;
+        };
+        cache.remove(&oldest);
+    }
+}
+
+pub(crate) fn sweep_caches() -> bool {
+    fn expire<T>(cache: &Mutex<HashMap<String, (Instant, T)>>, ttl: Duration) -> bool {
+        let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+        cache.retain(|_, (at, _)| at.elapsed() < ttl);
+        if cache.is_empty() {
+            *cache = HashMap::new();
+        }
+        !cache.is_empty()
+    }
+    let mut token = TOKEN_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    if token.as_ref().is_some_and(|(at, _)| at.elapsed() >= TOKEN_TTL) {
+        *token = None;
+    }
+    expire(&SEARCH_CACHE, SEARCH_TTL)
+        | expire(&DETAIL_CACHE, DETAIL_TTL)
+        | expire(&TREE_CACHE, DETAIL_TTL)
+        | token.is_some()
+}
 
 async fn github_token() -> Option<String> {
     if let Ok(cache) = TOKEN_CACHE.lock() {
@@ -124,6 +165,7 @@ async fn github_token() -> Option<String> {
     if let Ok(mut cache) = TOKEN_CACHE.lock() {
         *cache = Some((Instant::now(), token.clone()));
     }
+    crate::cache_sweep::schedule();
     token
 }
 
@@ -431,6 +473,7 @@ pub async fn agent_market_search(
             }
             cache.insert(cache_key, (Instant::now(), outcome.clone()));
         }
+        crate::cache_sweep::schedule();
     }
     Ok(outcome)
 }
@@ -524,8 +567,9 @@ async fn repo_tree(full_name: &str, ref_name: &str) -> Result<(Arc<Vec<String>>,
         if cache.len() > 30 {
             cache.clear();
         }
-        cache.insert(key, (Instant::now(), files.clone()));
+        store_tree(&mut cache, key, files.clone());
     }
+    crate::cache_sweep::schedule();
     Ok((files, truncated))
 }
 
@@ -812,6 +856,7 @@ pub async fn agent_market_inspect(
         }
         cache.insert(cache_key, (Instant::now(), detail.clone()));
     }
+    crate::cache_sweep::schedule();
     Ok(detail)
 }
 
@@ -1256,6 +1301,20 @@ mod tests {
         assert_eq!(files, ["src/ä.md"]);
         assert!(truncated);
         assert_eq!(tree_files("<html>"), (Vec::new(), false));
+    }
+
+    #[test]
+    fn cached_trees_stay_within_the_byte_cap_and_drop_the_oldest_first() {
+        let big = || Arc::new(vec!["x".repeat(TREE_CACHE_BYTES / 3)]);
+        let mut cache = HashMap::new();
+        for name in ["a", "b", "c", "d"] {
+            store_tree(&mut cache, name.into(), big());
+        }
+        let mut left: Vec<_> = cache.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["c", "d"]);
+        store_tree(&mut cache, "huge".into(), Arc::new(vec!["x".repeat(TREE_CACHE_BYTES)]));
+        assert_eq!(cache.len(), 2);
     }
 
     #[test]

@@ -133,55 +133,73 @@ pub(super) async fn gh_commits(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<Vec<PrCommit>, String> {
-    let fetch = |page: u64| async move {
+    let commits = fetch_pages(MAX_COMMIT_PAGES, |page| async move {
         let url = github_repo_api_url(
             h,
-            &format!("pulls/{number}/commits?per_page=100&page={page}"),
+            &format!("pulls/{number}/commits?per_page=100&limit=100&page={page}"),
         );
         let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-        let v = github_read_json(res, &h.host).await?;
-        Ok::<Vec<Value>, String>(into_array(v))
-    };
-    let mut out = Vec::new();
-    const MAX_PAGES: u64 = 20;
-    let mut start: u64 = 1;
-    'outer: while start <= MAX_PAGES {
-        let (r1, r2, r3) = tokio::join!(fetch(start), fetch(start + 1), fetch(start + 2));
-        let pages = [(start, r1), (start + 1, r2), (start + 2, r3)];
-        for (page, r) in pages {
-            if page > MAX_PAGES {
-                break;
+        let linked = has_next_page(&res);
+        let commits = into_array(github_read_json(res, &h.host).await?);
+        let more = linked || commits.len() >= 100;
+        Ok((commits, more))
+    })
+    .await?;
+    Ok(commits
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let hash = str_or_empty(&c["sha"]);
+            PrCommit {
+                short_hash: hash.chars().take(7).collect(),
+                hash,
+                author: str_or_empty(&c["commit"]["author"]["name"]),
+                email: str_or_empty(&c["commit"]["author"]["email"]),
+                date: str_or_empty(&c["commit"]["author"]["date"]),
+                subject: c["commit"]["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string(),
+                author_avatar: c["author"]["avatar_url"].as_str().map(|s| s.to_string()),
             }
-            let arr = r?;
-            let count = arr.len();
-            for c in arr {
-                let hash = str_or_empty(&c["sha"]);
-                let short_hash = hash.chars().take(7).collect();
-                out.push(PrCommit {
-                    short_hash,
-                    hash,
-                    author: str_or_empty(&c["commit"]["author"]["name"]),
-                    email: str_or_empty(&c["commit"]["author"]["email"]),
-                    date: str_or_empty(&c["commit"]["author"]["date"]),
-                    subject: c["commit"]["message"]
-                        .as_str()
-                        .unwrap_or("")
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .to_string(),
-                    author_avatar: c["author"]["avatar_url"].as_str().map(|s| s.to_string()),
-                });
-            }
-            if count < 100 {
-                break 'outer;
-            }
-        }
-        start += 3;
-    }
-    Ok(out)
+        })
+        .collect())
 }
 
+pub(crate) fn has_next_page(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::LINK)
+        .and_then(|links| links.to_str().ok())
+        .is_some_and(|links| links.contains("rel=\"next\""))
+}
+
+async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String>>>(
+    max_pages: u64,
+    fetch: impl Fn(u64) -> F,
+) -> Result<Vec<T>, String> {
+    let (first, mut more) = fetch(1).await?;
+    let mut pages = vec![first];
+    let mut next = 2;
+    while more && next <= max_pages {
+        let (a, b, c) = tokio::join!(fetch(next), fetch(next + 1), fetch(next + 2));
+        for page in [a, b, c].into_iter().take((max_pages + 1 - next) as usize) {
+            if !more {
+                break;
+            }
+            let (page, has_next) = page?;
+            pages.push(page);
+            more = has_next;
+        }
+        next += 3;
+    }
+    Ok(pages)
+}
+
+const MAX_COMMIT_PAGES: u64 = 20;
 const MAX_FILE_PAGES: u64 = 20;
 const FILES_PER_PAGE: usize = 100;
 const FILE_CACHE_BYTES: usize = 8 * 1024 * 1024;
@@ -230,6 +248,7 @@ pub(super) struct FilePage {
     pub(super) url: String,
     pub(super) etag: Option<String>,
     pub(super) pins: Option<guards::PatchPins>,
+    pub(super) more: bool,
     pub(super) files: Arc<Vec<GhFile>>,
 }
 
@@ -246,6 +265,7 @@ impl FilePage {
 pub(super) struct FileCache {
     pages: Vec<(String, usize, FilePage)>,
     bytes: usize,
+    used: Option<Instant>,
 }
 
 impl FileCache {
@@ -280,12 +300,24 @@ impl FileCache {
         }
         self.bytes += bytes;
         self.pages.push((files_url.to_string(), bytes, page));
+        crate::cache_sweep::schedule();
     }
 }
 
+static FILE_CACHE: Mutex<FileCache> = Mutex::new(FileCache { pages: Vec::new(), bytes: 0, used: None });
+
 pub(super) fn file_cache() -> std::sync::MutexGuard<'static, FileCache> {
-    static CACHE: Mutex<FileCache> = Mutex::new(FileCache { pages: Vec::new(), bytes: 0 });
-    CACHE.lock().unwrap_or_else(|error| error.into_inner())
+    let mut cache = FILE_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    cache.used = Some(Instant::now());
+    cache
+}
+
+pub(super) fn sweep_file_cache() -> bool {
+    let mut cache = FILE_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.used.is_some_and(|used| used.elapsed() >= crate::cache_sweep::UNUSED_FOR) {
+        *cache = FileCache::default();
+    }
+    !cache.pages.is_empty()
 }
 
 async fn gh_file_page(
@@ -295,7 +327,7 @@ async fn gh_file_page(
     files_url: &str,
     page: u64,
 ) -> Result<FilePage, String> {
-    let url = format!("{files_url}?per_page={FILES_PER_PAGE}&page={page}");
+    let url = format!("{files_url}?per_page={FILES_PER_PAGE}&limit={FILES_PER_PAGE}&page={page}");
     let cached = file_cache().page(&url).filter(|page| page.etag.is_some());
     let mut request = github_builder(client, cred, reqwest::Method::GET, &url);
     if let Some(etag) = cached.as_ref().and_then(|page| page.etag.as_deref()) {
@@ -310,8 +342,10 @@ async fn gh_file_page(
         .get(reqwest::header::ETAG)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let linked = has_next_page(&response);
     let files = github_read::<Option<Vec<GhFile>>>(response, host).await?.unwrap_or_default();
-    let page = FilePage { url, etag, pins: None, files: Arc::new(files) };
+    let more = linked || files.len() >= FILES_PER_PAGE;
+    let page = FilePage { url, etag, pins: None, more, files: Arc::new(files) };
     if !page.files.is_empty() {
         file_cache().store(files_url, page.clone());
     }
@@ -324,25 +358,13 @@ pub(super) async fn gh_files(
     host: &str,
     files_url: &str,
 ) -> Result<Vec<PrFile>, String> {
-    let fetch = |page: u64| gh_file_page(client, cred, host, files_url, page);
-    let mut out = Vec::new();
-    let mut start: u64 = 1;
-    'outer: while start <= MAX_FILE_PAGES {
-        let (r1, r2, r3) = tokio::join!(fetch(start), fetch(start + 1), fetch(start + 2));
-        let pages = [(start, r1), (start + 1, r2), (start + 2, r3)];
-        for (page, r) in pages {
-            if page > MAX_FILE_PAGES {
-                break;
-            }
-            let files = r?.files;
-            out.extend(files.iter().map(GhFile::listed));
-            if files.len() < FILES_PER_PAGE {
-                break 'outer;
-            }
-        }
-        start += 3;
-    }
-    Ok(out)
+    let pages = fetch_pages(MAX_FILE_PAGES, |page| async move {
+        let page = gh_file_page(client, cred, host, files_url, page).await?;
+        let more = page.more;
+        Ok((page, more))
+    })
+    .await?;
+    Ok(pages.iter().flat_map(|page| page.files.iter().map(GhFile::listed)).collect())
 }
 
 async fn gh_page_with_file(
@@ -365,7 +387,7 @@ async fn gh_page_with_file(
         if has_target(&page) {
             return Ok(Some(page));
         }
-        if page.files.len() < FILES_PER_PAGE {
+        if !page.more {
             break;
         }
     }
@@ -749,6 +771,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gitea_lists_every_page_and_small_requests_need_one_read() {
+        let server = Fixture::start(|line, _| {
+            let query = |name: &str| line.split(['?', '&', ' ']).find_map(|part| part.strip_prefix(name)?.parse::<usize>().ok());
+            let (limit, page) = (query("limit=").unwrap_or(30).min(50), query("page=").unwrap());
+            let total = if line.contains("/pulls/1/") { 124 } else { 7 };
+            let rows = ((page - 1) * limit..total.min(page * limit))
+                .map(|n| json!({ "filename": format!("f{n}.txt"), "sha": format!("{n:040x}") }))
+                .collect::<Vec<_>>();
+            let link = if page * limit < total { "Link: <http://gitea/?page=2>; rel=\"next\",<http://gitea/?page=3>; rel=\"last\"\r\n" } else { "" };
+            reply(200, link, &if rows.is_empty() { Value::Null } else { json!(rows) }.to_string())
+        });
+        let (client, cred) = setup();
+        for (number, total, requests) in [(1, 124, 4), (2, 7, 1)] {
+            let files_url = format!("{}/pulls/{number}/files", server.url);
+            let before = server.requests().len();
+            let files = gh_files(&client, &cred, "fixture", &files_url).await.unwrap();
+            assert_eq!(server.requests().len() - before, requests);
+            assert_eq!(files.len(), total);
+            assert!(files.iter().enumerate().all(|(n, file)| file.path == format!("f{n}.txt")));
+            let last = format!("f{}.txt", total - 1);
+            assert!(gh_page_with_file(&client, &cred, "fixture", &files_url, &last).await.unwrap().is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn pages_stop_at_the_limit_and_keep_their_order() {
+        let read = std::sync::Mutex::new(Vec::new());
+        let pages = fetch_pages(6, |page| {
+            read.lock().unwrap().push(page);
+            async move { Ok((page, true)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(pages, [1, 2, 3, 4, 5, 6]);
+        assert_eq!(fetch_pages(20, |page| async move { Ok((page, page < 3)) }).await.unwrap(), [1, 2, 3]);
+        assert!(fetch_pages(20, |page| async move { if page == 3 { Err("gone".into()) } else { Ok((page, true)) } }).await.is_err());
+    }
+
+    #[tokio::test]
     async fn pinned_patches_need_one_revision_check_after_the_first_read() {
         let revision = Arc::new(std::sync::atomic::AtomicU32::new(1));
         let server = pr_server(revision.clone(), false);
@@ -775,6 +836,7 @@ mod tests {
             url: url.into(),
             etag: None,
             pins: None,
+            more: false,
             files: Arc::new(vec![GhFile {
                 filename: Some(url.into()), previous_filename: None, status: None,
                 additions: None, deletions: None, raw_url: None, patch: Some("x".repeat(bytes)),
