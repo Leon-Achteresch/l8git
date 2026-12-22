@@ -123,15 +123,17 @@ impl SubmoduleRegistry {
             let Some((header, path)) = record.split_once('\t') else {
                 return Err("Invalid Git index record".into());
             };
-            let fields: Vec<&str> = header.split_whitespace().collect();
-            if fields.len() != 3 {
+            let mut fields = header.split_whitespace();
+            let (Some(mode), Some(commit), Some(stage), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
                 return Err("Invalid Git index entry".into());
-            }
-            if fields[0] != "160000" {
+            };
+            if mode != "160000" {
                 continue;
             }
             guard.regular_file(path)?;
-            let stage = fields[2]
+            let stage = stage
                 .parse::<u8>()
                 .map_err(|_| "Invalid Git index stage")?;
             let gitlink = gitlinks.entry(path.into()).or_default();
@@ -142,7 +144,7 @@ impl SubmoduleRegistry {
                 || stage == 2
                 || (stage == 3 && gitlink.stage == 1)
             {
-                gitlink.commit = fields[1].into();
+                gitlink.commit = commit.into();
                 gitlink.stage = stage;
             }
         }
@@ -602,7 +604,7 @@ pub async fn get_submodule_commits(
         let repo = PathBuf::from(path);
         let registry = SubmoduleRegistry::read(&repo)?;
         let sub_dir = registry.registered_path(&submodule_path)?;
-        if get_submodule_extra(&sub_dir)?.is_none() {
+        if !submodule_is_initialized(&sub_dir)? {
             return Err(format!("Submodule is not initialized: {submodule_path}"));
         }
         if pinned_commit.chars().any(char::is_control) {

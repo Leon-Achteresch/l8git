@@ -200,6 +200,7 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
         .filter(|path| !path.is_empty())
         .collect();
     let mut blocked = Vec::new();
+    let mut directories = HashSet::new();
     for file in target_files.split('\0').filter(|path| !path.is_empty()) {
         // Git tree paths must remain within the repository when checked on disk.
         let relative = Path::new(file);
@@ -215,6 +216,9 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
             let name = prefix
                 .to_str()
                 .ok_or_else(|| coded!(UndoNonUtf8Paths))?;
+            if directories.contains(name) {
+                continue;
+            }
             let metadata = match std::fs::symlink_metadata(repo.join(&prefix)) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
@@ -245,6 +249,8 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
                             .filter(|path| !path.is_empty())
                             .map(str::to_string),
                     );
+                } else {
+                    directories.insert(name.to_string());
                 }
                 continue;
             }
@@ -1097,6 +1103,33 @@ mod tests {
         assert!(err.contains("in progress"), "{err}");
         repo.git(&["merge", "--abort"]);
         assert!(undo_preview(repo.str_path()).await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_reset_collisions_find_every_untracked_path_in_shared_folders() {
+        let repo = TestRepo::new();
+        for file in ["a/b/one.txt", "a/b/two.txt", "a/c/three.txt", "d/four.txt", "e", "keep/x.txt"] {
+            let path = repo.path.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "tracked").unwrap();
+        }
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "all"]);
+        let target = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+        repo.git(&["rm", "-rq", "a", "d", "e"]);
+        repo.git(&["commit", "-qm", "removed"]);
+        fs::create_dir_all(repo.path.join("a/b")).unwrap();
+        fs::write(repo.path.join("a/b/one.txt"), "mine").unwrap();
+        fs::write(repo.path.join("a/b/two.txt"), "mine").unwrap();
+        fs::write(repo.path.join("a/c"), "mine").unwrap();
+        fs::write(repo.path.join("d"), "mine").unwrap();
+        fs::create_dir_all(repo.path.join("e")).unwrap();
+        fs::write(repo.path.join("e/inner.txt"), "mine").unwrap();
+        assert_eq!(
+            hard_reset_collisions(&repo.path, &target).unwrap(),
+            ["a/b/one.txt", "a/b/two.txt", "a/c", "d", "e/"]
+        );
     }
 
     #[tokio::test]
