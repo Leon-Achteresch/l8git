@@ -558,6 +558,12 @@ exit 1
         json!({ "type": "req", "id": id, "cmd": "git_fetch",
         "args": { "path": path, "remote": "origin", "opId": op_id } })
     };
+    let mut entries = std::collections::BTreeMap::new();
+    let mut collect_log = || {
+        for row in crate::cmdlog::git_command_log(None) {
+            entries.insert(row.seq, json!(row));
+        }
+    };
     fs::write(&hold, "").unwrap();
     owner.send(request(2, "single-success")).await;
     wait_for_transport(&started).await;
@@ -593,6 +599,7 @@ exit 1
     }
     fs::remove_file(&hold).unwrap();
     let (result, done, progress) = fetch_result(&mut owner, 2, "single-success").await;
+    collect_log();
     assert_eq!(result["ok"], true);
     assert_eq!(done["ok"], true);
     assert!(
@@ -604,6 +611,7 @@ exit 1
     fs::write(&fail, "").unwrap();
     owner.send(request(4, "single-failure")).await;
     let (result, done, _) = fetch_result(&mut owner, 4, "single-failure").await;
+    collect_log();
     assert_eq!(result["ok"], false);
     assert_eq!(done["ok"], false);
     assert_eq!(done["canceled"], false);
@@ -619,6 +627,7 @@ exit 1
     assert_eq!(canceled["ok"], true);
     assert_eq!(canceled["data"], true);
     let (result, done, _) = fetch_result(&mut owner, 5, "single-cancel").await;
+    collect_log();
     assert_eq!(result["ok"], false);
     assert_eq!(done["canceled"], true);
     fs::remove_file(&hold).unwrap();
@@ -626,6 +635,7 @@ exit 1
     let second = source.commit("fixture.txt", "second\n", "second");
     owner.send(request(7, "single-retry")).await;
     let (result, done, _) = fetch_result(&mut owner, 7, "single-retry").await;
+    collect_log();
     assert_eq!(result["ok"], true);
     assert_eq!(done["ok"], true);
     assert_eq!(repo.rev("refs/remotes/origin/main"), second);
@@ -642,6 +652,7 @@ exit 1
         )
         .await;
     assert_eq!(pull["ok"], true, "{pull}");
+    collect_log();
     assert_eq!(repo.head(), third);
     let push = owner
         .call(
@@ -653,12 +664,13 @@ exit 1
         )
         .await;
     assert_eq!(push["ok"], true, "{push}");
+    collect_log();
     assert_eq!(source.head(), third);
 
     let log = owner.call(8, "git_command_log", json!({})).await;
-    let entries = log["data"].as_array().unwrap();
+    assert!(!log["data"].as_array().unwrap().is_empty());
     let outcomes: Vec<_> = entries
-        .iter()
+        .values()
         .filter(|row| {
             row["args"][0] == "fetch"
                 && (row["repoPath"] == path || row["repoPath"] == json!(alias))
@@ -674,7 +686,7 @@ exit 1
     for command in ["pull", "push"] {
         assert_eq!(
             entries
-                .iter()
+                .values()
                 .filter(|row| {
                     row["args"][0] == command
                         && (row["repoPath"] == path || row["repoPath"] == json!(alias))

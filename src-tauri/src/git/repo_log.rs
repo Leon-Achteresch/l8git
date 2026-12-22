@@ -9,14 +9,19 @@ fn fetch_commits(
     repo: &PathBuf,
     skip: usize,
     limit: usize,
-    tag_map: &HashMap<String, Vec<String>>,
     hide_t3_checkpoints: bool,
 ) -> Result<Vec<Commit>, String> {
-    if run_git(repo, &["rev-parse", "-q", "--verify", "HEAD"]).is_err() {
+    let (tag_map, head, commits) = std::thread::scope(|scope| {
+        let tags = scope.spawn(|| tags_by_target(repo));
+        let head = scope.spawn(|| run_git(repo, &["rev-parse", "-q", "--verify", "HEAD"]));
+        let commits = fetch_commits_raw(repo, skip, limit, hide_t3_checkpoints);
+        (tags.join(), head.join(), commits)
+    });
+    if head.map_err(|_| "HEAD thread panicked")?.is_err() {
         return Ok(vec![]);
     }
-    let mut commits = fetch_commits_raw(repo, skip, limit, hide_t3_checkpoints)?;
-    apply_tags(&mut commits, tag_map);
+    let mut commits = commits?;
+    apply_tags(&mut commits, &tag_map.map_err(|_| "tag thread panicked")?);
     Ok(commits)
 }
 
@@ -344,10 +349,9 @@ pub async fn repo_log_page(
 ) -> Result<Vec<Commit>, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let tag_map = tags_by_target(&repo);
         let capped = limit.clamp(1, 500);
         let hide_t3 = hide_t3_checkpoints.unwrap_or(true);
-        fetch_commits(&repo, skip, capped, &tag_map, hide_t3)
+        fetch_commits(&repo, skip, capped, hide_t3)
     })
     .await
 }

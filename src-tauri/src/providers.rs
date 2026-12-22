@@ -1,6 +1,7 @@
 use crate::coded;
 use crate::error::{required, Label};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::Serialize;
@@ -18,11 +19,23 @@ pub struct RemoteRepo {
     pub default_branch: Option<String>,
 }
 
+const HTTP_CLIENT_LIFETIME: Duration = Duration::from_secs(5 * 60);
+
 pub(crate) fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    static SHARED: Mutex<Option<(Instant, reqwest::Client)>> = Mutex::new(None);
+    let mut shared = SHARED.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((created, client)) = shared.as_ref() {
+        if created.elapsed() < HTTP_CLIENT_LIFETIME {
+            return Ok(client.clone());
+        }
+    }
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(30))
         .build()
-        .map_err(|e| format!("HTTP-Client: {e}"))
+        .map_err(|e| format!("HTTP-Client: {e}"))?;
+    *shared = Some((Instant::now(), client.clone()));
+    Ok(client)
 }
 
 fn github_api_base(host: &str) -> String {

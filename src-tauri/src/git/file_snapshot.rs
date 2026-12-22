@@ -145,31 +145,45 @@ fn worktree_entry(
 /// restore sources and the complete selected worktree target, including link
 /// targets and exact paths. Callers hold the repository mutation mutex.
 pub(crate) fn fingerprint(repo: &PathBuf, file: &str) -> Result<String, String> {
-    let guard = WorktreePathGuard::new(repo)?;
+    guarded_fingerprint(&WorktreePathGuard::new(repo)?, repo, file)
+}
+
+pub(super) fn guarded_fingerprint(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<String, String> {
     let path = guard.path(file)?;
     let mut hash = Sha256::new();
     frame(&mut hash, b"l8git-file-snapshot-v1");
     frame(&mut hash, file.as_bytes());
     // Including nonignored untracked paths detects changes to ignore rules
     // that would change the set of files removed by Git clean.
-    let index = run_git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "ls-files",
-            "-v",
-            "--stage",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            file,
-        ],
-    )?;
-    frame(&mut hash, index.as_bytes());
-    frame(&mut hash, source_entry(repo, file)?.as_bytes());
+    let (index, source) = std::thread::scope(|scope| {
+        let source = scope.spawn(|| source_entry(repo, file));
+        let index = run_git(
+            repo,
+            &[
+                "--literal-pathspecs",
+                "ls-files",
+                "-v",
+                "--stage",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                file,
+            ],
+        );
+        (index, source.join())
+    });
+    frame(&mut hash, index?.as_bytes());
+    frame(
+        &mut hash,
+        source.map_err(|_| "source entry thread panicked")??.as_bytes(),
+    );
     let root = path.parent().ok_or_else(|| changed(file))?;
-    worktree_entry(&mut hash, &guard, root, &path, file)?;
+    worktree_entry(&mut hash, guard, root, &path, file)?;
     Ok(format!("sha256-v1:{}", crate::hex(&hash.finalize())))
 }
 

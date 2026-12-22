@@ -71,6 +71,12 @@ fn follow_cache() -> &'static std::sync::Mutex<Vec<(String, FollowWindow)>> {
     CACHE.get_or_init(Default::default)
 }
 
+pub(super) fn release_history_cache(repo: &str) {
+    if let Ok(mut cache) = follow_cache().lock() {
+        cache.retain(|(key, _)| key.split('\0').next() != Some(repo));
+    }
+}
+
 fn follow_state(repo: &PathBuf) -> Option<String> {
     let refs = run_git(repo, &["show-ref", "--head"]).ok()?;
     let config = run_git(repo, &["config", "--null", "--list"]).ok()?;
@@ -161,6 +167,8 @@ pub async fn repo_history_page(path: String, filter: HistoryFilter, skip: usize,
         if follow { args.extend(["--follow".into(), "--name-status".into()]); }
         args.push("--".into());
         if !filter.file.is_empty() { args.push(filter.file.clone()); }
+        let tag_repo = repo.clone();
+        let tags = std::thread::spawn(move || tags_by_target(&tag_repo));
         let mut entries: Vec<HistoryEntry> = if follow {
             // Relative dates ("2 weeks ago") move with the clock, so only absolute day bounds are cached.
             let cacheable = [&filter.since, &filter.until].iter().all(|v| v.trim().is_empty() || is_date_only(v.trim()));
@@ -169,7 +177,7 @@ pub async fn repo_history_page(path: String, filter: HistoryFilter, skip: usize,
             let raw = run_git(&repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
             parse_commit_log(&raw)?.into_iter().map(|commit| HistoryEntry { commit, path: None, previous_path: None }).collect()
         };
-        let tags = tags_by_target(&repo);
+        let tags = tags.join().map_err(|_| "tag thread panicked")?;
         for entry in &mut entries { apply_tags(std::slice::from_mut(&mut entry.commit), &tags); }
         Ok(entries)
     }).await
@@ -263,6 +271,8 @@ mod tests {
         assert_eq!(tagged[0].commit.tags, ["v1"]);
         assert_eq!(subjects(repo_history_page(path.clone(), file.clone(), 2, 2).await.unwrap()), ["new2", "new1"]);
         assert_eq!(fetches().len(), 5);
+        release_history_cache("another repo");
+        assert!(follow_cache().lock().unwrap().iter().any(|(key, _)| key.starts_with(&path)));
 
         // Another filter or branch is isolated: refs resolve to hashes inside the cache key.
         let grep = HistoryFilter { query: "new1".into(), ..file.clone() };
@@ -299,6 +309,8 @@ mod tests {
         assert!(deep.is_empty());
         assert_eq!(fetches().last(), Some(&(FOLLOW_CACHE_MAX_WINDOW + 2)));
         assert!(follow_cache().lock().unwrap().len() <= FOLLOW_CACHE_SLOTS);
+        release_history_cache(&path);
+        assert!(!follow_cache().lock().unwrap().iter().any(|(key, _)| key.split('\0').next() == Some(path.as_str())));
         let _ = std::fs::remove_dir_all(&repo);
     }
 }

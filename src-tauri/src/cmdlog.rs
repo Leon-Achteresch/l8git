@@ -8,6 +8,7 @@ use serde::Serialize;
 pub const MAX_ENTRIES: usize = 500;
 const EVENT_NAME: &str = "git-command";
 const MASK: &str = "***";
+const MAX_ENTRY_ARG_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +60,30 @@ pub(crate) fn mask_arg(arg: &str) -> String {
         };
     }
     mask_url(arg)
+}
+
+fn logged_args<S: AsRef<str>>(args: &[S]) -> Vec<String> {
+    let mut logged = Vec::with_capacity(args.len().min(64));
+    let mut remaining = MAX_ENTRY_ARG_BYTES;
+    for (index, arg) in args.iter().enumerate() {
+        let mut arg = mask_arg(arg.as_ref());
+        if arg.len() > remaining {
+            let mut end = remaining;
+            while !arg.is_char_boundary(end) {
+                end -= 1;
+            }
+            arg.truncate(end);
+            arg.push('…');
+            logged.push(arg);
+            if index + 1 < args.len() {
+                logged.push(format!("… (+{})", args.len() - index - 1));
+            }
+            break;
+        }
+        remaining -= arg.len();
+        logged.push(arg);
+    }
+    logged
 }
 
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -116,7 +141,7 @@ pub(crate) struct CommandSpan {
 pub(crate) fn start<S: AsRef<str>>(repo_path: &str, args: &[S]) -> CommandSpan {
     CommandSpan {
         repo_path: repo_path.to_string(),
-        args: args.iter().map(|a| mask_arg(a.as_ref())).collect(),
+        args: logged_args(args),
         started_at: iso_now(),
         started: Instant::now(),
     }
@@ -190,6 +215,21 @@ mod tests {
             mask_arg("http.extraheader=Authorization: Basic aGVsbG8="),
             "http.extraheader=***"
         );
+    }
+
+    #[test]
+    fn huge_argument_lists_are_shortened_without_leaking_credentials() {
+        let files: Vec<String> = (0..5000).map(|index| format!("src/some/long/path/{index}.txt")).collect();
+        let logged = logged_args(&files);
+        assert!(logged.iter().map(String::len).sum::<usize>() < MAX_ENTRY_ARG_BYTES + 64);
+        assert_eq!(logged[0], files[0]);
+        assert!(logged.last().unwrap().starts_with("… (+"));
+        let url = format!("https://user:secret@example.com/{}", "ä".repeat(MAX_ENTRY_ARG_BYTES));
+        let logged = logged_args(&["clone", &url]);
+        assert!(logged[1].starts_with("https://***@example.com/"));
+        assert!(!logged[1].contains("secret"));
+        let long_secret = format!("https://user:{}@example.com/x.git", "s".repeat(MAX_ENTRY_ARG_BYTES));
+        assert!(!logged_args(&["clone", &long_secret])[1].contains("sss"));
     }
 
     #[test]

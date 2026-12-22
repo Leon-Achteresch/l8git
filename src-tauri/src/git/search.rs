@@ -1,4 +1,4 @@
-use super::tags::{tag_map_from_refs, tag_refs_with};
+use super::tags::tags_by_target_with;
 use super::{
     git_command, run_git_command, spawn_git, CommitFields, CommitSearchResult,
     COMMIT_PRETTY_FORMAT, COMMIT_TEXT_ENCODING,
@@ -83,6 +83,14 @@ fn prune_scans(scans: &mut Scans) {
         };
         scans.remove(&oldest);
     }
+}
+
+pub(super) fn release_search_cache(repo: &str) {
+    let prefix = format!("{repo}|");
+    let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+    let mut results = results().lock().unwrap_or_else(|e| e.into_inner());
+    scans.retain(|key, _| !key.starts_with(&prefix));
+    results.retain(|key, _| !key.starts_with(&prefix));
 }
 
 fn release_caches_when_idle() {
@@ -211,7 +219,7 @@ pub async fn repo_search_commits(
                 }
             }
         }
-        let tag_map = tag_map_from_refs(&tag_refs_with(&repo, search_git_command()));
+        let tag_map = tags_by_target_with(&repo, search_git_command());
         let max_count = scan.map(|n| format!("--max-count={n}"));
         let mut search_args = vec!["log", "-z", "--no-show-signature", "--no-notes"];
         if let Some(ref max) = max_count {

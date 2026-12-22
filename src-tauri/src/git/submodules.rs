@@ -421,42 +421,54 @@ fn get_submodule_extra(sub_dir: &PathBuf) -> Result<Option<SubmoduleExtra>, Stri
     if !submodule_is_initialized(sub_dir)? {
         return Ok(None);
     }
-    let head = resolve_git_commit(sub_dir, "HEAD")?;
-    let is_detached = run_git(sub_dir, &["symbolic-ref", "--quiet", "HEAD"]).is_err();
-    let upstream = resolve_git_commit(sub_dir, "@{u}").ok();
-    let remote_commit = upstream
-        .as_ref()
-        .map(|hash| hash[..hash.len().min(7)].into());
-    let behind_count = upstream
-        .map(|upstream| {
-            run_git(
-                sub_dir,
-                &["rev-list", "--count", &format!("{head}..{upstream}")],
-            )?
-            .trim()
-            .parse::<i32>()
-            .map_err(|_| "Invalid submodule upstream count".to_string())
-        })
-        .transpose()?;
-    let status = run_git(
-        sub_dir,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
-    )?;
-    let mut records = status.split_terminator('\0');
+    let (status, description) = std::thread::scope(|scope| {
+        let description = scope.spawn(|| run_git(sub_dir, &["describe", "--all", "--always", "HEAD"]));
+        let status = run_git(
+            sub_dir,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--ahead-behind",
+                "--untracked-files=normal",
+            ],
+        );
+        (status, description.join())
+    });
+    let status = status?;
+    let mut head = String::new();
+    let mut is_detached = false;
+    let mut behind_count = None;
     let mut local_changes = 0u32;
+    let mut records = status.split_terminator('\0');
     while let Some(record) = records.next() {
-        if record.len() < 4 {
-            return Err("Invalid submodule status record".into());
-        }
-        local_changes = local_changes.saturating_add(1);
-        if record.as_bytes()[..2]
-            .iter()
-            .any(|status| matches!(status, b'R' | b'C'))
-        {
-            records.next().ok_or("Missing submodule rename source")?;
+        let Some(header) = record.strip_prefix("# ") else {
+            local_changes = local_changes.saturating_add(1);
+            if record.starts_with("2 ") {
+                records.next().ok_or("Missing submodule rename source")?;
+            }
+            continue;
+        };
+        match header.split_once(' ') {
+            Some(("branch.oid", oid)) => head = oid.into(),
+            Some(("branch.head", name)) => is_detached = name == "(detached)",
+            Some(("branch.ab", counts)) => {
+                let behind = counts.split_once(" -").and_then(|(_, behind)| behind.parse::<i32>().ok());
+                behind_count = Some(behind.ok_or("Invalid submodule upstream count")?);
+            }
+            _ => {}
         }
     }
-    let description = run_git(sub_dir, &["describe", "--all", "--always", &head])
+    if head.is_empty() || head.starts_with('(') {
+        head = resolve_git_commit(sub_dir, "HEAD")?;
+    }
+    let remote_commit = behind_count
+        .and_then(|_| resolve_git_commit(sub_dir, "@{u}").ok())
+        .map(|hash| hash[..hash.len().min(7)].into());
+    let description = description
+        .map_err(|_| "submodule describe thread panicked")?
         .ok()
         .map(|description| description.trim().into());
     Ok(Some(SubmoduleExtra {
@@ -467,6 +479,40 @@ fn get_submodule_extra(sub_dir: &PathBuf) -> Result<Option<SubmoduleExtra>, Stri
         local_changes,
         description,
     }))
+}
+
+const SUBMODULE_WORKERS: usize = 4;
+
+fn submodule_extras(
+    registry: &SubmoduleRegistry,
+    paths: &[&String],
+) -> Vec<Result<Option<SubmoduleExtra>, String>> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::OnceLock<_>> = paths.iter().map(|_| Default::default()).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..SUBMODULE_WORKERS.min(paths.len()) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(path) = paths.get(index) else {
+                        break;
+                    };
+                    let extra = registry.guard.regular_file(path).and_then(|sub_dir| {
+                        if registry.gitlinks.contains_key(*path) {
+                            get_submodule_extra(&sub_dir)
+                        } else {
+                            Ok(None)
+                        }
+                    });
+                    let _ = slots[index].set(extra);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.into_inner().expect("every submodule was read"))
+        .collect()
 }
 
 #[tauri::command]
@@ -482,15 +528,10 @@ pub async fn list_submodules(path: String) -> Result<Vec<SubmoduleEntry>, String
         paths.sort();
         paths.dedup();
         let mut entries = Vec::new();
-        for path in paths {
+        for (path, extra) in paths.iter().copied().zip(submodule_extras(&registry, &paths)) {
             let definition = registry.definitions.get(path);
             let gitlink = registry.gitlinks.get(path);
-            let sub_dir = registry.guard.regular_file(path)?;
-            let extra = if gitlink.is_some() {
-                get_submodule_extra(&sub_dir)?
-            } else {
-                None
-            };
+            let extra = extra?;
             let commit = gitlink
                 .map(|gitlink| gitlink.commit.clone())
                 .unwrap_or_default();

@@ -9,6 +9,7 @@ use tauri::ipc::{Channel, Response};
 
 use super::da_filter::DaFilter;
 use super::shell_init;
+use crate::ordered_writer::OrderedWriter;
 
 const FLUSH_COALESCE: Duration = Duration::from_millis(4);
 const READ_BUF: usize = 16 * 1024;
@@ -16,12 +17,14 @@ const MAX_PENDING: usize = 4 * 1024 * 1024;
 const OVERFLOW_NOTICE: &[u8] =
     b"\x1bc\x1b[2m[l8git: dropped output due to backpressure]\x1b[0m\r\n";
 
+type PtyWriter = Arc<OrderedWriter<Box<dyn Write + Send>>>;
+
 pub struct Session {
     #[cfg(windows)]
     _job: Option<super::job::PtyJob>,
     pub shell_pid: u32,
     pub killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    pub writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    pub writer: PtyWriter,
     pub master: Mutex<Box<dyn MasterPty + Send>>,
 }
 
@@ -93,9 +96,7 @@ pub fn spawn(
     let mut guard = ChildKillGuard::new(child.clone_killer());
     let killer = child.clone_killer();
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
-        pair.master.take_writer().map_err(|e| e.to_string())?,
-    ));
+    let writer: PtyWriter = OrderedWriter::new(pair.master.take_writer().map_err(|e| e.to_string())?);
     guard.disarm();
 
     let shell_pid = child.process_id().unwrap_or(0);
@@ -148,9 +149,7 @@ pub fn spawn(
                         }
                         filtered.clear();
                         da_filter.process(&buf[..n], &mut filtered, |reply| {
-                            if let Ok(mut w) = writer_for_da.lock() {
-                                let _ = w.write_all(reply);
-                            }
+                            let _ = writer_for_da.push(reply.to_vec());
                         });
                         if filtered.is_empty() {
                             continue;
@@ -276,8 +275,7 @@ mod tests {
         drop(pair.slave);
 
         let killer = child.clone_killer();
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+        let writer: PtyWriter = OrderedWriter::new(pair.master.take_writer().expect("writer"));
 
         let session = Arc::new(Session {
             shell_pid: child.process_id().unwrap_or(0),
@@ -324,8 +322,7 @@ mod tests {
         let _ = child.wait();
 
         let killer = child.clone_killer();
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+        let writer: PtyWriter = OrderedWriter::new(pair.master.take_writer().expect("writer"));
 
         let session = Arc::new(Session {
             shell_pid: 0,
