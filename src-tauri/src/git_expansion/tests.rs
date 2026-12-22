@@ -995,3 +995,72 @@ async fn evidence_run_rejects_stale_content_or_missing_confirmation_before_execu
     );
     worktree.close().unwrap();
 }
+
+#[test]
+fn ignore_revisions_resolve_in_one_batch_and_keep_single_lookup_errors() {
+    let fixture = Fixture::new();
+    let first = pinned(&fixture.root, "HEAD").unwrap();
+    fixture.write("f.txt", "one\n two\nthree\n");
+    let second = fixture.commit("format line");
+    git(&fixture.root, &["tag", "-a", "-m", "annotated", "v1", &first]).unwrap();
+    let revisions = ["v1", &second[..12], "HEAD~1"];
+    let expected = vec![first.clone(), second.clone(), first];
+    assert_eq!(pinned_batch(&fixture.root, &revisions), Some(expected.clone()));
+    assert_eq!(pinned_all(&fixture.root, &revisions).unwrap(), expected);
+    for bad in ["missing-ref", "--all", "HEAD:f.txt", "a b"] {
+        assert_eq!(pinned_batch(&fixture.root, &["HEAD", bad]), None);
+        assert_eq!(
+            pinned_all(&fixture.root, &["HEAD", bad]).unwrap_err(),
+            pinned(&fixture.root, bad).unwrap_err()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_inspection_never_runs_configured_filters() {
+    let fixture = Fixture::new();
+    fixture.write(".gitattributes", "f.txt filter=external merge=external\n");
+    let base = fixture.commit("filtered file");
+    fixture.write("f.txt", "one\nchanged\nthree\n");
+    let head = fixture.commit("change filtered file");
+    let marker = fixture.root.join("must-not-exist");
+    let command = format!("touch '{}'; cat", marker.display());
+    for key in ["filter.external.clean", "filter.external.smudge", "merge.external.driver"] {
+        run_git(&fixture.root, &["config", key, &command]).unwrap();
+    }
+    fixture.write("f.txt", "one\nchanged again\nthree\n");
+    let heads = [base.clone(), head.clone(), "main".to_string()];
+    let radar = overlap(&fixture.root, &base, &heads).unwrap();
+    assert_eq!(radar["branches"][0]["files"], json!([]));
+    assert_eq!(radar["branches"][1]["revision"], head);
+    assert_eq!(radar["branches"][2]["revision"], "main");
+    assert_eq!(radar["branches"][2]["files"], json!(["f.txt"]));
+    let worktrees = worktree_overlap(&fixture.root, &base).unwrap();
+    assert_eq!(worktrees["worktrees"][0]["pendingFiles"], json!(["f.txt"]));
+    let status = housekeeping(&fixture.root).unwrap();
+    assert_eq!(status["worktrees"][0]["head"], head);
+    historical_bytes(&fixture.root, &head, "f.txt").unwrap().unwrap();
+    capture(&fixture.root, "filtered".into(), &head).unwrap();
+    assert!(!marker.exists());
+    let missing = [base.clone(), "missing-b".into(), "missing-a".into()];
+    assert_eq!(
+        overlap(&fixture.root, &base, &missing).unwrap_err(),
+        pinned(&fixture.root, "missing-b").unwrap_err()
+    );
+}
+
+#[test]
+fn snapshot_list_reads_summaries_without_contents() {
+    let fixture = Fixture::new();
+    let head = pinned(&fixture.root, "HEAD").unwrap();
+    fixture.write("new.bin", &"x".repeat(100_000));
+    let captured = capture(&fixture.root, "work".into(), &head).unwrap();
+    let listed = list_snapshots(&fixture.root).unwrap();
+    assert_eq!(listed["snapshots"], json!([captured]));
+    let path = record_path(&fixture.root, "snapshots", captured["id"].as_str().unwrap()).unwrap();
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("contents");
+    fs::write(&path, record.to_string()).unwrap();
+    assert!(list_snapshots(&fixture.root).unwrap_err().contains("contents"));
+}
