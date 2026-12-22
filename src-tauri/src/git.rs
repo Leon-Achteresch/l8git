@@ -396,5 +396,6 @@ mod notes;
 pub use notes::*;
 mod blame;
 pub use blame::*;
+mod commit_scan;
 mod stats;
 pub use stats::*;
