@@ -153,6 +153,25 @@ test('branch folders far below the view stay unrendered until they are scrolled 
   expect(errors).toEqual([]);
 });
 
+test('branch folders render and filter cleanly at 90% UI scale', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('l8git-workspace-prefs', JSON.stringify({ state: { uiScale: 0.9 }, version: 0 })),
+  );
+  await openApp(page);
+  const sidebar = page.getByTestId('repository-sidebar');
+  const folder = sidebar.getByRole('button', { name: /^chore\s*50$/ });
+  const first = sidebar.locator('[data-branch-name="chore/topic-0002"]');
+  await folder.focus();
+  await expect(first).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+
+  const filter = sidebar.getByRole('searchbox');
+  await filter.fill('chore/');
+  await expect(first).toBeVisible();
+  expect(await sidebar.locator('[data-branch-name^="chore/"]').count()).toBeGreaterThan(0);
+});
+
 test('commit details fill the panel beside the history and follow a resized window', async ({ page }) => {
   await page.goto('/?scene=performance-inspect&lang=en');
   await page.locator('[data-commit-hash]').first().click();

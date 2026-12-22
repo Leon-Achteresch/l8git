@@ -289,6 +289,7 @@ function mergeText(previous: string, incoming: string, isDelta: boolean): string
   if (!incoming) return previous;
   if (!previous) return incoming;
   if (isDelta) return `${previous}${incoming}`;
+  if (previous.endsWith(incoming)) return previous;
   if (incoming.startsWith(previous)) return incoming;
   return `${previous}${incoming}`;
 }
@@ -337,7 +338,11 @@ function applyTextDelta(conversation: AgentConversation, event: UnknownRecord): 
     }
     return replaceItem(turn, {
       ...open,
-      text: mergeText(stringValue(open.text), text, typeof event.timestamp_ms === "number"),
+      text: mergeText(
+        stringValue(open.text),
+        text,
+        typeof event.timestamp_ms === "number" && !event.model_call_id,
+      ),
     });
   });
 }

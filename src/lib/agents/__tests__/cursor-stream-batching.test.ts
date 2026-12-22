@@ -111,13 +111,26 @@ describe("cursor stream batching", () => {
     expect(activeItems()).toMatchObject([{ type: "agentMessage", text: "baaa  1000" }]);
   });
 
-  it("preserves repeated identical timed deltas and untimed suffix deltas", () => {
+  it("preserves repeated identical timed deltas and deduplicates pre-tool model_call_id copies", () => {
     const delta = (text: string, timestamp_ms: number) => ({ ...assistant(text), timestamp_ms });
-    handlers.onEvent(delta("ha", 1));
-    handlers.onEvent(delta("ha", 2));
-    handlers.onEvent(assistant("a"));
+    handlers.onEvent(delta("I will ", 1));
+    handlers.onEvent(delta("read the file now.", 2));
+    handlers.onEvent({ ...assistant("I will read the file now."), timestamp_ms: 3, model_call_id: "mc-1" });
+    handlers.onEvent({
+      type: "tool_call",
+      subtype: "started",
+      call_id: "c2",
+      tool_call: { readToolCall: { args: { path: "b.ts" } } },
+    });
+    handlers.onEvent(delta("ha", 4));
+    handlers.onEvent(delta("ha", 5));
+    handlers.onEvent(delta("a", 6));
     vi.advanceTimersByTime(100);
 
-    expect(activeItems()).toMatchObject([{ type: "agentMessage", text: "hahaa" }]);
+    expect(activeItems().map((item) => item.text ?? "tool")).toEqual([
+      "I will read the file now.",
+      "tool",
+      "hahaa",
+    ]);
   });
 });

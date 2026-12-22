@@ -233,7 +233,7 @@ export function ChunkedList<T = never>({
     if (armed) return;
     const timer = setInterval(() => {
       const section = listRef.current?.closest('[data-slot="accordion-content"]');
-      if (!section || section.clientHeight >= section.scrollHeight) setArmed(true);
+      if (!section || section.scrollHeight - section.clientHeight <= 4) setArmed(true);
     }, 100);
     return () => clearInterval(timer);
   }, [armed]);

@@ -123,7 +123,7 @@ export const ContributionSkyline = memo(function ContributionSkyline({
   days: ContributionDay[];
   label: (d: ContributionDay) => string;
 }) {
-  const [hovered, setHovered] = useState<ContributionDay | null>(null);
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   const model = useMemo(() => {
     const CS = 11;
@@ -151,6 +151,7 @@ export const ContributionSkyline = memo(function ContributionSkyline({
       levels: { level: number; side: string; front: string; top: string }[];
     }[] = [];
     const hitBoxes: { day: ContributionDay; x0: number; x1: number; y0: number; y1: number }[] = [];
+    const byDate = new Map<string, ContributionDay>();
 
     for (let y = 0; y < 7; y++) {
       let empty = "";
@@ -178,29 +179,32 @@ export const ContributionSkyline = memo(function ContributionSkyline({
           bucket.top += top;
         }
         hitBoxes.push({ day, x0: X, x1: X + BW + dx, y0: t - dy, y1: Y });
+        byDate.set(day.date, day);
       }
       const levels = byLevel
         .map((bucket, idx) => ({ level: idx + 1, ...bucket }))
         .filter((bucket) => bucket.top.length > 0);
       if (empty || levels.length > 0) rows.push({ y, empty, levels });
     }
-    return { rows, hitBoxes, w: weeks.length * CS + 7 * DX + 4, h: MAXH + 8 + 7 * DY + 2 };
+    return { rows, hitBoxes, byDate, w: weeks.length * CS + 7 * DX + 4, h: MAXH + 8 + 7 * DY + 2 };
   }, [days]);
+
+  const hovered = hoveredDate ? model.byDate.get(hoveredDate) ?? null : null;
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const vx = ((e.clientX - rect.left) / rect.width) * model.w;
     const vy = ((e.clientY - rect.top) / rect.height) * model.h;
-    let found: ContributionDay | null = null;
+    let found: string | null = null;
     for (let i = model.hitBoxes.length - 1; i >= 0; i--) {
       const b = model.hitBoxes[i];
       if (vx >= b.x0 && vx <= b.x1 && vy >= b.y0 && vy <= b.y1) {
-        found = b.day;
+        found = b.day.date;
         break;
       }
     }
-    setHovered((prev) => (prev?.date === found?.date ? prev : found));
+    setHoveredDate((prev) => (prev === found ? prev : found));
   };
 
   return (
@@ -210,7 +214,7 @@ export const ContributionSkyline = memo(function ContributionSkyline({
       role="img"
       shapeRendering="geometricPrecision"
       onPointerMove={onPointerMove}
-      onPointerLeave={() => setHovered(null)}
+      onPointerLeave={() => setHoveredDate(null)}
     >
       {hovered && <title>{label(hovered)}</title>}
       {model.rows.map((row) => (

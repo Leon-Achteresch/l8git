@@ -24,7 +24,7 @@ import { ContributionSkyline } from "./hub-viz";
 const REPO_PAIR_REM = 5.25;
 
 const prKey = (p: HubPr) => p.id;
-const renderPrRow = (p: HubPr) => <PrRow pr={p} showRepo />;
+const renderPrRow = (p: HubPr) => <PrRow key={p.id} pr={p} showRepo />;
 
 function PrList({ q }: { q: HubQuery<HubPr[]> }) {
   const { t } = useTranslation();
@@ -198,7 +198,7 @@ export function ReposView({ account, starred }: { account: HubAccount; starred?:
   const pairKey = useCallback((pair: HubRepo[]) => pair[0].fullName, []);
   const renderPair = useCallback(
     (pair: HubRepo[]) => (
-      <div className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
+      <div key={pair[0].fullName} className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
         {pair.map((r) => (
           <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
         ))}
