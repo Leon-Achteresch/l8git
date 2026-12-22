@@ -1440,17 +1440,17 @@ async fn repo_blame_maps_every_line_to_its_introducing_commit() {
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0].line_no, 1);
     assert_eq!(entries[0].content, "alpha");
-    assert_eq!(entries[0].commit_hash, first);
-    assert_eq!(entries[0].author, "Test User");
-    assert_eq!(entries[0].summary, "first commit");
-    assert_eq!(entries[0].short_hash, first[..8]);
+    assert_eq!(*entries[0].commit_hash, first);
+    assert_eq!(&*entries[0].author, "Test User");
+    assert_eq!(&*entries[0].summary, "first commit");
+    assert_eq!(*entries[0].short_hash, first[..8]);
     assert!(entries[0].timestamp > 0);
     assert!(entries[0].previous.is_none());
 
     assert_eq!(entries[2].line_no, 3);
     assert_eq!(entries[2].content, "gamma");
-    assert_eq!(entries[2].commit_hash, second);
-    assert_eq!(entries[2].author, "Second Author");
+    assert_eq!(*entries[2].commit_hash, second);
+    assert_eq!(&*entries[2].author, "Second Author");
     let previous = entries[2].previous.as_ref().unwrap();
     assert_eq!(previous.commit, first);
     assert_eq!(previous.file, "f.txt");
@@ -1474,7 +1474,7 @@ async fn blame_predecessor_opens_the_git_reported_renamed_path_from_local_object
     let head = repo.head();
     let status = repo.porcelain();
     let entries = git::repo_blame(repo.s(), new_path.into(), None).await.unwrap();
-    assert_eq!(entries[0].commit_hash, changed);
+    assert_eq!(*entries[0].commit_hash, changed);
     assert_eq!(entries[0].content, "new_value");
     let previous = entries[0].previous.as_ref().unwrap();
     assert_eq!(previous.file, old_path);
