@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StateStorage } from "zustand/middleware";
 
 import { platform, setPlatform, type PlatformIpc } from "@/lib/platform";
-import { flushKvWrites, hydrateKv, kvGet, kvRemove, kvSet, kvSetOrThrow, platformStorage, resetKvCache } from "@/lib/platform/kv";
+import { flushKvWrites, hydrateKv, kvGet, kvRelease, kvRemove, kvSet, kvSetOrThrow, platformStorage, resetKvCache } from "@/lib/platform/kv";
 
 const backing = new Map<string, string>();
 let quotaExceeded = false;
@@ -77,6 +77,22 @@ describe("kvSetOrThrow", () => {
     expect(degraded).toBe(true);
     expect(backing.get("transcripts")).toBe("three+four");
     expect(kvGet("transcripts")).toBe("three+four");
+  });
+});
+
+describe("kvRelease", () => {
+  it("drops a stored value from memory and reads it again on demand", () => {
+    kvSet("k", "v");
+    backing.set("k", "external");
+    kvRelease("k");
+    expect(kvGet("k")).toBe("external");
+  });
+
+  it("keeps the only copy of a value the store rejected", () => {
+    quotaExceeded = true;
+    kvSet("k", "v");
+    kvRelease("k");
+    expect(kvGet("k")).toBe("v");
   });
 });
 

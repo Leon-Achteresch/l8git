@@ -4,6 +4,7 @@ import { installTestPlatform } from "@/lib/agents/__tests__/platform-harness";
 import { chatStoreFor } from "@/lib/agents/active-chat-store";
 import type { AgentChatState } from "@/lib/agents/chat-store";
 import { useAgentProviderStore } from "@/lib/agents/provider-store";
+import { AGENT_SESSION_CATALOG_KEY } from "@/lib/agents/storage-keys";
 import {
   activeTurnIds,
   armTurnAttention,
@@ -45,6 +46,7 @@ describe("turn attention sink", () => {
   const codexStore = chatStoreFor("codex");
   let sink: { [K in keyof TurnAttentionSink]: ReturnType<typeof vi.fn> };
   let disarm: () => void;
+  let storage: Map<string, string>;
 
   function conversations(activeTurnId: string | null): AgentChatState["conversations"] {
     return {
@@ -58,7 +60,8 @@ describe("turn attention sink", () => {
   }
 
   beforeEach(() => {
-    installTestPlatform();
+    const harness = installTestPlatform();
+    storage = harness.storage;
     useAgentProviderStore.setState({ provider: "codex" });
     codexStore.setState({ conversations: {}, threadsByPath: {}, visibleThreadId: null });
     sink = {
@@ -94,6 +97,19 @@ describe("turn attention sink", () => {
     finishATurn();
     expect(sink.notify).not.toHaveBeenCalled();
     expect(sink.requestAttention).not.toHaveBeenCalled();
+  });
+
+  it("reads the session catalog only when a turn finished", () => {
+    const getItem = vi.spyOn(storage, "get");
+    const catalogReads = () => getItem.mock.calls.filter(([key]) => key === AGENT_SESSION_CATALOG_KEY).length;
+    codexStore.setState({ conversations: conversations("turn-1") });
+    for (let index = 0; index < 20; index += 1) {
+      codexStore.setState({ conversations: conversations("turn-1") });
+    }
+    expect(catalogReads()).toBe(0);
+    codexStore.setState({ conversations: conversations(null) });
+    expect(catalogReads()).toBe(1);
+    expect(sink.notify).toHaveBeenCalledTimes(1);
   });
 
   it("stops notifying once disarmed", () => {

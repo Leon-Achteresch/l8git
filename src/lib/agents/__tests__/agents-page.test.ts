@@ -94,6 +94,27 @@ describe("threadRowStatus", () => {
 });
 
 describe("transcriptEntries", () => {
+  it("reuses the entries of unchanged items while a message streams", () => {
+    const question = { id: "i0", type: "userMessage", content: "hi" };
+    const thinking = { id: "i1", type: "reasoning", summary: ["a"], content: [] };
+    const failed: AgentTurn = { id: "turn-0", status: "failed", items: [], error: "boom" };
+    const streaming = (text: string): AgentTurn => ({
+      id: "turn-1",
+      status: "inProgress",
+      items: [question, thinking, { id: "i2", type: "agentMessage", text }],
+    });
+    const before = transcriptEntries([failed, streaming("a")]);
+    const after = transcriptEntries([failed, streaming("ab")]);
+    expect(after.slice(0, 3).every((entry, index) => entry === before[index])).toBe(true);
+    expect(after[3]).toEqual({ kind: "agent", key: "turn-1:i2", text: "ab" });
+  });
+
+  it("completes reasoning when only the turn status changes", () => {
+    const items = [{ id: "i1", type: "reasoning", summary: ["a"], content: [] }];
+    expect(transcriptEntries([{ id: "t", status: "inProgress", items }])[0]).toMatchObject({ completed: false });
+    expect(transcriptEntries([{ id: "t", status: "completed", items }])[0]).toMatchObject({ completed: true });
+  });
+
   it("renders messages, reasoning, plans and tool calls from real turn items", () => {
     const turns: AgentTurn[] = [
       {

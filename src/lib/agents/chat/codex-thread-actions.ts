@@ -12,7 +12,7 @@ import {
   threadSummary,
 } from "@/lib/agents/chat/codex-normalize";
 import { attachListeners } from "@/lib/agents/chat/codex-events";
-import { CODEX_THREAD_LIST_PAGES } from "@/lib/agents/chat/codex-state";
+import { CODEX_THREAD_LIST_PAGES, codexConversationCache } from "@/lib/agents/chat/codex-state";
 
 export const codexThreadActions = (
   set: StoreApi<AgentChatState>["setState"],
@@ -147,7 +147,7 @@ export const codexThreadActions = (
         const summary = threadSummary(runtime.thread);
         codexSessionManager.setVisibleThread(conversation.threadId);
         set((current) => ({
-          conversations: { ...current.conversations, [conversation.threadId]: conversation },
+          conversations: codexConversationCache.put(current, conversation),
           visibleThreadId: conversation.threadId,
           activeThreadByPath: { ...current.activeThreadByPath, [path]: conversation.threadId },
           threadsByPath: {
@@ -174,30 +174,28 @@ export const codexThreadActions = (
             ? {}
             : { activeThreadByPath: { ...state.activeThreadByPath, [path]: threadId } }),
         }));
+        codexConversationCache.touch(threadId);
         const existingConversation = get().conversations[threadId];
         if (existingConversation && !existingConversation.error) return;
         set((state) => ({
-          conversations: {
-            ...state.conversations,
-            [threadId]: {
-              threadId,
-              path,
-              title:
-                state.threadsByPath[path]?.find((thread) => thread.id === threadId)?.title ??
-                i18n.t("agentChat.conversation"),
-              model: state.model ?? "",
-              reasoningEffort: state.reasoningEffort,
-              serviceTier: state.serviceTier,
-              personality: state.personality,
-              collaborationMode: state.collaborationMode,
-              approvalPolicy: state.approvalPolicy,
-              sandboxMode: state.sandboxMode,
-              turns: [],
-              activeTurnId: null,
-              loading: true,
-              error: null,
-            },
-          },
+          conversations: codexConversationCache.put(state, {
+            threadId,
+            path,
+            title:
+              state.threadsByPath[path]?.find((thread) => thread.id === threadId)?.title ??
+              i18n.t("agentChat.conversation"),
+            model: state.model ?? "",
+            reasoningEffort: state.reasoningEffort,
+            serviceTier: state.serviceTier,
+            personality: state.personality,
+            collaborationMode: state.collaborationMode,
+            approvalPolicy: state.approvalPolicy,
+            sandboxMode: state.sandboxMode,
+            turns: [],
+            activeTurnId: null,
+            loading: true,
+            error: null,
+          }),
         }));
         try {
           const { client, runtime } = await codexSessionManager.threadClient(threadId, path);

@@ -119,6 +119,10 @@ export function kvRemove(key: string): void {
   }
 }
 
+export function kvRelease(key: string): void {
+  if (hasPlatform() && !pendingWrites.has(key) && !writeFailures.has(key)) cache.delete(key);
+}
+
 export async function hydrateKv(keys: readonly string[]): Promise<void> {
   const store = storage();
   if (!store) return;
