@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toastError } from "@/lib/error-toast";
-import { downloadGithubFile } from "@/lib/github-expansion/api";
 import type { CiJob } from "@/lib/github-expansion/ci";
 import { errorLines, parseLog, searchLog, snippet } from "@/lib/github-ci-ui/logs";
 import type { GithubTarget } from "@/lib/github-ui/target";
@@ -12,7 +11,7 @@ import { ChevronDown, ChevronUp, Copy, Download, FileArchive, Loader2, TriangleA
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ErrorNote, ExtLink, formatBytes, Muted, saveBytes, StatusIcon, textBase64, type RunX } from "./ci-shared";
+import { ErrorNote, ExtLink, formatBytes, Muted, saveBytes, saveGithubFile, StatusIcon, textBase64, type RunX } from "./ci-shared";
 import type { LogCache } from "./github-ci-extensions";
 
 const WINDOW = 1000;
@@ -38,8 +37,8 @@ export function CiLogs({ target, run, jobs, job, onJob, cache }: { target: Githu
   async function saveRunZip() {
     setZipBusy(true);
     try {
-      const d = await downloadGithubFile(target.account, target.fullName, "run_logs", run.id);
-      if (await saveBytes(d.file_name || `run-${run.id}-logs.zip`, d.base64, d.content_type)) toast.success(t("ghci.saved", { size: formatBytes(d.size) }));
+      const size = await saveGithubFile(target, "run_logs", run.id, `run-${run.id}-logs.zip`);
+      if (size !== null) toast.success(t("ghci.saved", { size: formatBytes(size) }));
     } catch (e) {
       toastError(String(e));
     } finally {

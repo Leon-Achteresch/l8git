@@ -13,28 +13,55 @@ fn decode_export(encoded: &str, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn write_binary_export(path: String, encoded: String) -> Result<(), String> {
-    let target = PathBuf::from(path);
-    if !target.is_absolute() || target.file_name().is_none() {
-        return Err("Choose an absolute export file path".into());
-    }
-    let bytes = decode_export(&encoded, MAX_BINARY_EXPORT)?;
-    let parent = target.parent().ok_or("Missing export directory")?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
-    let temporary = parent.join(format!(".l8git-download-{}-{stamp}", std::process::id()));
-    let result = (|| {
-        use std::io::Write;
+pub(crate) struct ExportFile {
+    file: Option<std::fs::File>,
+    temporary: PathBuf,
+    target: PathBuf,
+}
+
+impl ExportFile {
+    pub(crate) fn create(path: String) -> Result<Self, String> {
+        let target = PathBuf::from(path);
+        if !target.is_absolute() || target.file_name().is_none() {
+            return Err("Choose an absolute export file path".into());
+        }
+        let parent = target.parent().ok_or("Missing export directory")?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
+        let temporary = parent.join(format!(".l8git-download-{}-{stamp}", std::process::id()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
-        let mut file = options.open(&temporary).map_err(|error| error.to_string())?;
-        file.write_all(&bytes).map_err(|error| error.to_string())?;
-        file.sync_all().map_err(|error| error.to_string())?;
-        drop(file);
-        std::fs::rename(&temporary, &target).map_err(|error| error.to_string())
-    })();
-    if result.is_err() { let _ = std::fs::remove_file(temporary); }
-    result
+        let file = options.open(&temporary).map_err(|error| error.to_string())?;
+        Ok(Self { file: Some(file), temporary, target })
+    }
+
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write;
+        let file = self.file.as_mut().ok_or("Export is already finished")?;
+        file.write_all(bytes).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn commit(mut self) -> Result<(), String> {
+        let file = self.file.take().ok_or("Export is already finished")?;
+        let saved = file.sync_all().and_then(|()| {
+            drop(file);
+            std::fs::rename(&self.temporary, &self.target)
+        });
+        if saved.is_err() { let _ = std::fs::remove_file(&self.temporary); }
+        saved.map_err(|error| error.to_string())
+    }
+}
+
+impl Drop for ExportFile {
+    fn drop(&mut self) {
+        if self.file.take().is_some() { let _ = std::fs::remove_file(&self.temporary); }
+    }
+}
+
+fn write_binary_export(path: String, encoded: String) -> Result<(), String> {
+    let mut export = ExportFile::create(path)?;
+    export.write(&decode_export(&encoded, MAX_BINARY_EXPORT)?)?;
+    export.commit()
 }
 
 /// Saves a user-selected downloaded artifact atomically. No URLs or credentials accepted.

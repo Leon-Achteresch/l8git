@@ -2,7 +2,6 @@ import {
   formatBytes,
   isImageMime,
   isImagePath,
-  mediaDataUrl,
   type LfsPointerInfo,
 } from "@/lib/media";
 import {
@@ -50,9 +49,7 @@ function toSide(
     case "ready":
       return {
         label,
-        url: isImageMime(state.file.mime)
-          ? mediaDataUrl(state.file.mime, state.file.base64)
-          : null,
+        url: state.file.url,
         byteSize: state.file.size,
         status: isImageMime(state.file.mime) ? "ready" : "error",
         message: isImageMime(state.file.mime) ? null : texts.notRenderable,

@@ -19,6 +19,12 @@ pub async fn git_discard_files(
     .await
 }
 
+fn indexed_entries(repo: &PathBuf, files: &[&str]) -> Result<String, String> {
+    let mut args = vec!["--literal-pathspecs", "ls-files", "--cached", "-z", "--"];
+    args.extend_from_slice(files);
+    run_git(repo, &args)
+}
+
 fn discard_files_impl(
     repo: &PathBuf,
     files: &[String],
@@ -37,14 +43,24 @@ fn discard_files_impl(
             return Err("expected_fingerprints must contain one token for every file".into());
         }
         // Check the entire reviewed batch before the first destructive action.
+        let tokens = file_snapshot::FileTokens::read(repo, files);
         for (file, expected) in files.iter().zip(expected) {
-            if file_snapshot::guarded_fingerprint(&guard, repo, file)? != *expected {
+            if tokens.token(&guard, repo, file)? != *expected {
                 return Err(format!("__FILE_CHANGED__|{file}"));
             }
         }
     }
     let mut tracked = Vec::new();
     let mut to_clean = Vec::new();
+    let claimed_untracked = files
+        .iter()
+        .zip(untracked)
+        .filter(|(file, untracked)| **untracked && !file.is_empty())
+        .map(|(file, _)| file.as_str())
+        .collect::<Vec<_>>();
+    let none_indexed = file_snapshot::path_batches(&claimed_untracked)
+        .into_iter()
+        .all(|batch| indexed_entries(repo, batch).is_ok_and(|entries| entries.is_empty()));
     // Validate every target before restoring or deleting any of them. Never
     // trust a stale frontend flag to classify an indexed file as untracked.
     for (file, is_untracked) in files.iter().zip(untracked) {
@@ -53,19 +69,7 @@ fn discard_files_impl(
         }
         guard.path(file)?;
         if *is_untracked {
-            if !run_git(
-                repo,
-                &[
-                    "--literal-pathspecs",
-                    "ls-files",
-                    "--cached",
-                    "-z",
-                    "--",
-                    file,
-                ],
-            )?
-            .is_empty()
-            {
+            if !none_indexed && !indexed_entries(repo, &[file])?.is_empty() {
                 return Err(format!("__DISCARD_TRACKED_AS_UNTRACKED__|{file}"));
             }
             to_clean.push(file.as_str());

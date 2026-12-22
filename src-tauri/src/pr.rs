@@ -2,6 +2,8 @@ mod github;
 mod gitlab;
 mod bitbucket;
 mod guards;
+#[cfg(test)]
+pub(crate) mod http_fixture;
 pub use github::*;
 pub use gitlab::*;
 pub use bitbucket::*;
@@ -692,12 +694,89 @@ async fn bitbucket_commit_author_avatar_for_sha(
     }
 }
 
+const AVATARS_PER_LIST: usize = 100;
+const AVATAR_LISTS_PER_ROUND: usize = 3;
+const AVATAR_LIST_ROUNDS: usize = 3;
+const MIN_LISTED_AVATARS: usize = 3;
+
+#[derive(Deserialize)]
+struct ListedCommit {
+    sha: String,
+    author: Option<ListedAuthor>,
+}
+
+#[derive(Deserialize)]
+struct ListedAuthor {
+    avatar_url: Option<String>,
+}
+
+async fn github_listed_commits(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    sha: &str,
+) -> Option<Vec<ListedCommit>> {
+    let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}", encode_uri_component(sha));
+    let res = github_request(client, cred, reqwest::Method::GET, &url, None).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    res.json().await.ok()
+}
+
+async fn listed_commit_avatars_github(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    missing: &mut Vec<String>,
+) -> Vec<CommitAvatarEntry> {
+    let mut found = Vec::new();
+    let mut tried = HashSet::new();
+    for _ in 0..AVATAR_LIST_ROUNDS {
+        if missing.len() < MIN_LISTED_AVATARS {
+            break;
+        }
+        let lists = missing.len().div_ceil(AVATARS_PER_LIST).min(AVATAR_LISTS_PER_ROUND);
+        let lists = if tried.is_empty() { lists } else { AVATAR_LISTS_PER_ROUND };
+        let starts = (0..lists)
+            .map(|at| missing[at * missing.len() / lists].clone())
+            .filter(|sha| tried.insert(sha.clone()))
+            .collect::<Vec<_>>();
+        let mut listed = HashMap::new();
+        let mut requests = JoinSet::new();
+        for sha in starts {
+            let client = client.clone();
+            let cred = HttpsCredential { username: cred.username.clone(), password: cred.password.clone() };
+            let commits_url = commits_url.to_owned();
+            requests.spawn(async move { github_listed_commits(&client, &cred, &commits_url, &sha).await });
+        }
+        while let Some(commits) = requests.join_next().await {
+            for commit in commits.ok().flatten().unwrap_or_default() {
+                listed.insert(commit.sha, commit.author.and_then(|author| author.avatar_url));
+            }
+        }
+        missing.retain(|sha| match listed.remove(sha) {
+            Some(author_avatar) => {
+                found.push(CommitAvatarEntry { hash: sha.clone(), author_avatar });
+                false
+            }
+            None => true,
+        });
+    }
+    found
+}
+
 async fn resolve_unique_commit_avatars_github(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     h: &RemoteHandle,
-    hashes: Vec<String>,
+    mut hashes: Vec<String>,
 ) -> Vec<CommitAvatarEntry> {
+    let mut out = Vec::new();
+    if h.provider == Provider::GitHub {
+        let url = github_repo_api_url(h, "commits");
+        out = listed_commit_avatars_github(client, cred, &url, &mut hashes).await;
+    }
     let sem = Arc::new(Semaphore::new(14));
     let mut set = JoinSet::new();
     for sha in hashes {
@@ -715,7 +794,6 @@ async fn resolve_unique_commit_avatars_github(
             github_commit_author_avatar_for_sha(&client, &cred, &api_base, &owner, &repo, sha).await
         });
     }
-    let mut out = Vec::new();
     while let Some(joined) = set.join_next().await {
         if let Ok(entry) = joined {
             out.push(entry);
@@ -1313,7 +1391,10 @@ pub async fn pr_files(path: String, number: u64) -> Result<Vec<PrFile>, String> 
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
-        Provider::GitHub | Provider::Gitea => gh_files(&client, &cred, &h, number).await,
+        Provider::GitHub | Provider::Gitea => {
+            let url = github_repo_api_url(&h, &format!("pulls/{number}/files"));
+            gh_files(&client, &cred, &h.host, &url).await
+        }
         Provider::Bitbucket => bb_files(&client, &cred, &h, number).await,
         Provider::GitLab => gl_files(&client, &cred, &h, number).await,
         Provider::Unsupported => Err(unsupported_provider_err(&h.host)),
@@ -1342,16 +1423,14 @@ pub async fn pr_file_patch(
         let cred = credential(&h).await?;
         let client = http_client()?;
         let url = github_repo_api_url(&h, &format!("pulls/{number}"));
-        return guards::with_pinned_patch(&expected,
-            || guards::read_github_patch_pins(&client, &cred, &h.host, &url),
-            || gh_file_patch(&client, &cred, &h, number, &file),
-        ).await;
+        return gh_pinned_file_patch(&client, &cred, &h.host, &url, &file, &expected).await;
     }
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
         Provider::GitHub | Provider::Gitea => {
-            gh_file_patch(&client, &cred, &h, number, &file).await
+            let url = github_repo_api_url(&h, &format!("pulls/{number}/files"));
+            gh_file_patch(&client, &cred, &h.host, &url, &file).await
         }
         Provider::Bitbucket => bb_file_patch(&client, &cred, &h, number, &file).await,
         Provider::GitLab => gl_file_patch(&client, &cred, &h, number, &file).await,
@@ -2680,5 +2759,75 @@ mod origin_url_tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitea"));
         assert_eq!(remote_config(&main).provider.as_deref(), Some("gitlab"));
+    }
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::http_fixture::{reply, Fixture};
+    use super::*;
+
+    fn sha(n: usize) -> String {
+        format!("{n:040x}")
+    }
+
+    fn history(pushed_from: usize) -> Fixture {
+        Fixture::start(move |line, _| {
+            let query = line.split("/commits?sha=").nth(1).unwrap();
+            let start = usize::from_str_radix(&query[..40], 16).unwrap();
+            if start < pushed_from {
+                return reply(404, "", "{}");
+            }
+            let commits = (start..start + 100)
+                .map(|n| json!({
+                    "sha": sha(n),
+                    "commit": { "message": "ignored" },
+                    "author": if n % 10 == 0 { Value::Null } else { json!({ "login": "x", "avatar_url": format!("avatar-{n}") }) },
+                }))
+                .collect::<Vec<_>>();
+            reply(200, "", &json!(commits).to_string())
+        })
+    }
+
+    async fn listed(server: &Fixture, count: usize) -> (Vec<CommitAvatarEntry>, Vec<String>) {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let cred = HttpsCredential { username: None, password: "fixture".into() };
+        let mut missing = (0..count).map(sha).collect::<Vec<_>>();
+        let url = format!("{}/commits", server.url);
+        let found = listed_commit_avatars_github(&client, &cred, &url, &mut missing).await;
+        (found, missing)
+    }
+
+    #[tokio::test]
+    async fn linear_history_needs_one_list_request_per_hundred_commits() {
+        let server = history(0);
+        let (found, missing) = listed(&server, 220).await;
+        assert!(missing.is_empty());
+        assert_eq!(server.requests().len(), 3);
+        assert_eq!(found.len(), 220);
+        for entry in found {
+            let n = usize::from_str_radix(&entry.hash, 16).unwrap();
+            let expected = (n % 10 != 0).then(|| format!("avatar-{n}"));
+            assert_eq!(entry.author_avatar, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn unpushed_commits_stay_missing_and_requests_stay_bounded() {
+        let server = history(5);
+        let (found, missing) = listed(&server, 100).await;
+        assert_eq!(found.len() + missing.len(), 100);
+        assert!((0..5).all(|n| missing.contains(&sha(n))));
+        assert!(missing.len() < 20, "{} left", missing.len());
+        assert!(server.requests().len() <= 7);
+    }
+
+    #[tokio::test]
+    async fn a_couple_of_new_commits_keep_using_single_lookups() {
+        let server = history(0);
+        let (found, missing) = listed(&server, 2).await;
+        assert!(found.is_empty());
+        assert_eq!(missing.len(), 2);
+        assert!(server.requests().is_empty());
     }
 }

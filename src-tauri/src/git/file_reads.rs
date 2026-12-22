@@ -1,6 +1,8 @@
 use super::{resolve_git_commit_with, run_git, run_git_command, WorktreePathGuard};
 use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Stdio};
 
 /// A selected file is a literal repository path, including whitespace and Unix
 /// backslashes. Object reads never consult its live parent directories.
@@ -352,6 +354,76 @@ pub(crate) fn git_file_blob_oid(
         &["--literal-pathspecs", "ls-files", "--stage", "-z", "--", &file],
     )?;
     parse_file_blob_oid(&raw, &file, false)
+}
+
+pub(crate) enum TreeBlob {
+    Found { root: String, bytes: Vec<u8> },
+    TooLarge(u64),
+    Missing,
+}
+
+pub(crate) fn tree_blob(repo: &Path, root: &str, path: &str, limit: u64) -> Option<TreeBlob> {
+    let spec = format!("{root}:{path}");
+    if root.starts_with('-') || spec.chars().any(char::is_control) {
+        return None;
+    }
+    let args = ["cat-file", "--batch"];
+    let span = super::cmdlog::start(&repo.to_string_lossy(), &args);
+    let blob = crate::cmd::git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+        .and_then(|mut child| {
+            let blob = batch_blob(&mut child, root, &spec, limit);
+            let _ = child.kill();
+            let _ = child.wait();
+            blob
+        });
+    span.finish(blob.is_some());
+    blob
+}
+
+fn batch_blob(child: &mut Child, root: &str, spec: &str, limit: u64) -> Option<TreeBlob> {
+    write!(child.stdin.take()?, "{root}\n{spec}\n").ok()?;
+    let mut output = BufReader::new(child.stdout.take()?);
+    let (_, root, size) = object_header(&batch_line(&mut output)?)?;
+    std::io::copy(&mut output.by_ref().take(size + 1), &mut std::io::sink()).ok()?;
+    let line = batch_line(&mut output)?;
+    if line.strip_suffix(" missing") == Some(spec) {
+        return spec.is_ascii().then_some(TreeBlob::Missing);
+    }
+    let (kind, _, size) = object_header(&line)?;
+    if kind != "blob" {
+        return None;
+    }
+    if size > limit {
+        return Some(TreeBlob::TooLarge(size));
+    }
+    let mut bytes = Vec::with_capacity(size as usize + 64);
+    output.take(size).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == size).then_some(TreeBlob::Found { root, bytes })
+}
+
+fn batch_line(output: &mut impl BufRead) -> Option<String> {
+    let mut line = Vec::new();
+    output.read_until(b'\n', &mut line).ok()?;
+    let line = String::from_utf8(line).ok()?;
+    line.strip_suffix('\n').map(str::to_owned)
+}
+
+fn object_header(line: &str) -> Option<(String, String, u64)> {
+    let mut fields = line.split(' ');
+    let (oid, kind, size) = (fields.next()?, fields.next()?, fields.next()?);
+    let valid = fields.next().is_none()
+        && matches!(oid.len(), 40 | 64)
+        && oid.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let size = size.parse().ok()?;
+    valid.then(|| (kind.to_owned(), oid.to_owned(), size))
 }
 
 /// Read the tree entry for an already resolved commit and validated literal path.

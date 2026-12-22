@@ -188,7 +188,7 @@ pub async fn dispatch(
             treeish: Option<String>,
             file_path: String
         ) => {
-            crate::media::repo_file_bytes_at(path, treeish, file_path).await
+            crate::media::repo_file_bytes_json(path, treeish, file_path).await
         }
 
         "list_repo_tools" (path: String) => {

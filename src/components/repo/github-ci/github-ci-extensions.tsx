@@ -1,8 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { downloadGithubFile } from "@/lib/github-expansion/api";
 import { listRunJobs, listWorkflowRuns, type CiJob } from "@/lib/github-expansion/ci";
-import { decodeLogText } from "@/lib/github-ci-ui/logs";
 import { getWorkflowRun } from "@/lib/github-ci-ui/reads";
 import { isTarget, useGithubTarget, type GithubTarget } from "@/lib/github-ui/target";
 import { Bot, Boxes, FileText, GitCompare, Grid3x3, Play, RefreshCw, Repeat, Rocket } from "lucide-react";
@@ -16,7 +14,7 @@ import { CiDispatch } from "./ci-dispatch";
 import { CiLogs } from "./ci-logs";
 import { CiMatrix } from "./ci-matrix";
 import { CiRetries } from "./ci-retries";
-import { ErrorNote, Loading, Muted, runLabel, type RunX } from "./ci-shared";
+import { ErrorNote, Loading, loadJobLog, Muted, runLabel, type RunX } from "./ci-shared";
 
 type Tab = "logs" | "compare" | "matrix" | "retries" | "agent" | "dispatch" | "artifacts" | "deployments";
 export type LogEntry = { state: "loading" } | { state: "ready"; text: string; fetchedAt: number } | { state: "error"; error: unknown };
@@ -112,7 +110,7 @@ function Extensions({ target, path, selectedRunId }: { target: GithubTarget; pat
   const fetchLog = useCallback(async (job: CiJob): Promise<string | null> => {
     setLogs((l) => ({ ...l, [job.id]: { state: "loading" } }));
     try {
-      const text = decodeLogText(await downloadGithubFile(account, fullName, "job_logs", job.id));
+      const text = await loadJobLog({ account, fullName }, job.id);
       setLogs((l) => ({ ...l, [job.id]: { state: "ready", text, fetchedAt: Date.now() } }));
       return text;
     } catch (error) {

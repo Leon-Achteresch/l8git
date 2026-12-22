@@ -5,6 +5,12 @@ export type MediaFileBytes = {
   isBinary: boolean;
 };
 
+export type MediaFile = {
+  mime: string;
+  size: number;
+  url: string | null;
+};
+
 export type LfsPointerInfo = {
   isPointer: boolean;
   oid: string | null;
@@ -61,6 +67,25 @@ export function isImageMime(mime: string | null | undefined): boolean {
 export function mediaDataUrl(mime: string, base64: string): string {
   const type = mime.trim() || "application/octet-stream";
   return `data:${type};base64,${base64}`;
+}
+
+export function openMediaFile(payload: ArrayBuffer | MediaFileBytes): MediaFile {
+  if (!(payload instanceof ArrayBuffer)) {
+    const { mime, size, base64 } = payload;
+    return { mime, size, url: isImageMime(mime) ? mediaDataUrl(mime, base64) : null };
+  }
+  const bytes = new Uint8Array(payload);
+  const mimeEnd = bytes.length - 1;
+  const size = mimeEnd - bytes[mimeEnd];
+  const mime = new TextDecoder().decode(bytes.subarray(size, mimeEnd));
+  const url = isImageMime(mime)
+    ? URL.createObjectURL(new Blob([bytes.subarray(0, size)], { type: mime }))
+    : null;
+  return { mime, size, url };
+}
+
+export function closeMediaFile(file: MediaFile): void {
+  if (file.url?.startsWith("blob:")) URL.revokeObjectURL(file.url);
 }
 
 export function formatBytes(bytes: number | null | undefined): string {

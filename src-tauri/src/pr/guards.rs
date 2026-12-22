@@ -64,16 +64,21 @@ pub(super) async fn read_github_patch_pins(client: &reqwest::Client, cred: &Http
     })
 }
 
+pub(super) fn require_current(expected: &PatchPins, current: PatchPins) -> Result<(), String> {
+    if current != *expected { return Err("PR revisions changed before patch load; refresh the review".into()); }
+    Ok(())
+}
+
 /// Check before reading and again before returning. A late old request can never
 /// be represented as a successful patch for a newer displayed revision.
-pub(super) async fn with_pinned_patch<R, RF, P, PF>(expected: &PatchPins, mut read_revisions: R, read_patch: P) -> Result<Option<String>, String>
+pub(super) async fn with_pinned_patch<T, R, RF, P, PF>(expected: &PatchPins, mut read_revisions: R, read_patch: P) -> Result<Option<T>, String>
 where
     R: FnMut() -> RF,
     RF: Future<Output = Result<PatchPins, String>>,
     P: FnOnce() -> PF,
-    PF: Future<Output = Result<Option<String>, String>>,
+    PF: Future<Output = Result<Option<T>, String>>,
 {
-    if read_revisions().await? != *expected { return Err("PR revisions changed before patch load; refresh the review".into()); }
+    require_current(expected, read_revisions().await?)?;
     let patch = read_patch().await?;
     if read_revisions().await? != *expected { return Err("PR revisions changed while loading the patch; stale result discarded".into()); }
     Ok(patch)
@@ -214,7 +219,7 @@ mod tests {
             });
             let client = client(); let cred = credential();
             let detail_url = format!("{url}/pulls/1"); let patch_url = format!("{url}/pulls/1/files");
-            let result = with_pinned_patch(&expected,
+            let result: Result<Option<String>, String> = with_pinned_patch(&expected,
                 || read_github_patch_pins(&client, &cred, "fixture", &detail_url),
                 || async {
                     let response = github_request(&client, &cred, reqwest::Method::GET, &patch_url, None).await?;
@@ -233,7 +238,7 @@ mod tests {
         let expected = patch_precondition(Some(&"a".repeat(40)), Some(&"c".repeat(40))).unwrap().unwrap();
         let (url, server) = server(1, |_, _, _| (200, json!({"head":{"sha":"b".repeat(40)},"base":{"sha":"c".repeat(40)}})));
         let client = client(); let cred = credential();
-        let result = with_pinned_patch(&expected,
+        let result: Result<Option<String>, String> = with_pinned_patch(&expected,
             || read_github_patch_pins(&client, &cred, "fixture", &url),
             || async { panic!("stale preflight must not request a patch"); },
         ).await;

@@ -1,13 +1,13 @@
 import { Button } from "@/components/ui/button";
 import { toastError } from "@/lib/error-toast";
-import { downloadGithubFile, listArtifacts, type GithubArtifact } from "@/lib/github-expansion/api";
+import { listArtifacts, type GithubArtifact } from "@/lib/github-expansion/api";
 import { MAX_DOWNLOAD_BYTES } from "@/lib/github-ci-ui/logs";
 import type { GithubTarget } from "@/lib/github-ui/target";
 import { Download, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ErrorNote, formatBytes, Loading, Muted, saveBytes, shortSha, type RunX } from "./ci-shared";
+import { ErrorNote, formatBytes, Loading, Muted, saveGithubFile, shortSha, type RunX } from "./ci-shared";
 
 /**
  * 44: metadata listing only; bytes are fetched solely on an explicit per-artifact download.
@@ -45,8 +45,8 @@ export function CiArtifacts({ target, run, refresh }: { target: GithubTarget; ru
   async function download(a: GithubArtifact) {
     setBusy(a.id);
     try {
-      const d = await downloadGithubFile(account, fullName, "artifact", a.id);
-      if (await saveBytes(d.file_name || `${a.name}.zip`, d.base64, d.content_type)) toast.success(t("ghci.saved", { size: formatBytes(d.size) }));
+      const size = await saveGithubFile(target, "artifact", a.id, `artifact-${a.id}.zip`);
+      if (size !== null) toast.success(t("ghci.saved", { size: formatBytes(size) }));
     } catch (e) {
       toastError(String(e));
     } finally {
