@@ -861,6 +861,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_redirect_to_another_host_never_carries_the_token() {
+        let token_seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = token_seen.clone();
+        let other = Fixture::start(move |_, headers| {
+            seen.lock().unwrap().push(headers.to_ascii_lowercase().contains("fixture"));
+            reply(200, "", "{}")
+        });
+        let target = other.url.clone();
+        let gitlab = Fixture::start(move |line, headers| match line.split(' ').nth(1).unwrap() {
+            "/api/v4/away" => reply(302, &format!("Location: {target}/steal\r\n"), ""),
+            "/api/v4/hop" => reply(302, "Location: /relay\r\n", ""),
+            "/relay" => reply(307, &format!("Location: {target}/api/v4/steal\r\n"), ""),
+            "/api/v4/renamed" => reply(301, "Location: /api/v4/project\r\n", ""),
+            _ => reply(200, "", &json!({ "authed": headers.to_ascii_lowercase().contains("private-token: fixture") }).to_string()),
+        });
+        let client = http_client().unwrap();
+        let (_, cred) = setup();
+        for path in ["away", "hop"] {
+            for method in [reqwest::Method::GET, reqwest::Method::POST] {
+                let url = format!("{}/api/v4/{path}", gitlab.url);
+                let response = gl_request(&client, &cred, method, &url, None).await.unwrap();
+                assert!(response.status().is_redirection());
+                assert!(gl_read_json(response, "fixture").await.is_err());
+            }
+        }
+        assert!(other.requests().is_empty());
+        let url = format!("{}/api/v4/renamed", gitlab.url);
+        let response = gl_request(&client, &cred, reqwest::Method::GET, &url, None).await.unwrap();
+        assert_eq!(gl_read_json(response, "fixture").await.unwrap()["authed"], json!(true));
+        client.get(format!("{}/relay", gitlab.url)).send().await.unwrap();
+        assert_eq!(*token_seen.lock().unwrap(), [false]);
+    }
+
+    #[tokio::test]
     async fn rate_limit_is_reported_without_a_second_download() {
         let server = Fixture::start(|_, _| reply(429, "Retry-After: 30\r\n", "{}"));
         let (client, cred) = setup();

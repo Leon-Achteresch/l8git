@@ -25,7 +25,19 @@ type SharedClient = Mutex<Option<(Instant, reqwest::Client)>>;
 
 pub(crate) fn http_client() -> Result<reqwest::Client, String> {
     static SHARED: SharedClient = Mutex::new(None);
-    shared_client(&SHARED, reqwest::redirect::Policy::default())
+    shared_client(&SHARED, gitlab_safe_redirects())
+}
+
+fn gitlab_safe_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let leaves_gitlab = attempt.previous().first().is_some_and(|start| {
+            start.path().starts_with("/api/v4/") && start.origin() != attempt.url().origin()
+        });
+        if leaves_gitlab {
+            return attempt.stop();
+        }
+        reqwest::redirect::Policy::default().redirect(attempt)
+    })
 }
 
 pub(crate) fn http_client_without_redirects() -> Result<reqwest::Client, String> {
