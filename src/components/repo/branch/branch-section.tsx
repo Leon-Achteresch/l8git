@@ -45,7 +45,7 @@ export function BranchSection({
   const { t } = useTranslation();
   const grouping = useMemo(() => groupBranchesByKind(branches), [branches]);
   const closedGroups = useSidebarPrefs((s) => s.closedBranchGroups);
-  const setBranchGroupOpen = useSidebarPrefs((s) => s.setBranchGroupOpen);
+  const setBranchGroupsOpen = useSidebarPrefs((s) => s.setBranchGroupsOpen);
   const scope = groupScope ?? title.toLowerCase();
   const openGroups = useMemo(
     () =>
@@ -120,11 +120,11 @@ export function BranchSection({
             <Accordion
               type="multiple"
               value={openGroups}
-              onValueChange={(open) => {
-                for (const g of grouping.groups) {
-                  setBranchGroupOpen(`${scope}:${g.id}`, open.includes(g.id));
-                }
-              }}
+              onValueChange={(open) =>
+                setBranchGroupsOpen(
+                  Object.fromEntries(grouping.groups.map((g) => [`${scope}:${g.id}`, open.includes(g.id)])),
+                )
+              }
               className="w-full min-w-0 max-w-full"
             >
               {grouping.groups.map((g) => (
