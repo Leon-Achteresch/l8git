@@ -169,6 +169,20 @@ export function CommitInspectDetail({
     [path, commitHash, readOnly],
   );
 
+  const selectFile = useCallback((file: string | null) => {
+    setSelectedFile(file);
+    setBlameActive(false);
+  }, [setSelectedFile]);
+
+  const blameFile = useCallback((file: string) => {
+    setSelectedFile(file);
+    setBlameActive(true);
+  }, [setSelectedFile]);
+
+  const openFileDiff = useCallback((file: string) => {
+    if (commitHash) void openExternalDiff(path, file, { mode: "commit", commit: commitHash });
+  }, [path, commitHash]);
+
   const confirmRestore = useCallback(async () => {
     if (!restoreDialog || readOnly) return;
     const { path: restorePath, commitHash: restoreCommitHash, files } = restoreDialog;
@@ -243,19 +257,9 @@ export function CommitInspectDetail({
                 files={payload?.files ?? []}
                 statsUnavailable={payload?.file_stats_unavailable}
                 selectedFile={selectedFile}
-                onSelectFile={(f) => {
-                  setSelectedFile(f);
-                  setBlameActive(false);
-                }}
-                onBlame={(f) => {
-                  setSelectedFile(f);
-                  setBlameActive(true);
-                }}
-                onExternalDiff={
-                  commitHash && externalToolsSupported()
-                    ? (f) => void openExternalDiff(path, f, { mode: "commit", commit: commitHash })
-                    : undefined
-                }
+                onSelectFile={selectFile}
+                onBlame={blameFile}
+                onExternalDiff={externalToolsSupported() ? openFileDiff : undefined}
                 onDiscardFile={readOnly ? undefined : discardFile}
                 query={fileQuery}
                 onQueryChange={setFileQuery}

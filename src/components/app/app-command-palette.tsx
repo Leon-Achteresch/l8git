@@ -3,6 +3,7 @@ import { accountKey, useHubStore } from "@/lib/hub/store";
 import {
   Fragment,
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -27,7 +28,6 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
-  GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
   GitFork,
@@ -44,7 +44,6 @@ import {
   Search,
   Settings,
   Sparkles,
-  Tag,
   Terminal,
   Undo2,
   Webhook,
@@ -77,7 +76,6 @@ import {
   CommandItem,
   CommandList,
   CommandSeparator,
-  CommandShortcut,
 } from "@/components/ui/command";
 import { isRemoteCanceled, runRemoteOp } from "@/lib/remote-ops";
 import { RepoSourceDialogs } from "@/components/repo/tabs/repo-source-dialogs";
@@ -96,15 +94,17 @@ import { useUiStore, type SidebarTab } from "@/lib/ui-store";
 import { useTerminalStore } from "@/lib/terminal-store";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
-import { openCommitInRepo, useCrossRepoCommitSearch } from "@/lib/cross-repo-commit-search";
+import { openCommitInRepo } from "@/lib/cross-repo-commit-search";
 import { CrossRepoCommitGroups } from "@/components/app/cross-repo-commit-groups";
 import { getWorkflowGuides, normalizeHelpSearch } from "@/lib/workflow-help";
-import { formatForDisplay } from "@tanstack/react-hotkeys";
-import { useHotkeyBindings, type HotkeyActionId } from "@/lib/hotkey-prefs";
+import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { fuzzyMatch } from "@/lib/command-palette/fuzzy";
 import { CONFIRM_NO, inlineArgMatches, type InlineArgMatch, type PaletteFlow, type PaletteStep } from "@/lib/command-palette/flow";
 import { recencyBonus, usePaletteHistory } from "@/lib/command-palette/history";
+import { useStableList } from "@/lib/command-palette/stable-list";
+import { CrossRepoSearch, NO_CROSS_REPO_RESULTS } from "@/components/app/palette/cross-repo-search";
 import { buildGitFlows, type GitFlowEntry, type PaletteGroupId } from "@/components/app/palette/git-flows";
+import { PaletteActionRow, PaletteBranchGroup, PaletteCommitGroup, PaletteTagGroup, type ActionItem } from "@/components/app/palette/palette-result-rows";
 import { firstStepValue, Highlight, PaletteRowMeta, PaletteStepView } from "@/components/app/palette/palette-step-view";
 
 // The palette's dialogs are the app's single largest eager import — the
@@ -137,6 +137,7 @@ const RebaseInteractiveEditor = lazy(() =>
     default: m.RebaseInteractiveEditor,
   })),
 );
+const CrossRepoGroups = memo(CrossRepoCommitGroups);
 const CommitCompareDialog = lazy(() => import("@/components/repo/compare/commit-compare-dialog").then(module => ({ default: module.CommitCompareDialog })));
 
 const IS_MAC =
@@ -178,20 +179,6 @@ function repoLabel(path: string): string {
 }
 
 type ActionGroupId = PaletteGroupId;
-
-type ActionItem = {
-  id: string;
-  group: ActionGroupId;
-  label: string;
-  icon: React.ReactNode;
-  onSelect: () => void;
-  keywords?: string;
-  disabled?: boolean;
-  hint?: string;
-  hotkey?: HotkeyActionId;
-  flowId?: string;
-  alias?: string;
-};
 
 type RankedAction = { item: ActionItem; score: number; positions: number[] };
 
@@ -426,7 +413,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const branches = useMemo(() => repo?.branches ?? EMPTY_BRANCHES_LIST, [repo]);
   const tags = useMemo(() => repo?.tags ?? EMPTY_TAGS_LIST, [repo]);
 
-  const filteredBranches = useMemo(() => {
+  const filteredBranches = useStableList(useMemo(() => {
     if (!open || commandsOnly || flowState) return EMPTY_BRANCHES_LIST;
     const q = query.trim().toLowerCase();
     if (!q) return branches.slice(0, 8);
@@ -438,9 +425,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
       }
     }
     return out;
-  }, [open, commandsOnly, flowState, branches, query]);
+  }, [open, commandsOnly, flowState, branches, query]));
 
-  const filteredTags = useMemo(() => {
+  const filteredTags = useStableList(useMemo(() => {
     if (!open || commandsOnly || flowState) return EMPTY_TAGS_LIST;
     const q = query.trim().toLowerCase();
     if (!q) return tags.slice(0, 5);
@@ -452,9 +439,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
       }
     }
     return out;
-  }, [open, commandsOnly, flowState, tags, query]);
+  }, [open, commandsOnly, flowState, tags, query]));
 
-  const filteredCommits = useMemo(() => {
+  const filteredCommits = useStableList(useMemo(() => {
     if (!open || commandsOnly || flowState || !repo) return EMPTY_COMMITS_LIST;
     const commits = repo.commits;
     const q = query.trim().toLowerCase();
@@ -484,10 +471,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
       }
     }
     return out;
-  }, [open, commandsOnly, flowState, repo, query]);
+  }, [open, commandsOnly, flowState, repo, query]));
 
   const otherRepoPaths = useMemo(() => openPaths.filter((p) => p !== activePath), [openPaths, activePath]);
-  const otherRepoCommits = useCrossRepoCommitSearch(otherRepoPaths, flowState || commandsOnly ? "" : query, open);
+  const [otherRepoCommits, setOtherRepoCommits] = useState(NO_CROSS_REPO_RESULTS);
 
   const selectedCommit = useMemo(() => {
     if (!activePath || !historySelection) return null;
@@ -1432,18 +1419,19 @@ export function AppCommandPalette({ open, setOpen, request }: {
     }
   }, [setOpen]);
 
-  const shortcutFor = (item: ActionItem) => (item.hotkey ? formatForDisplay(bindings[item.hotkey]) : undefined);
+  const runAction = useCallback((item: ActionItem) => {
+    if (!item.flowId) recordCommand(item.id);
+    item.onSelect();
+  }, [recordCommand]);
   const renderAction = (item: ActionItem, value = item.id) => (
-    <CommandItem key={value} value={value} disabled={item.disabled} onSelect={() => {
-      if (!item.flowId) recordCommand(item.id);
-      item.onSelect();
-    }}>
-      {item.icon}
-      <span className="min-w-0 flex-1 truncate text-xs">
-        <Highlight text={item.label} positions={value === item.id ? positionsById.get(item.id) : undefined} />
-      </span>
-      <PaletteRowMeta hint={item.hint} shortcut={shortcutFor(item)} />
-    </CommandItem>
+    <PaletteActionRow
+      key={value}
+      item={item}
+      value={value}
+      positions={value === item.id ? positionsById.get(item.id) : undefined}
+      binding={item.hotkey ? bindings[item.hotkey] : undefined}
+      onRun={runAction}
+    />
   );
 
   const queryTrimmed = query.trim();
@@ -1466,6 +1454,12 @@ export function AppCommandPalette({ open, setOpen, request }: {
 
   return (
     <>
+      <CrossRepoSearch
+        paths={otherRepoPaths}
+        query={flowState || commandsOnly ? "" : query}
+        enabled={open}
+        onResults={setOtherRepoCommits}
+      />
       {/* ── Command dialog ───────────────────────────────────────────────────── */}
       <CommandDialog
         open={open}
@@ -1574,33 +1568,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               )}
 
             {filteredBranches.length > 0 && (
-              <CommandGroup heading={t("appSearch.groupBranches")}>
-                {filteredBranches.map((b) => (
-                  <CommandItem
-                    key={`branch:${b.name}`}
-                    value={`branch:${b.name}`}
-                    onSelect={() => onFocusBranch(b.name)}
-                  >
-                    <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {b.name}
-                    </span>
-                    {b.is_current ? (
-                      <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                        {t("appSearch.badgeCurrent")}
-                      </span>
-                    ) : b.is_remote ? (
-                      <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                        {t("appSearch.badgeRemote")}
-                      </span>
-                    ) : (
-                      <CommandShortcut title={t("appSearch.checkoutShortcutTitle", { mod: MOD_KEY })}>
-                        {MOD_KEY}↵
-                      </CommandShortcut>
-                    )}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+              <PaletteBranchGroup branches={filteredBranches} modKey={MOD_KEY} onSelect={onFocusBranch} />
             )}
 
             {filteredBranches.length > 0 && filteredTags.length > 0 && (
@@ -1608,49 +1576,17 @@ export function AppCommandPalette({ open, setOpen, request }: {
             )}
 
             {filteredTags.length > 0 && (
-              <CommandGroup heading={t("appSearch.groupTags")}>
-                {filteredTags.map((tag) => (
-                  <CommandItem
-                    key={`tag:${tag.name}`}
-                    value={`tag:${tag.name}`}
-                    onSelect={() => onFocusTag(tag.name)}
-                  >
-                    <Tag className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {tag.name}
-                    </span>
-                    <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
-                      {tag.commit.slice(0, 7)}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+              <PaletteTagGroup tags={filteredTags} onSelect={onFocusTag} />
             )}
 
             {(filteredBranches.length > 0 || filteredTags.length > 0) &&
               filteredCommits.length > 0 && <CommandSeparator />}
 
             {filteredCommits.length > 0 && (
-              <CommandGroup heading={t("appSearch.groupCommits")}>
-                {filteredCommits.map((c) => (
-                  <CommandItem
-                    key={`commit:${c.hash}`}
-                    value={`commit:${c.hash}`}
-                    onSelect={() => onFocusCommit(c.hash)}
-                  >
-                    <GitCommitHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
-                      {c.short_hash}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-xs">
-                      {c.subject}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+              <PaletteCommitGroup commits={filteredCommits} onSelect={onFocusCommit} />
             )}
 
-            <CrossRepoCommitGroups groups={otherRepoCommits.groups} onSelect={onOpenOtherRepoCommit} />
+            <CrossRepoGroups groups={otherRepoCommits.groups} onSelect={onOpenOtherRepoCommit} />
             {findTrackedFiles && activePath && <CommandGroup heading={t("blamePage.explorerLabel")}>
               <CommandItem value="action:find-tracked-files" onSelect={() => {
                 handleOpenChange(false);
