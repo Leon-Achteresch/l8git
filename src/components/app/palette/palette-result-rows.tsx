@@ -5,7 +5,7 @@ import { formatForDisplay } from "@tanstack/react-hotkeys";
 
 import type { PaletteGroupId } from "@/components/app/palette/git-flows";
 import { Highlight, PaletteRowMeta } from "@/components/app/palette/palette-step-view";
-import { CommandGroup, CommandItem, CommandShortcut } from "@/components/ui/command";
+import { PaletteGroup, PaletteItem, PaletteShortcut } from "@/components/app/palette/palette-list";
 import { sameItems } from "@/lib/command-palette/stable-list";
 import type { HotkeyActionId, useHotkeyBindings } from "@/lib/hotkey-prefs";
 import type { Branch, Commit, TagRef } from "@/lib/repo-store";
@@ -35,13 +35,13 @@ type PaletteActionRowProps = {
 export const PaletteActionRow = memo(
   function PaletteActionRow({ item, value, positions, binding, onRun }: PaletteActionRowProps) {
     return (
-      <CommandItem value={value} disabled={item.disabled} onSelect={() => onRun(item)}>
+      <PaletteItem value={value} disabled={item.disabled} onSelect={() => onRun(item)}>
         {item.icon}
         <span className="min-w-0 flex-1 truncate text-xs">
           <Highlight text={item.label} positions={positions} />
         </span>
         <PaletteRowMeta hint={item.hint} shortcut={binding ? formatForDisplay(binding) : undefined} />
-      </CommandItem>
+      </PaletteItem>
     );
   },
   (previous, next) =>
@@ -63,12 +63,13 @@ export const PaletteBranchGroup = memo(function PaletteBranchGroup({
 }) {
   const { t } = useTranslation();
   return (
-    <CommandGroup heading={t("appSearch.groupBranches")}>
+    <PaletteGroup heading={t("appSearch.groupBranches")}>
       {branches.map((b) => (
-        <CommandItem
+        <PaletteItem
           key={`branch:${b.name}`}
           value={`branch:${b.name}`}
           onSelect={() => onSelect(b.name)}
+          className={b.is_current || b.is_remote ? undefined : "pr-2"}
         >
           <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate font-mono text-xs">
@@ -83,13 +84,13 @@ export const PaletteBranchGroup = memo(function PaletteBranchGroup({
               {t("appSearch.badgeRemote")}
             </span>
           ) : (
-            <CommandShortcut title={t("appSearch.checkoutShortcutTitle", { mod: modKey })}>
+            <PaletteShortcut title={t("appSearch.checkoutShortcutTitle", { mod: modKey })}>
               {modKey}↵
-            </CommandShortcut>
+            </PaletteShortcut>
           )}
-        </CommandItem>
+        </PaletteItem>
       ))}
-    </CommandGroup>
+    </PaletteGroup>
   );
 });
 
@@ -102,9 +103,9 @@ export const PaletteTagGroup = memo(function PaletteTagGroup({
 }) {
   const { t } = useTranslation();
   return (
-    <CommandGroup heading={t("appSearch.groupTags")}>
+    <PaletteGroup heading={t("appSearch.groupTags")}>
       {tags.map((tag) => (
-        <CommandItem
+        <PaletteItem
           key={`tag:${tag.name}`}
           value={`tag:${tag.name}`}
           onSelect={() => onSelect(tag.name)}
@@ -116,9 +117,9 @@ export const PaletteTagGroup = memo(function PaletteTagGroup({
           <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
             {tag.commit.slice(0, 7)}
           </span>
-        </CommandItem>
+        </PaletteItem>
       ))}
-    </CommandGroup>
+    </PaletteGroup>
   );
 });
 
@@ -131,9 +132,9 @@ export const PaletteCommitGroup = memo(function PaletteCommitGroup({
 }) {
   const { t } = useTranslation();
   return (
-    <CommandGroup heading={t("appSearch.groupCommits")}>
+    <PaletteGroup heading={t("appSearch.groupCommits")}>
       {commits.map((c) => (
-        <CommandItem
+        <PaletteItem
           key={`commit:${c.hash}`}
           value={`commit:${c.hash}`}
           onSelect={() => onSelect(c.hash)}
@@ -145,8 +146,8 @@ export const PaletteCommitGroup = memo(function PaletteCommitGroup({
           <span className="min-w-0 flex-1 truncate text-xs">
             {c.subject}
           </span>
-        </CommandItem>
+        </PaletteItem>
       ))}
-    </CommandGroup>
+    </PaletteGroup>
   );
 });

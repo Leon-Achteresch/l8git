@@ -1,10 +1,7 @@
 import { useInboxRefresh } from "@/lib/use-inbox-refresh";
-import { useCheckReminderPoller } from "@/lib/github-ui/check-reminders";
-import { useBranchContextBridge } from "@/lib/github-ui/branch-context";
 import { createRootRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 const AppUpdateDialog = lazy(() =>
   import("@/components/app/app-update-dialog").then((m) => ({
@@ -19,6 +16,7 @@ import { deferredDialog } from "@/components/ui/deferred-dialog";
 
 const ContextReviewDialog = deferredDialog<{ open: boolean }>(() => import("@/components/ai/context-review-dialog").then(m => m.ContextReviewDialog));
 const HotkeysOverlay = deferredDialog(() => import("@/components/app/hotkeys-overlay").then(m => m.HotkeysOverlay));
+import { IdleBackground } from "@/components/app/idle-background";
 import { RemoteProgressDock } from "@/components/app/remote-progress-dock";
 
 const ReflogPage = lazy(() =>
@@ -49,8 +47,6 @@ export const Route = createRootRoute({
 
 function RootLayout() {
   useInboxRefresh();
-  useCheckReminderPoller();
-  useBranchContextBridge();
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri()) return;
     const seed = () => seedPreviewRepo();
@@ -85,14 +81,14 @@ function RootLayout() {
   useEffect(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
+    void import("@tauri-apps/api/webview")
+      .then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((event) => {
         if (event.payload.type !== "drop") return;
         const paths: string[] = (event.payload as { paths?: string[] }).paths ?? [];
         for (const p of paths) {
           void addRepo(p);
         }
-      })
+      }))
       .then((fn) => { unlisten = fn; });
     return () => unlisten?.();
   }, [addRepo]);
@@ -121,7 +117,9 @@ function RootLayout() {
             </div>
           </main>
         </AppShell>
-        <Toaster />
+        <div aria-live="off" className="contents">
+          <Toaster />
+        </div>
         {reflogViewPath && (
           <Suspense fallback={null}>
             <ReflogPage path={reflogViewPath} onClose={closeReflogView} />
@@ -133,6 +131,7 @@ function RootLayout() {
           </Suspense>
         )}
         <RemoteProgressDock />
+        <IdleBackground />
         <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
         {updateDialogRequested && (
           <Suspense fallback={null}>

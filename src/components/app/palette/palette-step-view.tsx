@@ -1,13 +1,14 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { CornerDownLeft, ShieldAlert, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command";
+import { PaletteEmpty, PaletteGroup, PaletteItem } from "@/components/app/palette/palette-list";
 import { CONFIRM_NO, CONFIRM_YES, rankOptions, type PaletteOption, type PaletteStep } from "@/lib/command-palette/flow";
 import { cn } from "@/lib/utils";
 
-export const INPUT_SUBMIT = "__submit__";
+const INPUT_SUBMIT = "__submit__";
 const PICK_RENDER_LIMIT = 200;
+const NO_OPTIONS: PaletteOption[] = [];
 
 export function Highlight({ text, positions }: { text: string; positions?: readonly number[] }) {
   if (!positions?.length) return <>{text}</>;
@@ -28,13 +29,6 @@ export function Highlight({ text, positions }: { text: string; positions?: reado
   return <>{parts}</>;
 }
 
-export function firstStepValue(step: PaletteStep, token: string, query: string): string {
-  if (step.kind === "confirm") return `opt:${token}:${CONFIRM_NO}`;
-  if (step.kind === "input") return `${INPUT_SUBMIT}:${token}`;
-  const first = rankOptions(query, step.options)[0]?.option ?? (query.trim() ? step.create?.(query) : null);
-  return first ? `opt:${token}:${first.id}` : "";
-}
-
 export function PaletteRowMeta({ hint, detail, shortcut }: { hint?: string; detail?: string; shortcut?: string }) {
   return (
     <>
@@ -51,13 +45,13 @@ export function PaletteRowMeta({ hint, detail, shortcut }: { hint?: string; deta
 
 function OptionRow({ option, token, positions, onSelect }: { option: PaletteOption; token: string; positions?: number[]; onSelect: () => void }) {
   return (
-    <CommandItem value={`opt:${token}:${option.id}`} onSelect={onSelect} className={cn(option.danger && "text-destructive data-selected:text-destructive")}>
+    <PaletteItem value={`opt:${token}:${option.id}`} onSelect={onSelect} className={cn(option.danger && "text-destructive data-selected:text-destructive")}>
       {option.icon ?? (option.danger ? <ShieldAlert className="size-3.5" /> : null)}
       <span className="min-w-0 flex-1 truncate text-xs">
         <Highlight text={option.label} positions={positions} />
       </span>
       <PaletteRowMeta hint={option.hint} detail={option.detail} />
-    </CommandItem>
+    </PaletteItem>
   );
 }
 
@@ -65,31 +59,35 @@ export function PaletteStepView({
   step,
   query,
   token,
+  limit,
   onPick,
 }: {
   step: PaletteStep;
   query: string;
   token: string;
+  limit: number;
   onPick: (id: string, label: string) => void;
 }) {
   const { t } = useTranslation();
+  const options = step.kind === "pick" ? step.options : NO_OPTIONS;
+  const ranked = useMemo(() => rankOptions(query, options), [query, options]);
 
   if (step.kind === "confirm") {
     return (
-      <CommandGroup heading={step.message}>
-        <CommandItem value={`opt:${token}:${CONFIRM_NO}`} onSelect={() => onPick(CONFIRM_NO, t("palette.cancel"))}>
+      <PaletteGroup heading={step.message}>
+        <PaletteItem value={`opt:${token}:${CONFIRM_NO}`} onSelect={() => onPick(CONFIRM_NO, t("palette.cancel"))}>
           <Undo2 className="size-3.5" />
           <span className="min-w-0 flex-1 truncate text-xs">{t("palette.cancel")}</span>
-        </CommandItem>
-        <CommandItem
+        </PaletteItem>
+        <PaletteItem
           value={`opt:${token}:${CONFIRM_YES}`}
           onSelect={() => onPick(CONFIRM_YES, step.confirmLabel)}
           className="text-destructive data-selected:text-destructive"
         >
           <ShieldAlert className="size-3.5" />
           <span className="min-w-0 flex-1 truncate text-xs font-medium">{step.confirmLabel}</span>
-        </CommandItem>
-      </CommandGroup>
+        </PaletteItem>
+      </PaletteGroup>
     );
   }
 
@@ -98,28 +96,27 @@ export function PaletteStepView({
     const problem = !value && !step.allowEmpty ? null : step.validate?.(query) ?? null;
     const ready = (value || step.allowEmpty) && !problem;
     return (
-      <CommandGroup>
-        <CommandItem value={`${INPUT_SUBMIT}:${token}`} disabled={!ready} onSelect={() => onPick(query, value)}>
+      <PaletteGroup>
+        <PaletteItem value={`${INPUT_SUBMIT}:${token}`} disabled={!ready} onSelect={() => onPick(query, value)}>
           <CornerDownLeft className="size-3.5" />
           <span className="min-w-0 flex-1 truncate text-xs">
             {problem ?? (value || step.allowEmpty ? step.submitLabel(query) : step.placeholder)}
           </span>
-        </CommandItem>
-      </CommandGroup>
+        </PaletteItem>
+      </PaletteGroup>
     );
   }
 
-  const ranked = rankOptions(query, step.options);
   const created = query.trim() && !step.options.some(option => option.label === query.trim()) ? step.create?.(query) ?? null : null;
   return (
     <>
-      {ranked.length === 0 && !created && <CommandEmpty>{step.empty ?? t("appSearch.empty")}</CommandEmpty>}
-      <CommandGroup>
-        {ranked.slice(0, PICK_RENDER_LIMIT).map(({ option, match }) => (
+      {ranked.length === 0 && !created && <PaletteEmpty>{step.empty ?? t("appSearch.empty")}</PaletteEmpty>}
+      <PaletteGroup>
+        {ranked.slice(0, Math.min(limit, PICK_RENDER_LIMIT)).map(({ option, match }) => (
           <OptionRow key={option.id} option={option} token={token} positions={match.positions} onSelect={() => onPick(option.id, option.label)} />
         ))}
-        {created && <OptionRow option={created} token={token} onSelect={() => onPick(created.id, created.label)} />}
-      </CommandGroup>
+        {created && ranked.length < limit && <OptionRow option={created} token={token} onSelect={() => onPick(created.id, created.label)} />}
+      </PaletteGroup>
     </>
   );
 }

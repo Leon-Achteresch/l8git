@@ -7,11 +7,11 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 import {
   Archive,
@@ -67,16 +67,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Command,
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-} from "@/components/ui/command";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isRemoteCanceled, runRemoteOp } from "@/lib/remote-ops";
 import { RepoSourceDialogs } from "@/components/repo/tabs/repo-source-dialogs";
 import { toastError } from "@/lib/error-toast";
@@ -101,11 +92,14 @@ import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { fuzzyMatch } from "@/lib/command-palette/fuzzy";
 import { CONFIRM_NO, inlineArgMatches, type InlineArgMatch, type PaletteFlow, type PaletteStep } from "@/lib/command-palette/flow";
 import { recencyBonus, usePaletteHistory } from "@/lib/command-palette/history";
+import { createPaletteSelection } from "@/lib/command-palette/selection";
 import { useStableList } from "@/lib/command-palette/stable-list";
 import { CrossRepoSearch, NO_CROSS_REPO_RESULTS } from "@/components/app/palette/cross-repo-search";
-import { buildGitFlows, type GitFlowEntry, type PaletteGroupId } from "@/components/app/palette/git-flows";
+import { buildGitFlows, type GitFlowContext, type GitFlowEntry, type PaletteGroupId } from "@/components/app/palette/git-flows";
 import { PaletteActionRow, PaletteBranchGroup, PaletteCommitGroup, PaletteTagGroup, type ActionItem } from "@/components/app/palette/palette-result-rows";
-import { firstStepValue, Highlight, PaletteRowMeta, PaletteStepView } from "@/components/app/palette/palette-step-view";
+import { PaletteEmpty, PaletteGroup, PaletteInput, PaletteItem, PaletteList, PaletteRoot, PaletteSeparator } from "@/components/app/palette/palette-list";
+import { useAfterFirstPaint, useRowLimit } from "@/components/app/palette/use-row-limit";
+import { Highlight, PaletteRowMeta, PaletteStepView } from "@/components/app/palette/palette-step-view";
 
 // The palette's dialogs are the app's single largest eager import — the
 // interactive rebase editor alone drags all of dnd-kit into the startup chunk.
@@ -151,6 +145,19 @@ const RECENT_LIMIT = 5;
 
 export type PaletteMode = "search" | "commands";
 export type PaletteRequest = { mode: PaletteMode; flowId: string | null; nonce: number };
+
+type SetOpen = (open: boolean | ((previous: boolean) => boolean)) => void;
+type PaletteStart = { request: PaletteRequest; resumed: { id: string; args: string[] } | null };
+type PendingTool = { label: string; run: string };
+type PaletteDialogActions = GitFlowContext["dialogs"] & {
+  resume: GitFlowContext["resume"];
+  compare: () => void;
+  undo: () => void;
+  rebaseEditor: () => void;
+  clone: () => void;
+  init: () => void;
+  tool: (tool: PendingTool) => void;
+};
 
 type FlowState = {
   id: string;
@@ -253,46 +260,11 @@ const EMPTY_FLOW_ENTRIES: GitFlowEntry[] = [];
 const EMPTY_RANKED: RankedAction[] = [];
 const EMPTY_INLINE: InlineArgMatch[] = [];
 
-// Isolate cmdk's active selection state from the ~1,800-line AppCommandPalette
-// so arrow-key navigation and cmdk's post-keystroke auto-selection do not
-// re-render the entire palette tree.
-function PaletteCommandShell({
-  selectionRef,
-  setSelectionRef,
-  onKeyDown,
-  children,
-}: {
-  selectionRef: { current: string };
-  setSelectionRef: { current: ((value: string) => void) | null };
-  onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
-  children: ReactNode;
-}) {
-  const [selection, setSelection] = useState(() => selectionRef.current);
-  const updateSelection = useCallback((next: string) => {
-    selectionRef.current = next;
-    setSelection((prev) => (prev === next ? prev : next));
-  }, [selectionRef]);
-  setSelectionRef.current = updateSelection;
-  useEffect(() => () => {
-    if (setSelectionRef.current === updateSelection) setSelectionRef.current = null;
-  }, [setSelectionRef, updateSelection]);
-  return (
-    <Command
-      className="flex min-h-0 flex-col"
-      shouldFilter={false}
-      value={selection}
-      onValueChange={updateSelection}
-      onKeyDown={onKeyDown}
-    >
-      {children}
-    </Command>
-  );
-}
-
-export function AppCommandPalette({ open, setOpen, request }: {
-  open: boolean;
-  setOpen: (open: boolean | ((previous: boolean) => boolean)) => void;
-  request?: PaletteRequest;
+function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
+  setOpen: SetOpen;
+  start: PaletteStart;
+  dialogs: PaletteDialogActions;
+  escapeRef: { current: ((event: globalThis.KeyboardEvent) => void) | null };
 }) {
   const { t, i18n: translation } = useTranslation();
   const router = useRouter();
@@ -329,15 +301,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const recentCommands = usePaletteHistory((s) => s.recent);
   const recordCommand = usePaletteHistory((s) => s.record);
   const [flowState, setFlowState] = useState<FlowState | null>(null);
-  const selectionRef = useRef("");
-  const shellSetSelectionRef = useRef<((value: string) => void) | null>(null);
-  const setSelection = useCallback((next: string) => {
-    selectionRef.current = next;
-    shellSetSelectionRef.current?.(next);
-  }, []);
-  const flowByIdRef = useRef(new Map<string, PaletteFlow>());
+  const [selection] = useState(createPaletteSelection);
   const [remotes, setRemotes] = useState<string[]>([]);
-  const mode = request?.mode ?? "search";
+  const { mode } = start.request;
+  const [ready, showRows] = useAfterFirstPaint(!!start.resumed || !!start.request.flowId);
   const commandsOnly = !flowState && (mode === "commands" || query.startsWith(">"));
   const searchQuery = !flowState && query.startsWith(">") ? query.slice(1) : query;
   const focusCommitFromBranchTip = useUiStore(
@@ -364,38 +331,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
     activePath ? s.toolsByPath[activePath] : undefined,
   );
   const loadTools = useRepoToolsStore((s) => s.loadTools);
-  const [pendingTool, setPendingTool] = useState<{
-    label: string;
-    run: string;
-  } | null>(null);
-  const [rebaseOpen, setRebaseOpen] = useState(false);
-  const [rebaseUpstream, setRebaseUpstream] = useState<string | undefined>();
-  const [compareOpen, setCompareOpen] = useState(false);
-  const compareUsed = useEverTrue(compareOpen);
-  const [undoOpen, setUndoOpen] = useState(false);
-  const [rebaseEditorOpen, setRebaseEditorOpen] = useState(false);
-  const [newBranchOpen, setNewBranchOpen] = useState(false);
-  const [stashCreateOpen, setStashCreateOpen] = useState(false);
-  const [cloneOpen, setCloneOpen] = useState(false);
-  const [initOpen, setInitOpen] = useState(false);
-  const [mergeSource, setMergeSource] = useState<string | null>(null);
-  const [tagTarget, setTagTarget] = useState<{
-    hash: string;
-    shortHash: string;
-  } | null>(null);
-  const [resetTarget, setResetTarget] = useState<string | null>(null);
   const totalCommits = repo?.commits.length ?? 0;
-
-  // A dialog that has been opened once stays mounted; before that it is absent
-  // from the tree and its chunk is never fetched.
-  const rebaseUsed = useEverTrue(rebaseOpen);
-  const undoUsed = useEverTrue(undoOpen);
-  const newBranchUsed = useEverTrue(newBranchOpen);
-  const stashCreateUsed = useEverTrue(stashCreateOpen);
 
   // Refresh the repo's tool manifest whenever the palette opens.
   useEffect(() => {
-    if (open && activePath) {
+    if (activePath) {
       void loadTools(activePath);
       void reloadStashes(activePath);
       const store = useRepoStore.getState();
@@ -411,13 +351,13 @@ export function AppCommandPalette({ open, setOpen, request }: {
         .catch(() => { if (!stale) setRemotes((prev) => (prev.length === 0 ? prev : [])); });
       return () => { stale = true; };
     }
-  }, [open, activePath, loadTools, reloadStashes]);
+  }, [start, activePath, loadTools, reloadStashes]);
 
   const branches = useMemo(() => repo?.branches ?? EMPTY_BRANCHES_LIST, [repo]);
   const tags = useMemo(() => repo?.tags ?? EMPTY_TAGS_LIST, [repo]);
 
   const filteredBranches = useStableList(useMemo(() => {
-    if (!open || commandsOnly || flowState) return EMPTY_BRANCHES_LIST;
+    if (!ready || commandsOnly || flowState) return EMPTY_BRANCHES_LIST;
     const q = query.trim().toLowerCase();
     if (!q) return branches.slice(0, 8);
     const out: Branch[] = [];
@@ -428,10 +368,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
       }
     }
     return out;
-  }, [open, commandsOnly, flowState, branches, query]));
+  }, [ready, commandsOnly, flowState, branches, query]));
 
   const filteredTags = useStableList(useMemo(() => {
-    if (!open || commandsOnly || flowState) return EMPTY_TAGS_LIST;
+    if (!ready || commandsOnly || flowState) return EMPTY_TAGS_LIST;
     const q = query.trim().toLowerCase();
     if (!q) return tags.slice(0, 5);
     const out: TagRef[] = [];
@@ -442,10 +382,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
       }
     }
     return out;
-  }, [open, commandsOnly, flowState, tags, query]));
+  }, [ready, commandsOnly, flowState, tags, query]));
 
   const filteredCommits = useStableList(useMemo(() => {
-    if (!open || commandsOnly || flowState || !repo) return EMPTY_COMMITS_LIST;
+    if (!ready || commandsOnly || flowState || !repo) return EMPTY_COMMITS_LIST;
     const commits = repo.commits;
     const q = query.trim().toLowerCase();
     if (!q) return commits.slice(0, 10);
@@ -474,7 +414,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
       }
     }
     return out;
-  }, [open, commandsOnly, flowState, repo, query]));
+  }, [ready, commandsOnly, flowState, repo, query]));
 
   const otherRepoPaths = useMemo(() => openPaths.filter((p) => p !== activePath), [openPaths, activePath]);
   const [otherRepoCommits, setOtherRepoCommits] = useState(NO_CROSS_REPO_RESULTS);
@@ -492,7 +432,6 @@ export function AppCommandPalette({ open, setOpen, request }: {
   }, [repo]);
   const currentBranch = repo?.branch ?? "";
   const { stagedCount, unstagedCount } = useMemo(() => {
-    if (!open) return { stagedCount: 0, unstagedCount: 0 };
     let stagedCount = 0;
     let unstagedCount = 0;
     for (const entry of statusEntries ?? []) {
@@ -501,11 +440,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
       if (entry.unstaged || entry.untracked) unstagedCount++;
     }
     return { stagedCount, unstagedCount };
-  }, [open, statusEntries]);
+  }, [statusEntries]);
   const stashCount = stashes?.length ?? 0;
 
   const allActions = useMemo((): ActionItem[] => {
-    if (!open) return EMPTY_ACTIONS;
+    if (!ready) return EMPTY_ACTIONS;
     const tabActions: {
       id: SidebarTab;
       group: ActionGroupId;
@@ -532,7 +471,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
             label: t("compare.title"),
             icon: <Columns2 className="size-3.5" />,
             keywords: "compare branches commits tags diff range merge base vergleichen branch vergleich",
-            onSelect: () => { setOpen(false); setCompareOpen(true); },
+            onSelect: () => { setOpen(false); dialogs.compare(); },
           },
           {
             id: "action:push",
@@ -652,7 +591,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
             keywords: "rebase interactive interaktiv todo squash fixup reword drop",
             onSelect: () => {
               setOpen(false);
-              setRebaseEditorOpen(true);
+              dialogs.rebaseEditor();
             },
           },
           ...(selectedCommit
@@ -719,7 +658,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
             keywords: "undo rueckgaengig rückgängig revert last operation reflog",
             onSelect: () => {
               setOpen(false);
-              setUndoOpen(true);
+              dialogs.undo();
             },
           },
           {
@@ -871,7 +810,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
                   setOpen(false);
                   if (!activePath) return;
                   if (action.confirm) {
-                    setPendingTool({ label: action.label, run: action.run });
+                    dialogs.tool({ label: action.label, run: action.run });
                   } else {
                     openTerminalTab(activePath, action.label, action.run);
                   }
@@ -912,7 +851,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
         keywords: "clone klonen git url remote herunterladen",
         onSelect: () => {
           setOpen(false);
-          setCloneOpen(true);
+          dialogs.clone();
         },
       },
       {
@@ -924,7 +863,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
         keywords: "init initialisieren neues repository anlegen create new",
         onSelect: () => {
           setOpen(false);
-          setInitOpen(true);
+          dialogs.init();
         },
       },
       ...[...openPaths, ...recentPaths.filter((p) => !openPaths.includes(p))]
@@ -1013,8 +952,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
     activePath,
     addRepo,
     checkoutBranch,
-    open,
     currentBranch,
+    dialogs,
+    ready,
     ideLaunchCommand,
     openBlameEditor,
     openCommandLog,
@@ -1040,7 +980,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
   ]);
 
   const flowEntries = useMemo((): GitFlowEntry[] => {
-    if (!open) return EMPTY_FLOW_ENTRIES;
+    if (!ready) return EMPTY_FLOW_ENTRIES;
     return buildGitFlows({
     t,
     activePath,
@@ -1077,49 +1017,23 @@ export function AppCommandPalette({ open, setOpen, request }: {
     openTerminal: (label, command) => {
       if (activePath) openTerminalTab(activePath, label, command);
     },
-    resume: (id, args) => {
-      setQuery("");
-      setFlowState({ id, args, labels: args, queries: ["", ...args.map(() => "")], base: args.length, direct: true });
-      const step = flowByIdRef.current.get(id)?.step(args);
-      if (step) setSelection(firstStepValue(step, `${id}/${args.length}`, ""));
-      setOpen(true);
-    },
-    dialogs: {
-      merge: setMergeSource,
-      rebase: (upstream) => {
-        setRebaseUpstream(upstream);
-        setRebaseOpen(true);
-      },
-      reset: setResetTarget,
-      newBranch: () => setNewBranchOpen(true),
-      tag: (hash, shortHash) => setTagTarget({ hash, shortHash }),
-      stash: () => setStashCreateOpen(true),
-    },
+    resume: dialogs.resume,
+    dialogs,
   });
   }, [
-    open, t, activePath, branches, tags, repo, stashes, remotes, currentBranch, headCommit, selectedCommit, stagedCount,
+    ready, t, activePath, branches, tags, repo, stashes, remotes, currentBranch, headCommit, selectedCommit, stagedCount,
     statusEntries, mergeState, rebaseState, cherryPickState, openPaths, recentPaths, setActiveRepo, addRepo,
-    focusCommitFromBranchTip, requestCommitHistoryFocus, setRepoSidebarTab, router, openTerminalTab, setOpen,
+    focusCommitFromBranchTip, requestCommitHistoryFocus, setRepoSidebarTab, router, openTerminalTab, dialogs,
   ]);
   const flowById = useMemo(() => new Map(flowEntries.map((entry) => [entry.flow.id, entry.flow])), [flowEntries]);
-  flowByIdRef.current = flowById;
   const entryById = useMemo(() => new Map(flowEntries.map((entry) => [entry.flow.id, entry])), [flowEntries]);
   const activeFlow = flowState ? flowById.get(flowState.id) ?? null : null;
-  const activeStep: PaletteStep | null = activeFlow && flowState ? activeFlow.step(flowState.args) : null;
+  const stepArgs = flowState?.args;
+  const activeStep = useMemo((): PaletteStep | null => activeFlow && stepArgs ? activeFlow.step(stepArgs) : null, [activeFlow, stepArgs]);
   const stepToken = flowState ? `${flowState.id}/${flowState.args.length}` : "";
-
-  // When a flow is resumed while the palette was closed, flowById populates on the
-  // opening render; preselect its first step option (e.g. Cancel on force-delete).
-  useEffect(() => {
-    if (!open || !activeStep || selectionRef.current) return;
-    setSelection(firstStepValue(activeStep, stepToken, query));
-  }, [open, activeStep, stepToken, query, setSelection]);
 
   const runFlow = useCallback((flow: PaletteFlow, args: string[], alt: boolean) => {
     setOpen(false);
-    setFlowState(null);
-    setQuery("");
-    setSelection("");
     void Promise.resolve(flow.run(args, alt)).catch((e) => toastError(String(e)));
   }, [setOpen]);
 
@@ -1132,7 +1046,6 @@ export function AppCommandPalette({ open, setOpen, request }: {
     const nextQuery = step.kind === "input" && typeof step.initial === "string" ? step.initial : "";
     setFlowState({ id: flow.id, ...next });
     setQuery(nextQuery);
-    setSelection(firstStepValue(step, `${flow.id}/${next.args.length}`, nextQuery));
     if (step.kind === "input" && typeof step.initial === "function") {
       void step.initial().then((value) => setQuery((current) => current || value)).catch(() => {});
     }
@@ -1152,8 +1065,8 @@ export function AppCommandPalette({ open, setOpen, request }: {
     recordCommand(match.flow.id);
     setFlowState({ id: match.flow.id, args: [], labels: [], queries: [queryRef.current], base: 0, direct: false });
     setQuery(match.option.label);
-    setSelection(`opt:${match.flow.id}/0:${match.option.id}`);
-  }, [recordCommand]);
+    selection.prefer(`opt:${match.flow.id}/0:${match.option.id}`);
+  }, [recordCommand, selection]);
 
   const goBackRef = useRef<() => void>(() => {});
   const pickInFlow = useCallback((id: string, label: string) => {
@@ -1173,7 +1086,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const goBack = useCallback(() => {
     if (!flowState) return;
     if (flowState.args.length <= flowState.base) {
-      if (flowState.direct) setOpen(false);
+      if (flowState.direct) {
+        setOpen(false);
+        return;
+      }
       setQuery(flowState.queries[0] ?? "");
       setFlowState(null);
       return;
@@ -1187,9 +1103,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
       queries: flowState.queries.slice(0, -1),
     });
     setQuery(restored);
-    const step = activeFlow?.step(args);
-    if (step) setSelection(firstStepValue(step, `${flowState.id}/${args.length}`, restored));
-  }, [activeFlow, flowState, setOpen]);
+  }, [flowState, setOpen]);
   goBackRef.current = goBack;
 
   const allCommands = useMemo((): ActionItem[] => [
@@ -1215,7 +1129,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
     [allCommands],
   );
   const rankedActions = useMemo((): RankedAction[] => {
-    if (!open || flowState) return EMPTY_RANKED;
+    if (flowState) return EMPTY_RANKED;
     const q = normalizeHelpSearch(searchQuery);
     const pool = allCommands
       .map((item, index) => ({ item, index }))
@@ -1237,7 +1151,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
       });
     }
     return ranked.sort((a, b) => b.score - a.score);
-  }, [open, flowState, allCommands, actionHaystacks, commandsOnly, recentCommands, searchQuery]);
+  }, [flowState, allCommands, actionHaystacks, commandsOnly, recentCommands, searchQuery]);
   const filteredActions = useMemo(() => rankedActions.map((r) => r.item), [rankedActions]);
   const positionsById = useMemo(() => new Map(rankedActions.map((r) => [r.item.id, r.positions])), [rankedActions]);
 
@@ -1248,10 +1162,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
   }, [commandsOnly, filteredActions, recentCommands, searchQuery]);
 
   const inlineMatches = useMemo((): InlineArgMatch[] => {
-    if (!open || flowState) return EMPTY_INLINE;
+    if (flowState) return EMPTY_INLINE;
     const usable = flowEntries.filter((entry) => !entry.hidden && !entry.disabled).map((entry) => entry.flow);
     return inlineArgMatches(searchQuery, usable);
-  }, [open, flowEntries, flowState, searchQuery]);
+  }, [flowEntries, flowState, searchQuery]);
 
   const actionGroups = useMemo(() => {
     const order: ActionGroupId[] = ["repos", "git", "views", "repo", "prci", "help"];
@@ -1370,8 +1284,14 @@ export function AppCommandPalette({ open, setOpen, request }: {
     return flow.step([])?.kind === "pick" ? { flow, args: [], start: true } : { flow, args: [] };
   }, [activeFlow, activeStep, flowById, flowState, inlineMatches, query, stepToken]);
 
+  const keyDownRef = useRef<(e: KeyboardEvent<HTMLDivElement>) => void>(() => {});
   const handleCommandKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
+      if (!ready && (e.key === "Enter" || e.key === "Home" || e.key === "End" || e.key.startsWith("Arrow") || (e.ctrlKey && "npjk".includes(e.key)))) {
+        showRows();
+        keyDownRef.current(e);
+        return;
+      }
       if (e.key === "Backspace" && flowState && query === "" && !e.nativeEvent.isComposing) {
         e.preventDefault();
         goBack();
@@ -1380,11 +1300,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
       const isModifier = IS_MAC ? e.metaKey : e.ctrlKey;
       if (!isModifier || e.key !== "Enter") return;
       e.preventDefault();
-      if (!flowState && selectionRef.current.startsWith("branch:")) {
-        performCheckout(selectionRef.current.slice("branch:".length));
+      if (!flowState && selection.get().startsWith("branch:")) {
+        performCheckout(selection.get().slice("branch:".length));
         return;
       }
-      const target = altTarget(selectionRef.current);
+      const target = altTarget(selection.get());
       if (target?.start) {
         startFlow(target.flow.id);
         return;
@@ -1394,33 +1314,29 @@ export function AppCommandPalette({ open, setOpen, request }: {
         runFlow(target.flow, target.args, true);
       }
     },
-    [altTarget, flowState, goBack, performCheckout, query, recordCommand, runFlow, startFlow],
+    [altTarget, flowState, goBack, performCheckout, query, ready, recordCommand, runFlow, selection, showRows, startFlow],
   );
-
-  useEffect(() => {
-    if (open) return;
-    setQuery("");
-    setFlowState(null);
-    setSelection("");
-  }, [open]);
+  keyDownRef.current = handleCommandKeyDown;
 
   const startFlowRef = useRef(startFlow);
   startFlowRef.current = startFlow;
-  useEffect(() => {
-    if (!request) return;
-    setFlowState(null);
+  useLayoutEffect(() => {
+    const { request, resumed } = start;
     setQuery("");
-    setSelection("");
-    if (request.flowId) startFlowRef.current(request.flowId, [], [], true);
-  }, [request]);
-
-  const handleOpenChange = useCallback((next: boolean) => {
-    setOpen(next);
-    if (!next) {
-      setQuery("");
-      setFlowState(null);
+    if (resumed) {
+      const { id, args } = resumed;
+      setFlowState({ id, args, labels: args, queries: ["", ...args.map(() => "")], base: args.length, direct: true });
+      return;
     }
-  }, [setOpen]);
+    setFlowState(null);
+    if (request.flowId) startFlowRef.current(request.flowId, [], [], true);
+  }, [start]);
+
+  escapeRef.current = (event) => {
+    if (!flowState) return;
+    event.preventDefault();
+    goBack();
+  };
 
   const runAction = useCallback((item: ActionItem) => {
     if (!item.flowId) recordCommand(item.id);
@@ -1438,6 +1354,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
   );
 
   const queryTrimmed = query.trim();
+  const inputLabel = activeStep?.title ?? (commandsOnly ? t("palette.commandsTitle") : t("appSearch.dialogTitle"));
   const searchMode = !flowState && !commandsOnly;
   const findTrackedFiles = searchMode && !!activePath && !repo?.is_bare && !!queryTrimmed && !githubLink;
   const showRefs = searchMode;
@@ -1448,6 +1365,26 @@ export function AppCommandPalette({ open, setOpen, request }: {
       filteredTags.length > 0 ||
       filteredCommits.length > 0 ||
       otherRepoCommits.groups.length > 0));
+
+  const leadingRows = inlineMatches.length + recentActions.length + (githubLink ? 1 : 0);
+  const actionRows = actionGroups.reduce((sum, group) => sum + group.items.length, 0);
+  const totalRows = activeStep
+    ? activeStep.kind === "pick" ? activeStep.options.length : 0
+    : leadingRows + actionRows + filteredBranches.length + filteredTags.length + filteredCommits.length + otherRepoCommits.groups.length;
+  const results = `${start.request.nonce}\n${stepToken}\n${commandsOnly}\n${query}`;
+  const { limit, reveal } = useRowLimit(results, totalRows);
+  let rowsLeft = limit - leadingRows;
+  const take = <T,>(rows: T[]): T[] => {
+    const shown = rows.length > rowsLeft ? rows.slice(0, Math.max(0, rowsLeft)) : rows;
+    rowsLeft -= rows.length;
+    return shown;
+  };
+  const shownGroups = actionGroups
+    .map((group) => ({ ...group, items: take(group.items) }))
+    .filter((group) => group.items.length > 0);
+  const shownBranches = useStableList(take(filteredBranches));
+  const shownTags = useStableList(take(filteredTags));
+  const shownCommits = useStableList(take(filteredCommits));
 
   const showDeepSearchHint =
     searchMode && queryTrimmed.length > 0 && filteredCommits.length === 0 && totalCommits > 0;
@@ -1460,27 +1397,14 @@ export function AppCommandPalette({ open, setOpen, request }: {
       <CrossRepoSearch
         paths={otherRepoPaths}
         query={flowState || commandsOnly ? "" : query}
-        enabled={open}
+        enabled
         onResults={setOtherRepoCommits}
       />
-      {/* ── Command dialog ───────────────────────────────────────────────────── */}
-      <CommandDialog
-        open={open}
-        onOpenChange={handleOpenChange}
-        onEscapeKeyDown={(event) => {
-          if (!flowState) return;
-          event.preventDefault();
-          goBack();
-        }}
-        title={commandsOnly || flowState ? t("palette.commandsTitle") : t("appSearch.dialogTitle")}
-        description={commandsOnly || flowState ? t("palette.commandsDescription") : t("appSearch.dialogDescription")}
-        className="sm:max-w-3xl"
-      >
-        <PaletteCommandShell
-          selectionRef={selectionRef}
-          setSelectionRef={shellSetSelectionRef}
-          onKeyDown={handleCommandKeyDown}
-        >
+      <DialogHeader className="sr-only">
+        <DialogTitle>{commandsOnly || flowState ? t("palette.commandsTitle") : t("appSearch.dialogTitle")}</DialogTitle>
+        <DialogDescription>{commandsOnly || flowState ? t("palette.commandsDescription") : t("appSearch.dialogDescription")}</DialogDescription>
+      </DialogHeader>
+        <PaletteRoot selection={selection} results={results} reveal={reveal} onKeyDown={handleCommandKeyDown}>
           {breadcrumb && (
             <nav aria-label={t("palette.breadcrumb")} className="flex min-w-0 items-center gap-1 px-3 pt-2 text-[0.6875rem] text-muted-foreground">
               {breadcrumb.map((part, index) => (
@@ -1491,30 +1415,30 @@ export function AppCommandPalette({ open, setOpen, request }: {
               ))}
             </nav>
           )}
-          <CommandInput
-            aria-label={activeStep?.title ?? (commandsOnly ? t("palette.commandsTitle") : t("appSearch.dialogTitle"))}
+          <PaletteInput
+            aria-label={inputLabel}
             placeholder={activeStep
               ? activeStep.kind === "confirm" ? t("palette.placeholderOption") : activeStep.placeholder
               : commandsOnly ? t("palette.commandsPlaceholder") : t("appSearch.inputPlaceholder")}
             value={query}
             onValueChange={setQuery}
           />
-          <CommandList className="max-h-none flex-1">
+          <PaletteList label={inputLabel}>
             {activeStep ? (
-              <PaletteStepView step={activeStep} query={query} token={stepToken} onPick={pickInFlow} />
+              <PaletteStepView step={activeStep} query={query} token={stepToken} limit={limit} onPick={pickInFlow} />
             ) : (
             <>
-            {!hasResults && !githubLink && (!searchMode || otherRepoCommits.pending === 0) && (
-              <CommandEmpty>{t("appSearch.empty")}</CommandEmpty>
+            {ready && !hasResults && !githubLink && (!searchMode || otherRepoCommits.pending === 0) && (
+              <PaletteEmpty>{t("appSearch.empty")}</PaletteEmpty>
             )}
 
             {inlineMatches.length > 0 && (
-              <CommandGroup heading={commandsOnly ? t("palette.groupTopHits") : t("palette.groupCommands")}>
+              <PaletteGroup heading={commandsOnly ? t("palette.groupTopHits") : t("palette.groupCommands")}>
                 {inlineMatches.map((match) => {
                   const entry = entryById.get(match.flow.id);
                   const hint = entry?.hint && match.option.id === match.option.label ? `${entry.hint} ${match.option.id}` : entry?.hint;
                   return (
-                    <CommandItem key={inlineValue(match)} value={inlineValue(match)} onSelect={() => commandsOnly ? startFlow(match.flow.id, [match.option.id], [match.option.label]) : stageInline(match)}>
+                    <PaletteItem key={inlineValue(match)} value={inlineValue(match)} onSelect={() => commandsOnly ? startFlow(match.flow.id, [match.option.id], [match.option.label]) : stageInline(match)}>
                       {entry?.icon}
                       <span className="flex min-w-0 flex-1 items-center gap-1 text-xs">
                         <span className="shrink-0 text-muted-foreground">{match.flow.title}</span>
@@ -1522,21 +1446,21 @@ export function AppCommandPalette({ open, setOpen, request }: {
                         <span className="truncate font-mono"><Highlight text={match.option.label} positions={match.argPositions} /></span>
                       </span>
                       <PaletteRowMeta hint={hint} detail={match.option.detail} />
-                    </CommandItem>
+                    </PaletteItem>
                   );
                 })}
-              </CommandGroup>
+              </PaletteGroup>
             )}
 
             {recentActions.length > 0 && (
-              <CommandGroup heading={t("palette.groupRecent")}>
+              <PaletteGroup heading={t("palette.groupRecent")}>
                 {recentActions.map((item) => renderAction(item, `recent:${item.id}`))}
-              </CommandGroup>
+              </PaletteGroup>
             )}
 
             {githubLink && searchMode && (
-              <CommandGroup heading="GitHub">
-                <CommandItem
+              <PaletteGroup heading="GitHub">
+                <PaletteItem
                   value={`github-link ${query}`}
                   onSelect={() => {
                     setOpen(false);
@@ -1550,61 +1474,55 @@ export function AppCommandPalette({ open, setOpen, request }: {
                   <span className="min-w-0 flex-1 truncate text-xs">
                     {t(l10nKeyForLink(githubLink.kind), { repo: githubLink.repo, number: githubLink.number })}
                   </span>
-                </CommandItem>
-              </CommandGroup>
+                </PaletteItem>
+              </PaletteGroup>
             )}
 
-            {actionGroups.map((group, idx) => (
+            {shownGroups.map((group, idx) => (
               <Fragment key={group.id}>
-                {idx > 0 && <CommandSeparator />}
-                <CommandGroup heading={group.heading}>
+                {idx > 0 && !query && <PaletteSeparator />}
+                <PaletteGroup heading={group.heading}>
                   {group.items.map((a) => renderAction(a))}
-                </CommandGroup>
+                </PaletteGroup>
               </Fragment>
             ))}
 
             {showRefs && (
             <>
-            {actionGroups.length > 0 &&
-              (filteredBranches.length > 0 || filteredTags.length > 0 || filteredCommits.length > 0) && (
-                <CommandSeparator />
-              )}
+            {!query && actionGroups.length > 0 && (shownBranches.length > 0 || shownTags.length > 0 || shownCommits.length > 0) && <PaletteSeparator />}
 
-            {filteredBranches.length > 0 && (
-              <PaletteBranchGroup branches={filteredBranches} modKey={MOD_KEY} onSelect={onFocusBranch} />
+            {shownBranches.length > 0 && (
+              <PaletteBranchGroup branches={shownBranches} modKey={MOD_KEY} onSelect={onFocusBranch} />
             )}
 
-            {filteredBranches.length > 0 && filteredTags.length > 0 && (
-              <CommandSeparator />
+            {!query && shownBranches.length > 0 && shownTags.length > 0 && <PaletteSeparator />}
+
+            {shownTags.length > 0 && (
+              <PaletteTagGroup tags={shownTags} onSelect={onFocusTag} />
             )}
 
-            {filteredTags.length > 0 && (
-              <PaletteTagGroup tags={filteredTags} onSelect={onFocusTag} />
+            {!query && (shownBranches.length > 0 || shownTags.length > 0) && shownCommits.length > 0 && <PaletteSeparator />}
+
+            {shownCommits.length > 0 && (
+              <PaletteCommitGroup commits={shownCommits} onSelect={onFocusCommit} />
             )}
 
-            {(filteredBranches.length > 0 || filteredTags.length > 0) &&
-              filteredCommits.length > 0 && <CommandSeparator />}
-
-            {filteredCommits.length > 0 && (
-              <PaletteCommitGroup commits={filteredCommits} onSelect={onFocusCommit} />
-            )}
-
-            <CrossRepoGroups groups={otherRepoCommits.groups} onSelect={onOpenOtherRepoCommit} />
-            {findTrackedFiles && activePath && <CommandGroup heading={t("blamePage.explorerLabel")}>
-              <CommandItem value="action:find-tracked-files" onSelect={() => {
-                handleOpenChange(false);
+            {rowsLeft > 0 && <CrossRepoGroups groups={otherRepoCommits.groups} onSelect={onOpenOtherRepoCommit} />}
+            {rowsLeft > 0 && findTrackedFiles && activePath && <PaletteGroup heading={t("blamePage.explorerLabel")}>
+              <PaletteItem value="action:find-tracked-files" onSelect={() => {
+                setOpen(false);
                 openBlameEditor(activePath, undefined, queryTrimmed);
                 void router.navigate({ to: "/" });
               }}>
                 <Search className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate text-xs">{t("appSearch.findTrackedFiles", { query: queryTrimmed })}</span>
-              </CommandItem>
-            </CommandGroup>}
+              </PaletteItem>
+            </PaletteGroup>}
             </>
             )}
             </>
             )}
-          </CommandList>
+          </PaletteList>
 
           {/* Footer */}
           <div className="flex flex-wrap items-center gap-3 border-t border-border/40 px-3 py-1.5 text-[0.625rem] text-muted-foreground/60">
@@ -1661,8 +1579,77 @@ export function AppCommandPalette({ open, setOpen, request }: {
               </>
             )}
           </div>
-        </PaletteCommandShell>
-      </CommandDialog>
+        </PaletteRoot>
+    </>
+  );
+}
+
+export function AppCommandPalette({ open, setOpen, request }: {
+  open: boolean;
+  setOpen: SetOpen;
+  request: PaletteRequest;
+}) {
+  const { t } = useTranslation();
+  const activePath = useRepoStore((s) => s.activePath);
+  const escapeRef = useRef<((event: globalThis.KeyboardEvent) => void) | null>(null);
+  const [start, setStart] = useState<PaletteStart>({ request, resumed: null });
+  if (start.request !== request) setStart({ request, resumed: null });
+  const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
+  const [rebaseOpen, setRebaseOpen] = useState(false);
+  const [rebaseUpstream, setRebaseUpstream] = useState<string | undefined>();
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [undoOpen, setUndoOpen] = useState(false);
+  const [rebaseEditorOpen, setRebaseEditorOpen] = useState(false);
+  const [newBranchOpen, setNewBranchOpen] = useState(false);
+  const [stashCreateOpen, setStashCreateOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [initOpen, setInitOpen] = useState(false);
+  const [mergeSource, setMergeSource] = useState<string | null>(null);
+  const [tagTarget, setTagTarget] = useState<{ hash: string; shortHash: string } | null>(null);
+  const [resetTarget, setResetTarget] = useState<string | null>(null);
+
+  // A dialog that has been opened once stays mounted; before that it is absent
+  // from the tree and its chunk is never fetched.
+  const compareUsed = useEverTrue(compareOpen);
+  const rebaseUsed = useEverTrue(rebaseOpen);
+  const undoUsed = useEverTrue(undoOpen);
+  const newBranchUsed = useEverTrue(newBranchOpen);
+  const stashCreateUsed = useEverTrue(stashCreateOpen);
+  const branches = useRepoStore((s) => newBranchUsed && s.activePath ? s.repos[s.activePath]?.branches : undefined) ?? EMPTY_BRANCHES_LIST;
+
+  const dialogs = useMemo((): PaletteDialogActions => ({
+    merge: setMergeSource,
+    rebase: (upstream) => {
+      setRebaseUpstream(upstream);
+      setRebaseOpen(true);
+    },
+    reset: setResetTarget,
+    newBranch: () => setNewBranchOpen(true),
+    tag: (hash, shortHash) => setTagTarget({ hash, shortHash }),
+    stash: () => setStashCreateOpen(true),
+    compare: () => setCompareOpen(true),
+    undo: () => setUndoOpen(true),
+    rebaseEditor: () => setRebaseEditorOpen(true),
+    clone: () => setCloneOpen(true),
+    init: () => setInitOpen(true),
+    tool: setPendingTool,
+    resume: (id, args) => {
+      setStart(({ request }) => ({ request, resumed: { id, args } }));
+      setOpen(true);
+    },
+  }), [setOpen]);
+
+  return (
+    <>
+      <Dialog shielded open={open} onOpenChange={setOpen}>
+        <DialogContent
+          className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-3xl"
+          showCloseButton={false}
+          onEscapeKeyDown={(event) => escapeRef.current?.(event)}
+        >
+          <PaletteBody setOpen={setOpen} start={start} dialogs={dialogs} escapeRef={escapeRef} />
+        </DialogContent>
+      </Dialog>
 
       {/* Each dialog enters the tree on its first open and stays, so closing
           still plays its exit animation. `fallback={null}` matches what a
@@ -1766,7 +1753,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
             <AlertDialogAction
               onClick={() => {
                 if (activePath && pendingTool) {
-                  openTerminalTab(activePath, pendingTool.label, pendingTool.run);
+                  useTerminalStore.getState().openTab(activePath, pendingTool.label, pendingTool.run);
                 }
                 setPendingTool(null);
               }}
