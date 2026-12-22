@@ -298,15 +298,24 @@ export function Settings() {
   const isSearching = settingsQuery.trim().length > 0;
   const normalizedQuery = settingsQuery.trim().toLowerCase();
   const aiKeyLoadedRef = useRef(false);
+  const aiApiKeyDraftRef = useRef(aiApiKeyDraft);
+  aiApiKeyDraftRef.current = aiApiKeyDraft;
   useEffect(() => {
     if (aiKeyLoadedRef.current || (!isSearching && activeSection !== "ai")) return;
     aiKeyLoadedRef.current = true;
+    const startDraft = aiApiKeyDraftRef.current;
+    const startStored = useCommitPrefs.getState().aiProviderApiKey;
     void import("@/lib/secure-storage").then(({ secureGet, AI_KEY_KEYRING_KEY }) =>
       secureGet(AI_KEY_KEYRING_KEY).then((v) => {
-        if (v != null) {
-          setAiProviderApiKey(v);
-          setAiApiKeyDraft(v);
+        if (v == null) return;
+        if (
+          aiApiKeyDraftRef.current !== startDraft ||
+          useCommitPrefs.getState().aiProviderApiKey !== startStored
+        ) {
+          return;
         }
+        setAiProviderApiKey(v);
+        setAiApiKeyDraft(v);
       }).catch(() => {}),
     );
   }, [activeSection, isSearching, setAiProviderApiKey]);

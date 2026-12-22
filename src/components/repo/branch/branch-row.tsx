@@ -194,7 +194,10 @@ export function BranchRowMenuContent({
     !!(showDelete && onDelete);
 
   return (
-    <ContextMenuContent onCloseAutoFocus={onCloseAutoFocus}>
+    <ContextMenuContent
+      onCloseAutoFocus={onCloseAutoFocus}
+      onContextMenu={(event) => event.preventDefault()}
+    >
       <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onExplain(branch))}>
         <Sparkles className="h-3.5 w-3.5 text-primary" />
         {t("branch.menuExplainBranch")}

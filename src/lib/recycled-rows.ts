@@ -10,7 +10,7 @@ import {
 
 export function useRecycledRows(list: RefObject<HTMLElement | null>, attribute: string) {
   const focused = useRef<{ element: HTMLElement; row: string } | null>(null);
-  const pressed = useRef<string | null>(null);
+  const pressed = useRef<string | null | undefined>(undefined);
   useLayoutEffect(() => {
     const current = focused.current;
     if (!current) return;
@@ -29,7 +29,9 @@ export function useRecycledRows(list: RefObject<HTMLElement | null>, attribute: 
     const rowAt = (target: EventTarget) =>
       (target as Element).closest(`[${attribute}]`)?.getAttribute(attribute) ?? null;
     const rejectOtherRow = (event: MouseEvent<HTMLElement>) => {
-      if (rowAt(event.target) === pressed.current) return;
+      const from = pressed.current;
+      pressed.current = undefined;
+      if (from === undefined || rowAt(event.target) === from) return;
       event.preventDefault();
       event.stopPropagation();
     };

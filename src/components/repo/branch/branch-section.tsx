@@ -163,7 +163,7 @@ export function BranchSection({
         if (!branch) return;
         event.preventDefault();
         event.stopPropagation();
-        openBranchMenu(branch, event.clientX, event.clientY);
+        openBranchMenu(branch, event.clientX, event.clientY, row);
       }}
       onKeyDownCapture={(event) => {
         if (!path) return;

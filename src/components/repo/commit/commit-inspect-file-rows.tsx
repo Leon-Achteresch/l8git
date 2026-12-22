@@ -126,9 +126,11 @@ export const InspectFileRows = memo(function InspectFileRows({
     setMenuPath(null);
     setMenuEpoch((epoch) => epoch + 1);
   }, [indices, menuPath]);
-  const captureMenuFile = (target: EventTarget) => {
+  const captureMenuFile = (target: EventTarget): boolean => {
     const row = (target as Element).closest<HTMLElement>("[data-file-path]");
-    if (row) setMenuPath(row.dataset.filePath ?? null);
+    if (!row) return false;
+    setMenuPath(row.dataset.filePath ?? null);
+    return true;
   };
 
   return (
@@ -149,7 +151,12 @@ export const InspectFileRows = memo(function InspectFileRows({
           <div
             className="relative"
             style={{ height: virtualizer.getTotalSize() }}
-            onContextMenuCapture={(event) => captureMenuFile(event.target)}
+            onContextMenuCapture={(event) => {
+              if (!captureMenuFile(event.target)) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }}
             onPointerDownCapture={(event) => {
               if (event.pointerType !== "mouse") captureMenuFile(event.target);
             }}

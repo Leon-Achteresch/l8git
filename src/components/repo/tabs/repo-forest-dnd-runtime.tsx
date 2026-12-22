@@ -14,14 +14,15 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useCallback, useLayoutEffect, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import {
   IDLE_SORTABLE_STATE,
-  RepoForestDndContext,
-  type SortableBinderProps,
+  type SortableRegistration,
+  type SortableRegistry,
 } from "./repo-forest-dnd-context";
 
-function SortableBinder({ id, elementRef, nodeSetterRef, onState }: SortableBinderProps) {
+function SortableBinder({ entry }: { entry: SortableRegistration }) {
+  const { id, elementRef, nodeSetterRef, onState } = entry;
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
     id,
     animateLayoutChanges: () => false,
@@ -52,14 +53,19 @@ function SortableBinder({ id, elementRef, nodeSetterRef, onState }: SortableBind
 }
 
 export function RepoForestDndRuntime({
+  registry,
   sortableKeys,
   vertical = false,
-  children,
 }: {
+  registry: SortableRegistry;
   sortableKeys: string[];
   vertical?: boolean;
-  children: ReactNode;
 }) {
+  const entries = useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
   const moveNodeRelativeTo = useRepoGroupsStore((s) => s.moveNodeRelativeTo);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -84,9 +90,9 @@ export function RepoForestDndRuntime({
           vertical ? verticalListSortingStrategy : horizontalListSortingStrategy
         }
       >
-        <RepoForestDndContext.Provider value={SortableBinder}>
-          {children}
-        </RepoForestDndContext.Provider>
+        {entries.map((entry) => (
+          <SortableBinder key={entry.key} entry={entry} />
+        ))}
       </SortableContext>
     </DndContext>
   );

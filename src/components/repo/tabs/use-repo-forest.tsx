@@ -8,11 +8,16 @@ import { useRepoStore } from "@/lib/repo-store";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
+import {
+  createSortableRegistry,
+  RepoForestDndRegistryContext,
+  type SortableRegistry,
+} from "./repo-forest-dnd-context";
 
 type DndRuntimeComponent = ComponentType<{
+  registry: SortableRegistry;
   sortableKeys: string[];
   vertical?: boolean;
-  children: ReactNode;
 }>;
 
 let cachedDndRuntime: DndRuntimeComponent | null = null;
@@ -107,10 +112,12 @@ export function RepoForestDnd({
   children: ReactNode;
 }) {
   const [Runtime, setRuntime] = useState<DndRuntimeComponent | null>(() => cachedDndRuntime);
+  const registry = useMemo(() => createSortableRegistry(), []);
   const needsDnd = sortableKeys.length > 1;
 
-  // Defer loading @dnd-kit (~45 KB) out of startup; only load after first paint
-  // idle once there are at least 2 tabs/groups that can actually be reordered.
+  // Defer loading @dnd-kit (~45 KB) out of startup; load after first paint
+  // idle once there are at least 2 tabs/groups that can be reordered.
+  // Render the runtime as a sibling so tabs/groups never unmount or lose focus.
   useEffect(() => {
     if (!needsDnd || Runtime) return;
     let cancelled = false;
@@ -136,10 +143,12 @@ export function RepoForestDnd({
     };
   }, [needsDnd, Runtime]);
 
-  if (!Runtime || !needsDnd) return <>{children}</>;
   return (
-    <Runtime sortableKeys={sortableKeys} vertical={vertical}>
+    <RepoForestDndRegistryContext.Provider value={registry}>
       {children}
-    </Runtime>
+      {Runtime && (
+        <Runtime registry={registry} sortableKeys={sortableKeys} vertical={vertical} />
+      )}
+    </RepoForestDndRegistryContext.Provider>
   );
 }

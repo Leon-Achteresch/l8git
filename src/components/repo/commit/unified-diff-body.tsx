@@ -38,7 +38,6 @@ import { workspaceScale } from "@/lib/responsive-workspace";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { anchorAt, indexDiffHunks, sideLineKey, type DiffAnchor } from "@/lib/github-ui/diff-ranges";
 
-// Matches lineWrap (1rem leading plus py-0.5), so row measurement confirms the estimate.
 const LINE_HEIGHT_PX = 20;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
