@@ -11,14 +11,11 @@ pub fn run<F>(future: F, canceled: oneshot::Receiver<()>) -> Outcome
 where
     F: Future<Output = Outcome>,
 {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
+    let handle = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle,
         Err(error) => return Err(crate::coded!(ServerExecutorUnavailable, error = error)),
     };
-    runtime.block_on(async move {
+    handle.block_on(async move {
         tokio::select! {
             result = future => result,
             _ = canceled => Err(CANCELED.to_string()),

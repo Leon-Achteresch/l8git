@@ -19,6 +19,10 @@ use crate::server::{dispatch, exec, resources};
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const WIRE_CAPACITY: usize = 256;
+pub const INBOX_CAPACITY: usize = 2;
+const MAX_RUNNING_REQUESTS: usize = 256;
+
+static REQUEST_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_RUNNING_REQUESTS);
 
 #[derive(Clone, Debug)]
 pub enum Frame {
@@ -35,7 +39,7 @@ impl Frame {
     }
 }
 
-pub type Inbox = mpsc::UnboundedReceiver<Frame>;
+pub type Inbox = mpsc::Receiver<Frame>;
 pub type Wire = mpsc::Sender<Frame>;
 
 pub fn router(state: Arc<ServerState>) -> Router {
@@ -74,7 +78,7 @@ async fn upgrade(State(state): State<Arc<ServerState>>, ws: WebSocketUpgrade) ->
 
 async fn socket_session(state: Arc<ServerState>, socket: WebSocket) -> Result<(), String> {
     let (mut sink, mut stream) = socket.split();
-    let (in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+    let (in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
     let (wire, mut wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
 
     let writer = tokio::spawn(async move {
@@ -98,7 +102,7 @@ async fn socket_session(state: Arc<ServerState>, socket: WebSocket) -> Result<()
                 Message::Ping(_) | Message::Pong(_) => continue,
                 Message::Close(_) => break,
             };
-            if in_tx.send(frame).is_err() {
+            if in_tx.send(frame).await.is_err() {
                 break;
             }
         }
@@ -342,6 +346,7 @@ fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending
     let (cancel, canceled) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let _cancel_on_abort = cancel;
+        let _slot = REQUEST_SLOTS.acquire().await;
         let tracked = resources::tracked(&cmd).then(|| (cmd.clone(), args.clone()));
         let result = tokio::task::spawn_blocking(move || {
             let result = exec::run(dispatch::dispatch(&cmd, args, &ctx), canceled);
@@ -555,7 +560,7 @@ mod tests {
     async fn a_peer_that_never_says_hello_is_dropped_and_frees_its_session_slot() {
         let psk = crypto::decode_psk(&crypto::random_psk_b64()).unwrap();
         let state = ServerState::new("host-quiet".into(), psk, vec![]);
-        let (_in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+        let (_in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
         let (wire_tx, _wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
         let error = session(state.clone(), in_rx, wire_tx)
             .await
@@ -571,7 +576,7 @@ mod tests {
         let slots: Vec<_> = (0..crate::server::state::MAX_SESSIONS)
             .map(|_| state.acquire_session().unwrap())
             .collect();
-        let (_in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+        let (_in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
         let (wire_tx, _wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
         let error = session(state.clone(), in_rx, wire_tx)
             .await
@@ -584,13 +589,14 @@ mod tests {
     async fn a_session_over_plain_channels_completes_the_handshake_and_serves_frames() {
         let psk = crypto::decode_psk(&crypto::random_psk_b64()).unwrap();
         let state = ServerState::new("host-x".into(), psk, vec![]);
-        let (in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+        let (in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
         let (wire_tx, mut wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
         let task = tokio::spawn(session(state, in_rx, wire_tx));
 
         let (handshake, hello) = crypto::client_hello(&psk, "host-x");
         in_tx
             .send(Frame::Binary(serde_json::to_vec(&hello).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Text(welcome_raw)) = wire_rx.recv().await else {
             panic!("welcome must be a text frame");
@@ -601,6 +607,7 @@ mod tests {
         let auth = client.auth_frame();
         in_tx
             .send(Frame::Binary(client.sealer.seal_json(&auth).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Binary(ready)) = wire_rx.recv().await else {
             panic!("ready must be a binary frame");
@@ -610,6 +617,7 @@ mod tests {
         let ping = json!({ "type": "ping", "t": 42 });
         in_tx
             .send(Frame::Binary(client.sealer.seal_json(&ping).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Binary(pong)) = wire_rx.recv().await else {
             panic!("pong must be a binary frame");
@@ -628,13 +636,14 @@ mod tests {
     async fn an_authenticated_connection_that_goes_quiet_is_torn_down() {
         let psk = crypto::decode_psk(&crypto::random_psk_b64()).unwrap();
         let state = ServerState::new("host-halfopen".into(), psk, vec![]);
-        let (in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+        let (in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
         let (wire_tx, mut wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
         let task = tokio::spawn(session(state.clone(), in_rx, wire_tx));
 
         let (handshake, hello) = crypto::client_hello(&psk, "host-halfopen");
         in_tx
             .send(Frame::Binary(serde_json::to_vec(&hello).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Text(welcome_raw)) = wire_rx.recv().await else {
             panic!("welcome must be a text frame");
@@ -644,6 +653,7 @@ mod tests {
         let auth = client.auth_frame();
         in_tx
             .send(Frame::Binary(client.sealer.seal_json(&auth).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Binary(ready)) = wire_rx.recv().await else {
             panic!("ready must be a binary frame");
@@ -662,13 +672,14 @@ mod tests {
     async fn a_slow_synchronous_command_never_stalls_the_ping_loop() {
         let psk = crypto::decode_psk(&crypto::random_psk_b64()).unwrap();
         let state = ServerState::new("host-slow".into(), psk, vec![]);
-        let (in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+        let (in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
         let (wire_tx, mut wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
         let task = tokio::spawn(session(state, in_rx, wire_tx));
 
         let (handshake, hello) = crypto::client_hello(&psk, "host-slow");
         in_tx
             .send(Frame::Binary(serde_json::to_vec(&hello).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Text(welcome_raw)) = wire_rx.recv().await else {
             panic!("welcome must be a text frame");
@@ -678,6 +689,7 @@ mod tests {
         let auth = client.auth_frame();
         in_tx
             .send(Frame::Binary(client.sealer.seal_json(&auth).unwrap()))
+            .await
             .unwrap();
         let Some(Frame::Binary(ready)) = wire_rx.recv().await else {
             panic!("ready must be a binary frame");
@@ -692,10 +704,12 @@ mod tests {
         });
         in_tx
             .send(Frame::Binary(client.sealer.seal_json(&slow).unwrap()))
+            .await
             .unwrap();
         let ping = json!({ "type": "ping", "t": 5 });
         in_tx
             .send(Frame::Binary(client.sealer.seal_json(&ping).unwrap()))
+            .await
             .unwrap();
 
         let started = std::time::Instant::now();
@@ -727,12 +741,13 @@ mod tests {
     async fn a_session_rejects_a_hello_for_another_host_id() {
         let psk = crypto::decode_psk(&crypto::random_psk_b64()).unwrap();
         let state = ServerState::new("host-x".into(), psk, vec![]);
-        let (in_tx, in_rx) = mpsc::unbounded_channel::<Frame>();
+        let (in_tx, in_rx) = mpsc::channel::<Frame>(INBOX_CAPACITY);
         let (wire_tx, mut wire_rx) = mpsc::channel::<Frame>(WIRE_CAPACITY);
         let task = tokio::spawn(session(state, in_rx, wire_tx));
         let (_, hello) = crypto::client_hello(&psk, "someone-else");
         in_tx
             .send(Frame::Binary(serde_json::to_vec(&hello).unwrap()))
+            .await
             .unwrap();
         assert!(task.await.unwrap().is_err());
         assert!(wire_rx.recv().await.is_none());
