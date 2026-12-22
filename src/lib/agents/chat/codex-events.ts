@@ -5,7 +5,7 @@ import type { AgentConversation, AgentItem, AgentPendingRequest, AgentTurn } fro
 import { codexSessionManager, type CodexSessionContext } from "@/lib/agents/session-manager";
 import { conversationDiffPatch } from "@/lib/agents/thread-diff";
 
-import { isRecord, stringValue, sortThreadSummaries } from "@/lib/agents/chat/values";
+import { appendProgress, isRecord, stringValue, sortThreadSummaries } from "@/lib/agents/chat/values";
 import { useAgentChatStore } from "@/lib/agents/chat-store";
 import {
   type DeltaUpdate,
@@ -327,18 +327,16 @@ function handleEvent(context: CodexSessionContext, event: RpcNotification): void
       const conversation = state.conversations[threadId];
       if (!conversation) return state;
       const itemId = stringValue(params.itemId);
+      const message = stringValue(params.message);
       const turns = conversation.turns.map((turn) => {
         if (turn.id !== turnId) return turn;
         const current = turn.items.find((item) => item.id === itemId);
         if (!current) return turn;
-        const progress = Array.isArray(current.progress)
-          ? current.progress.filter((value): value is string => typeof value === "string")
-          : [];
         return {
           ...turn,
           items: replaceItem(turn.items, {
             ...current,
-            progress: [...progress, stringValue(params.message)].filter(Boolean),
+            progress: message ? appendProgress(current.progress, message) : current.progress,
           }),
         };
       });

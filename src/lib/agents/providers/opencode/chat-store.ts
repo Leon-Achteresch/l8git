@@ -56,7 +56,6 @@ const commandsByPath = new Map<string, Command[]>();
 const configByPath = new Map<string, OpenCodeConfigOption[]>();
 const replayingThreads = new Set<string>();
 const conversationLastUsed = new Map<string, number>();
-const permissionOptionsByRequest = new Map<string, Array<{ optionId: string; kind: string }>>();
 const catalogWarmups = new Set<string>();
 const updateQueue = new Map<string, UnknownRecord[]>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -411,7 +410,7 @@ function toolItem(update: UnknownRecord, previous?: AgentItem): AgentItem {
   const rawInput = isRecord(update.rawInput) ? update.rawInput : (previous?.arguments as UnknownRecord | undefined) ?? {};
   const title = stringValue(update.title, stringValue(previous?.title));
   const status = update.status === undefined ? stringValue(previous?.status, "inProgress") : toolStatus(update.status);
-  const content = update.content ?? previous?.__opencodeContent;
+  const output = update.content ? toolContentText(update.content) : stringValue(previous?.__opencodeOutput);
   const base = {
     id: `tool-${toolCallId}`,
     toolUseId: toolCallId,
@@ -420,7 +419,7 @@ function toolItem(update: UnknownRecord, previous?: AgentItem): AgentItem {
     arguments: rawInput,
     result: update.rawOutput ?? previous?.result,
     __opencodeKind: kind,
-    __opencodeContent: content,
+    __opencodeOutput: output,
     __completed: status === "completed" || status === "failed",
   };
   if (kind === "execute") {
@@ -429,17 +428,17 @@ function toolItem(update: UnknownRecord, previous?: AgentItem): AgentItem {
       type: "commandExecution",
       command: stringValue(rawInput.command, title || "Befehl"),
       cwd: stringValue(rawInput.cwd),
-      aggregatedOutput: toolContentText(content),
+      aggregatedOutput: output,
     };
   }
-  const diffs = toolDiffs(content);
-  if (diffs.length) return { ...base, type: "fileChange", changes: diffs };
+  const changes = update.content ? toolDiffs(update.content) : arrayValue(previous?.changes);
+  if (changes.length) return { ...base, type: "fileChange", changes };
   return {
     ...base,
     type: "dynamicToolCall",
     server: "OpenCode",
     tool: title || kind,
-    result: toolContentText(content) || base.result,
+    result: output || base.result,
   };
 }
 
@@ -621,7 +620,6 @@ function handlePermissionRequest(threadId: string, requestId: RpcId, request: Op
   const toolCall = isRecord(request.toolCall) ? request.toolCall : {};
   const kindValue = stringValue(toolCall.kind);
   const rawInput = isRecord(toolCall.rawInput) ? toolCall.rawInput : {};
-  permissionOptionsByRequest.set(String(requestId), request.options ?? []);
   const pending: AgentPendingRequest = {
     sessionId: threadId,
     requestId,
@@ -646,7 +644,6 @@ function handlePermissionRequest(threadId: string, requestId: RpcId, request: Op
 }
 
 function removeRequest(threadId: string, requestId: RpcId): void {
-  permissionOptionsByRequest.delete(String(requestId));
   openCodeChatStore.setState((state) => ({
     requestsByThread: {
       ...state.requestsByThread,
@@ -972,7 +969,6 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
         const sessions = client ? await client.listSessions().catch(() => []) : [];
         grouped[path] = sessions.filter((session) => !isUnusedOpenCodeSession(session)).map(
           (session): AgentThreadSummary => {
-            pathByThread.set(session.sessionId, path);
             const title = session.title?.trim() ?? "";
             return {
               id: session.sessionId,
@@ -1114,7 +1110,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
   respondToRequest: async (request, result) => {
     const client = clientForThread(request.threadId);
     if (!client) throw new Error("OpenCode-Session ist nicht mehr aktiv.");
-    const options = permissionOptionsByRequest.get(String(request.requestId)) ?? [];
+    const options = arrayValue(request.raw.options) as OpenCodePermissionRequest["options"];
     const decision = isRecord(result) ? stringValue(result.decision) : "";
     const wanted = decision === "decline" || decision === "rejected"
       ? "reject_once"
@@ -1158,7 +1154,7 @@ export const openCodeChatStore = createStore<OpenCodeChatState>()((set, get) => 
     }));
   },
   deleteThread: async (path, threadId) => {
-    await clientForThread(threadId)?.closeSession(threadId).catch(() => {});
+    await clients.get(path)?.closeSession(threadId).catch(() => {});
     await invoke("opencode_delete_session", { path, sessionId: threadId });
     pathByThread.delete(threadId);
     conversationLastUsed.delete(threadId);

@@ -23,6 +23,22 @@ function turn(items: AgentItem[]): AgentTurn {
 }
 
 describe("diffFromItem", () => {
+  it("reads the diff text of one changes array only once", () => {
+    let reads = 0;
+    const change = {
+      path: "a.ts",
+      get diff() {
+        reads += 1;
+        return "+one\n-two\n";
+      },
+    };
+    const edited = item({ id: "once", changes: [change] });
+    expect(diffFromItem(edited)).toEqual({ additions: 1, deletions: 1 });
+    const readsAfterFirst = reads;
+    expect(diffFromItem({ ...edited, status: "completed" })).toEqual({ additions: 1, deletions: 1 });
+    expect(reads).toBe(readsAfterFirst);
+  });
+
   it("prefers explicit line counts from Cursor edits", () => {
     expect(
       diffFromItem(
