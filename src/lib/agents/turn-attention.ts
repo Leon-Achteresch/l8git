@@ -126,6 +126,7 @@ export function armTurnAttention(): () => void {
       const previousTurns = activeTurnIds(previous.conversations);
       const nextTurns = activeTurnIds(state.conversations);
       const finished = dedupeFinishedTurns(seenTurns, finishedTurns(previousTurns, nextTurns), provider);
+      if (finished.length === 0) return;
       const instanceByThreadId = loadAgentSessionCatalog().instanceByThreadId ?? {};
       for (const turn of finished) {
         const rawInstanceId = instanceByThreadId[turn.threadId];

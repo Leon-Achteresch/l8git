@@ -66,7 +66,7 @@ type SidebarPrefsState = {
   setShowTagsSection: (v: boolean) => void;
   setHideBranchGroupPrefix: (v: boolean) => void;
   setOpenSections: (sections: string[]) => void;
-  setBranchGroupOpen: (id: string, open: boolean) => void;
+  setBranchGroupsOpen: (groups: Record<string, boolean>) => void;
   resetToDefaults: () => void;
 };
 
@@ -92,14 +92,17 @@ export const useSidebarPrefs = create<SidebarPrefsState>()(
       setShowTagsSection: v => set({ showTagsSection: v }),
       setHideBranchGroupPrefix: v => set({ hideBranchGroupPrefix: v }),
       setOpenSections: sections => set({ openSections: sections }),
-      setBranchGroupOpen: (id, open) =>
-        set(s => ({
-          closedBranchGroups: open
-            ? s.closedBranchGroups.filter(g => g !== id)
-            : s.closedBranchGroups.includes(id)
-              ? s.closedBranchGroups
-              : [...s.closedBranchGroups, id],
-        })),
+      setBranchGroupsOpen: groups =>
+        set(s => {
+          const closed = s.closedBranchGroups.filter(id => !groups[id]);
+          for (const id of Object.keys(groups)) {
+            if (!groups[id] && !closed.includes(id)) closed.push(id);
+          }
+          return closed.length === s.closedBranchGroups.length &&
+            closed.every((id, index) => id === s.closedBranchGroups[index])
+            ? s
+            : { closedBranchGroups: closed };
+        }),
       resetToDefaults: () => set(DEFAULTS),
     }),
     {

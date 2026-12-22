@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { StateStorage } from "zustand/middleware";
+import type { PersistStorage, StateStorage } from "zustand/middleware";
 import { platformStorage } from "@/lib/platform/kv";
+import { onAppSuspend } from "@/lib/platform/lifecycle";
 
 export function readableCommitDraftJson(raw: string | null): string | null {
   if (raw === null) return null;
@@ -20,6 +21,47 @@ export const commitDraftStorage: StateStorage = {
     } catch { return null; }
   },
 };
+
+export const DRAFT_SAVE_DELAY_MS = 200;
+const DRAFT_SAVE_MAX_WAIT_MS = 1_000;
+
+let typing = false;
+let pendingSave: { write: () => void; since: number } | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function flushCommitDrafts(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  const pending = pendingSave;
+  pendingSave = null;
+  pending?.write();
+}
+
+function deferredDraftStorage<S>(storage: PersistStorage<S>): PersistStorage<S> {
+  return {
+    getItem: (name) => {
+      flushCommitDrafts();
+      return storage.getItem(name);
+    },
+    setItem: (name, value) => {
+      const now = Date.now();
+      pendingSave = { write: () => void storage.setItem(name, value), since: pendingSave?.since ?? now };
+      if (!typing) {
+        flushCommitDrafts();
+        return;
+      }
+      if (saveTimer) clearTimeout(saveTimer);
+      const remaining = Math.max(0, pendingSave.since + DRAFT_SAVE_MAX_WAIT_MS - now);
+      saveTimer = setTimeout(flushCommitDrafts, Math.min(DRAFT_SAVE_DELAY_MS, remaining));
+    },
+    removeItem: (name) => {
+      flushCommitDrafts();
+      return storage.removeItem(name);
+    },
+  };
+}
+
+onAppSuspend(flushCommitDrafts);
 
 export type CommitDraft = {
   message: string;
@@ -59,6 +101,8 @@ type CommitMessagePrefs = {
   cancelAiDraft: (path: string) => void;
 };
 
+const draftJsonStorage = createJSONStorage<Pick<CommitMessagePrefs, "drafts" | "guidanceExpanded">>(() => commitDraftStorage);
+
 export const useCommitMessagePrefs = create<CommitMessagePrefs>()(
   persist(
     (set) => ({
@@ -69,12 +113,19 @@ export const useCommitMessagePrefs = create<CommitMessagePrefs>()(
         if (Object.prototype.hasOwnProperty.call(s.drafts, path)) return s;
         return { drafts: { ...s.drafts, [path]: { message: template } } };
       }),
-      setMessage: (path, value) => set((s) => {
-        const previous = s.drafts[path] ?? { message: "" };
-        const message = typeof value === "function" ? value(previous.message) : value;
-        if (message === previous.message && Object.prototype.hasOwnProperty.call(s.drafts, path)) return s;
-        return { drafts: { ...s.drafts, [path]: { ...previous, message } } };
-      }),
+      setMessage: (path, value) => {
+        typing = true;
+        try {
+          set((s) => {
+            const previous = s.drafts[path] ?? { message: "" };
+            const message = typeof value === "function" ? value(previous.message) : value;
+            if (message === previous.message && Object.prototype.hasOwnProperty.call(s.drafts, path)) return s;
+            return { drafts: { ...s.drafts, [path]: { ...previous, message } } };
+          });
+        } finally {
+          typing = false;
+        }
+      },
       beginAmend: (path, hash, commitMessage) => set((s) => {
         const previous = s.drafts[path];
         return { drafts: { ...s.drafts, [path]: {
@@ -109,7 +160,7 @@ export const useCommitMessagePrefs = create<CommitMessagePrefs>()(
     }),
     {
       name: "l8git-commit-message-prefs",
-      storage: createJSONStorage(() => commitDraftStorage),
+      storage: draftJsonStorage && deferredDraftStorage(draftJsonStorage),
       partialize: ({ drafts, guidanceExpanded }) => ({ drafts, guidanceExpanded }),
       merge: (persisted, current) => {
         const state = persisted && typeof persisted === "object" ? persisted as Partial<CommitMessagePrefs> : {};

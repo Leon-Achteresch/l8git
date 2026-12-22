@@ -1,16 +1,22 @@
 import { invoke } from "@/lib/platform/ipc";
 import { loadRepoFiles, searchRepoFiles, type RepoFile } from "@/lib/agents/repo-files";
-import { kvGet, kvSet, kvSetOrThrow } from "@/lib/platform/kv";
+import { kvGet, kvSet } from "@/lib/platform/kv";
 import {
   CURSOR_SESSION_PREFS_KEY as PREFS_KEY,
   CURSOR_SETTINGS_KEY as SETTINGS_KEY,
-  CURSOR_TRANSCRIPTS_KEY as TRANSCRIPTS_KEY,
 } from "@/lib/agents/storage-keys";
 import { createStore } from "zustand/vanilla";
 
 import { isRepoAgentsTrusted } from "@/lib/agent-trust-prefs";
 
 import type { AgentChatState } from "@/lib/agents/chat-store";
+import { createConversationCache } from "@/lib/agents/chat/conversation-cache";
+import {
+  forgetTranscript,
+  hasTranscript,
+  loadTranscript,
+  rememberTranscript,
+} from "@/lib/agents/providers/cursor/transcripts";
 import { loadModelCatalog, saveModelCatalog } from "@/lib/agents/model-catalog";
 import { accumulateUsage } from "@/lib/agents/token-cost";
 import { conversationDiffPatch, keepThreadDiff } from "@/lib/agents/thread-diff";
@@ -75,7 +81,6 @@ function loadSessionList(unique: string[]): Promise<CursorSessionSummary[]> {
   }).catch(() => {});
   return promise;
 }
-const MAX_TRANSCRIPTS = 12;
 
 let sequence = 1;
 
@@ -121,31 +126,12 @@ const settings = (() => {
   };
 })();
 
-/**
- * The Cursor CLI keeps its transcripts in an opaque SQLite blob store, so the
- * turns we rendered ourselves are what we can replay when a chat is reopened.
- */
-const transcripts = new Map<string, AgentTurn[]>(
-  Object.entries(readJson<Record<string, AgentTurn[]>>(TRANSCRIPTS_KEY, {})),
-);
+const evicted = new Map<string, AgentConversation>();
 
-function saveTranscripts() {
-  const entries = [...transcripts.entries()].slice(-MAX_TRANSCRIPTS);
-  transcripts.clear();
-  for (const [threadId, turns] of entries) transcripts.set(threadId, turns);
-  try {
-    kvSetOrThrow(TRANSCRIPTS_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    const kept = entries.slice(-Math.ceil(entries.length / 2));
-    kvSet(TRANSCRIPTS_KEY, JSON.stringify(Object.fromEntries(kept)));
-  }
-}
-
-function rememberTranscript(threadId: string, turns: AgentTurn[]) {
-  transcripts.delete(threadId);
-  transcripts.set(threadId, turns);
-  saveTranscripts();
-}
+const conversationCache = createConversationCache({
+  canEvict: ({ threadId, turns }) => turns.length === 0 || hasTranscript(threadId),
+  onEvict: (conversation) => void evicted.set(conversation.threadId, { ...conversation, turns: [] }),
+});
 
 function summary(value: CursorSessionSummary): AgentThreadSummary {
   return {
@@ -168,7 +154,7 @@ function emptyConversation(thread: AgentThreadSummary): AgentConversation {
     collaborationMode: state.collaborationMode,
     approvalPolicy: state.approvalPolicy,
     sandboxMode: state.sandboxMode,
-    turns: transcripts.get(thread.id) ?? [],
+    turns: [],
     activeTurnId: null,
     loading: false,
     error: null,
@@ -415,7 +401,7 @@ function handleEvent(threadId: string, event: UnknownRecord) {
           __cursorOpenReasoning: false,
         })),
       }));
-      rememberTranscript(threadId, next.turns);
+      if (next !== conversation) rememberTranscript(threadId, next.turns);
       return {
         ...next,
         activeTurnId: null,
@@ -683,33 +669,40 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
     };
     set((state) => ({
       threadsByPath: { ...state.threadsByPath, [path]: sortThreads([thread, ...(state.threadsByPath[path] ?? [])]) },
-      conversations: { ...state.conversations, [threadId]: emptyConversation(thread) },
+      conversations: conversationCache.put(state, emptyConversation(thread)),
       activeThreadByPath: { ...state.activeThreadByPath, [path]: threadId },
     }));
     return threadId;
   },
   openThread: async (path, threadId) => {
     set((state) => ({ activeThreadByPath: { ...state.activeThreadByPath, [path]: threadId } }));
+    conversationCache.touch(threadId);
     if (get().conversations[threadId]) return;
+    const turns = await loadTranscript(threadId);
+    if (get().conversations[threadId]) return;
+    const previous = evicted.get(threadId);
     const thread = get().threadsByPath[path]?.find((candidate) => candidate.id === threadId) ?? {
       id: threadId,
       path,
-      title: "Cursor-Unterhaltung",
+      title: previous?.title ?? "Cursor-Unterhaltung",
       preview: "",
       createdAt: 0,
       updatedAt: 0,
       status: "idle",
       modelProvider: "cursor",
     };
-    const conversation = emptyConversation(thread);
+    const conversation = { ...emptyConversation(thread), ...previous, title: thread.title, turns };
+    evicted.delete(threadId);
     set((state) => ({
-      conversations: { ...state.conversations, [threadId]: conversation },
+      conversations: conversationCache.put(state, conversation),
       threadsByPath: conversationDiffPatch(state.threadsByPath, conversation) ?? state.threadsByPath,
     }));
   },
   sendMessage: async (path, text, attachments = []) => {
     let threadId = get().activeThreadByPath[path];
     if (!threadId) threadId = await get().createThread(path);
+    if (!get().conversations[threadId]) await get().openThread(path, threadId);
+    conversationCache.touch(threadId);
     const turnId = id("turn");
     updateConversation(threadId, (conversation) => ({
       ...conversation,
@@ -779,7 +772,7 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
     await clients.get(threadId)?.interrupt();
     updateConversation(threadId, (conversation) => {
       const next = applyToActiveTurn(conversation, (turn) => ({ ...turn, status: "interrupted" }));
-      rememberTranscript(threadId, next.turns);
+      if (next !== conversation) rememberTranscript(threadId, next.turns);
       return { ...next, activeTurnId: null };
     });
   },
@@ -822,8 +815,8 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
     prefs.pinned.delete(threadId);
     prefs.archived.delete(threadId);
     savePrefs();
-    transcripts.delete(threadId);
-    saveTranscripts();
+    forgetTranscript(threadId);
+    evicted.delete(threadId);
     set((state) => {
       const conversations = { ...state.conversations };
       delete conversations[threadId];
@@ -900,7 +893,7 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
     };
     set((state) => ({
       threadsByPath: { ...state.threadsByPath, [path]: sortThreads([fork, ...(state.threadsByPath[path] ?? [])]) },
-      conversations: { ...state.conversations, [forkId]: emptyConversation(fork) },
+      conversations: conversationCache.put(state, emptyConversation(fork)),
       activeThreadByPath: { ...state.activeThreadByPath, [path]: forkId },
     }));
     return forkId;

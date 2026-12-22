@@ -20,8 +20,10 @@ import {
   type InteractiveDiffLine,
   type ParsedDiff,
 } from "@/lib/unified-diff";
+import { codePieces } from "@/lib/diff-code-pieces";
+import { includeRow } from "@/lib/virtual-focus-row";
 import { diffWords, pairChangedLines, type WordDiffSegment } from "@/lib/word-diff";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,51 +64,6 @@ function useSyntaxLookup(
   );
   const tokens = useAgentCodeTokens(code, language, language !== "text");
   return useCallback((index: number) => tokens?.[index], [tokens]);
-}
-
-type CodePiece = {
-  text: string;
-  light?: string;
-  dark?: string;
-  changed: boolean;
-};
-
-function codePieces(
-  tokens: AgentCodeToken[],
-  segments: WordDiffSegment[] | null,
-): CodePiece[] {
-  const ranges: [number, number][] = [];
-  if (segments) {
-    let at = 0;
-    for (const segment of segments) {
-      if (segment.changed) ranges.push([at, at + segment.text.length]);
-      at += segment.text.length;
-    }
-  }
-
-  const pieces: CodePiece[] = [];
-  let pos = 0;
-  for (const token of tokens) {
-    const cuts = new Set([0, token.content.length]);
-    for (const [from, to] of ranges) {
-      if (from > pos && from < pos + token.content.length) cuts.add(from - pos);
-      if (to > pos && to < pos + token.content.length) cuts.add(to - pos);
-    }
-    const bounds = [...cuts].sort((a, b) => a - b);
-    for (let i = 0; i < bounds.length - 1; i++) {
-      const start = bounds[i] as number;
-      const end = bounds[i + 1] as number;
-      const absolute = pos + start;
-      pieces.push({
-        text: token.content.slice(start, end),
-        light: token.light,
-        dark: token.dark,
-        changed: ranges.some(([from, to]) => absolute >= from && absolute < to),
-      });
-    }
-    pos += token.content.length;
-  }
-  return pieces;
 }
 
 function CodeText({
@@ -160,16 +117,14 @@ function useWordDiffLookup(
 
   return useCallback(
     (index: number) => {
+      const partnerIdx = pairs.get(index);
+      if (partnerIdx === undefined) return null;
       const cached = cache.get(index);
       if (cached !== undefined) return cached;
 
-      const partnerIdx = pairs.get(index);
       const line = lines[index];
-      const partner = partnerIdx !== undefined ? lines[partnerIdx] : undefined;
-      if (partnerIdx === undefined || !line || !partner) {
-        cache.set(index, null);
-        return null;
-      }
+      const partner = lines[partnerIdx];
+      if (!line || !partner) return null;
 
       const isDel = line.kind === "del";
       const result = isDel
@@ -274,20 +229,29 @@ const DiffLineRow = memo(function DiffLineRow({
   );
 });
 
-function VirtualDiffList({
-  lines,
-  filePath,
-  lineNumbers,
-  movedLines,
-}: {
+type LineLookups = { wordDiffAt: WordDiffLookup; syntaxAt: SyntaxLookup };
+
+type VirtualDiffListProps = {
   lines: DiffLine[];
   filePath?: string | null;
   lineNumbers?: boolean;
   movedLines?: ReadonlySet<number>;
-}) {
+};
+
+const VirtualDiffList = memo(function VirtualDiffList({ filePath, ...props }: VirtualDiffListProps) {
+  const wordDiffAt = useWordDiffLookup(props.lines);
+  const syntaxAt = useSyntaxLookup(props.lines, filePath);
+  return <VirtualDiffRows {...props} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
+});
+
+function VirtualDiffRows({
+  lines,
+  lineNumbers,
+  movedLines,
+  wordDiffAt,
+  syntaxAt,
+}: Omit<VirtualDiffListProps, "filePath"> & LineLookups) {
   const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
-  const wordDiffAt = useWordDiffLookup(lines);
-  const syntaxAt = useSyntaxLookup(lines, filePath);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: lines.length,
@@ -347,26 +311,33 @@ export type DiffCommentAnchor = {
   text: string;
 };
 
-function AnnotatedVirtualDiffList({
-  lines,
-  filePath,
-  annotationsByNewLine,
-  onAddComment,
-  addCommentTitle,
-  range,
-}: {
+type AnnotatedVirtualDiffListProps = {
   lines: DiffLine[];
   filePath?: string | null;
   annotationsByNewLine?: ReadonlyMap<number, React.ReactNode>;
   onAddComment?: (anchor: DiffCommentAnchor) => void;
   addCommentTitle?: string;
   range?: DiffRangeProps;
-}) {
+};
+
+const AnnotatedVirtualDiffList = memo(function AnnotatedVirtualDiffList({ filePath, ...props }: AnnotatedVirtualDiffListProps) {
+  const wordDiffAt = useWordDiffLookup(props.lines);
+  const syntaxAt = useSyntaxLookup(props.lines, filePath);
+  return <AnnotatedVirtualDiffRows {...props} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
+});
+
+function AnnotatedVirtualDiffRows({
+  lines,
+  annotationsByNewLine,
+  onAddComment,
+  addCommentTitle,
+  range,
+  wordDiffAt,
+  syntaxAt,
+}: Omit<AnnotatedVirtualDiffListProps, "filePath"> & LineLookups) {
   const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
   const rangeEnabled = !!range;
   const hunks = useMemo(() => rangeEnabled ? indexDiffHunks(lines) : null, [rangeEnabled, lines]);
-  const wordDiffAt = useWordDiffLookup(lines);
-  const syntaxAt = useSyntaxLookup(lines, filePath);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: lines.length,
@@ -501,16 +472,23 @@ function LineCheckbox({
   );
 }
 
-function interactiveLineNode(
-  line: InteractiveDiffLine,
-  selection: ReadonlySet<SelectionKey>,
-  sector: "staged" | "unstaged",
-  onToggleLine: (key: SelectionKey) => void,
-  onStageHunk: (hunkIdx: number) => void,
-  onUnstageHunk: (hunkIdx: number) => void,
-  segments: WordDiffSegment[] | null,
-  tokens: AgentCodeToken[] | undefined,
-) {
+const InteractiveDiffRow = memo(function InteractiveDiffRow({
+  line,
+  checked,
+  sector,
+  onToggleLine,
+  onApplyHunk,
+  segments,
+  tokens,
+}: {
+  line: InteractiveDiffLine;
+  checked: boolean;
+  sector: "staged" | "unstaged";
+  onToggleLine: (key: SelectionKey) => void;
+  onApplyHunk: (hunkIdx: number) => void;
+  segments: WordDiffSegment[] | null;
+  tokens: AgentCodeToken[] | undefined;
+}) {
   if (line.kind === "meta") {
     return (
       <div className="flex h-full items-center">
@@ -533,8 +511,7 @@ function interactiveLineNode(
           sector={sector}
           onClick={(e) => {
             e.stopPropagation();
-            if (sector === "unstaged") onStageHunk(line.hunkIdx);
-            else onUnstageHunk(line.hunkIdx);
+            onApplyHunk(line.hunkIdx);
           }}
         />
         <div className="w-1 shrink-0" />
@@ -553,8 +530,6 @@ function interactiveLineNode(
     );
   }
 
-  const key = makeKey(line.hunkIdx, line.hunkLineIdx);
-  const checked = selection.has(key);
   const isAdd = line.kind === "add";
   const lineBg = isAdd
     ? checked
@@ -569,7 +544,7 @@ function interactiveLineNode(
       <LineCheckbox
         checked={checked}
         kind={isAdd ? "add" : "del"}
-        onToggle={() => onToggleLine(key)}
+        onToggle={() => onToggleLine(makeKey(line.hunkIdx, line.hunkLineIdx))}
       />
       <div
         className={`whitespace-pre font-mono text-[0.6875rem] ${isAdd ? "text-git-added" : "text-git-removed"}`}
@@ -583,20 +558,9 @@ function interactiveLineNode(
       </div>
     </div>
   );
-}
+});
 
-function InteractiveVirtualDiffList({
-  parsed,
-  sector,
-  focusedHunkIdx,
-  selectedLines,
-  onToggleLine,
-  onClearSelection,
-  onStageHunk,
-  onUnstageHunk,
-  onDiscardHunk,
-  filePath,
-}: {
+type InteractiveVirtualDiffListProps = {
   parsed: ParsedDiff;
   sector: "staged" | "unstaged";
   filePath?: string | null;
@@ -607,12 +571,36 @@ function InteractiveVirtualDiffList({
   onStageHunk: (patches: string[]) => void;
   onUnstageHunk: (patches: string[]) => void;
   onDiscardHunk?: (patches: string[], count: number) => void;
-}) {
-  const { t } = useTranslation();
-  const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
-  const flatLines = useMemo(() => flattenParsedDiff(parsed), [parsed]);
+};
+
+const InteractiveVirtualDiffList = memo(function InteractiveVirtualDiffList({
+  filePath,
+  ...props
+}: InteractiveVirtualDiffListProps) {
+  const flatLines = useMemo(() => flattenParsedDiff(props.parsed), [props.parsed]);
   const wordDiffAt = useWordDiffLookup(flatLines);
   const syntaxAt = useSyntaxLookup(flatLines, filePath);
+  return (
+    <InteractiveVirtualDiffRows {...props} flatLines={flatLines} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />
+  );
+});
+
+function InteractiveVirtualDiffRows({
+  parsed,
+  flatLines,
+  wordDiffAt,
+  syntaxAt,
+  sector,
+  focusedHunkIdx,
+  selectedLines,
+  onToggleLine,
+  onClearSelection,
+  onStageHunk,
+  onUnstageHunk,
+  onDiscardHunk,
+}: Omit<InteractiveVirtualDiffListProps, "filePath"> & LineLookups & { flatLines: InteractiveDiffLine[] }) {
+  const { t } = useTranslation();
+  const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
 
   const stageableIndices = useMemo(
     () =>
@@ -630,11 +618,17 @@ function InteractiveVirtualDiffList({
   }, [parsed]);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const focusedRowRef = useRef(-1);
+  const rangeExtractor = useCallback(
+    (range: Range) => includeRow(defaultRangeExtractor(range), focusedRowRef.current, range.count),
+    [],
+  );
   const virtualizer = useVirtualizer({
     count: flatLines.length,
     getScrollElement: () => scrollerRef.current,
     estimateSize: () => lineHeight,
-    overscan: 20,
+    overscan: 6,
+    rangeExtractor,
   });
 
   useLayoutEffect(() => { virtualizer.measure(); }, [lineHeight, virtualizer]);
@@ -655,20 +649,13 @@ function InteractiveVirtualDiffList({
     }
   }, [lineNavIdx, stageableIndices, virtualizer]);
 
-  const handleStageHunk = useCallback(
+  const applyPatches = sector === "unstaged" ? onStageHunk : onUnstageHunk;
+  const handleApplyHunk = useCallback(
     (hunkIdx: number) => {
       const patch = buildHunkPatch(parsed, hunkIdx);
-      if (patch) onStageHunk([patch]);
+      if (patch) applyPatches([patch]);
     },
-    [parsed, onStageHunk],
-  );
-
-  const handleUnstageHunk = useCallback(
-    (hunkIdx: number) => {
-      const patch = buildHunkPatch(parsed, hunkIdx);
-      if (patch) onUnstageHunk([patch]);
-    },
-    [parsed, onUnstageHunk],
+    [parsed, applyPatches],
   );
 
   const selectionCount = useMemo(() => {
@@ -685,10 +672,9 @@ function InteractiveVirtualDiffList({
     if (!selectedLines.size) return;
     const patches = buildPatchesForSelection(parsed, selectedLines, sector === "staged");
     if (patches.length === 0) return;
-    const applyPatches = sector === "unstaged" ? onStageHunk : onUnstageHunk;
     applyPatches(patches);
     onClearSelection();
-  }, [parsed, selectedLines, sector, onStageHunk, onUnstageHunk, onClearSelection]);
+  }, [parsed, selectedLines, sector, applyPatches, onClearSelection]);
 
   const handleDiscardSelectionButton = useCallback(() => {
     if (!selectedLines.size || !onDiscardHunk) return;
@@ -799,6 +785,12 @@ function InteractiveVirtualDiffList({
             return (
               <div
                 key={vi.key}
+                onFocus={() => {
+                  focusedRowRef.current = vi.index;
+                }}
+                onBlur={() => {
+                  focusedRowRef.current = -1;
+                }}
                 style={{
                   position: "absolute",
                   top: 0,
@@ -815,16 +807,15 @@ function InteractiveVirtualDiffList({
                       : undefined
                 }
               >
-                {interactiveLineNode(
-                  line,
-                  selectedLines,
-                  sector,
-                  onToggleLine,
-                  handleStageHunk,
-                  handleUnstageHunk,
-                  wordDiffAt(vi.index),
-                  syntaxAt(vi.index),
-                )}
+                <InteractiveDiffRow
+                  line={line}
+                  checked={selectedLines.size > 0 && line.kind !== "meta" && line.kind !== "hunk" && selectedLines.has(makeKey(line.hunkIdx, line.hunkLineIdx))}
+                  sector={sector}
+                  onToggleLine={onToggleLine}
+                  onApplyHunk={handleApplyHunk}
+                  segments={wordDiffAt(vi.index)}
+                  tokens={syntaxAt(vi.index)}
+                />
               </div>
             );
           })}

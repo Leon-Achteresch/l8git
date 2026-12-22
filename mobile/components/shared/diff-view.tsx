@@ -187,7 +187,7 @@ function DiffFileBody({ file, initialRows }: { file: DiffFile; initialRows: numb
   );
 }
 
-function DiffFileSection({
+const DiffFileSection = React.memo(function DiffFileSection({
   file,
   expanded,
   onToggle,
@@ -196,7 +196,7 @@ function DiffFileSection({
 }: {
   file: DiffFile;
   expanded: boolean;
-  onToggle: () => void;
+  onToggle: (id: string) => void;
   collapsible: boolean;
   initialRows: number;
 }) {
@@ -209,7 +209,7 @@ function DiffFileSection({
       className="bg-card overflow-hidden rounded-[28px]">
       <PressableRow
         flat
-        onPress={collapsible ? onToggle : undefined}
+        onPress={collapsible ? () => onToggle(file.id) : undefined}
         accessibilityLabel={`${file.path}, ${expanded ? 'collapse' : 'expand'}`}>
         <View className="flex-row items-center gap-3 px-4 py-3.5">
           {collapsible ? (
@@ -255,7 +255,7 @@ function DiffFileSection({
       {expanded ? <DiffFileBody file={file} initialRows={initialRows} /> : null}
     </Animated.View>
   );
-}
+});
 
 export function DiffSkeleton({ rows = 12 }: { rows?: number }) {
   return (
@@ -311,6 +311,17 @@ export function DiffView({
 
   const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(new Set());
   const totals = React.useMemo(() => diffTotals(parsed), [parsed]);
+  const toggle = React.useCallback((id: string) => {
+    setCollapsedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!collapsible || parsed.length < 2) {
@@ -375,17 +386,7 @@ export function DiffView({
           collapsible={collapsible}
           initialRows={initialRows}
           expanded={!collapsedIds.has(file.id)}
-          onToggle={() =>
-            setCollapsedIds((current) => {
-              const next = new Set(current);
-              if (next.has(file.id)) {
-                next.delete(file.id);
-              } else {
-                next.add(file.id);
-              }
-              return next;
-            })
-          }
+          onToggle={toggle}
         />
       ))}
     </View>

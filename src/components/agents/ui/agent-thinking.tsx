@@ -6,8 +6,8 @@ import { cn } from "@/lib/utils";
 
 const DOTS = [0, 1, 2, 3].flatMap(x => [0, 1, 2].map(y => [x, y] as const));
 
-function Seconds({ value }: { value: number }) {
-  return <span aria-hidden className="tabular-nums">{value.toFixed(1)}s</span>;
+function Seconds({ value, digits = 1 }: { value: number; digits?: number }) {
+  return <span aria-hidden className="tabular-nums">{value.toFixed(digits)}s</span>;
 }
 
 function ElapsedSeconds() {
@@ -15,11 +15,11 @@ function ElapsedSeconds() {
 
   useEffect(() => {
     const start = Date.now();
-    const id = setInterval(() => setElapsed((Date.now() - start) / 1000), 100);
+    const id = setInterval(() => setElapsed((Date.now() - start) / 1000), 1000);
     return () => clearInterval(id);
   }, []);
 
-  return <Seconds value={elapsed} />;
+  return <Seconds value={elapsed} digits={0} />;
 }
 
 export function AgentThinking({

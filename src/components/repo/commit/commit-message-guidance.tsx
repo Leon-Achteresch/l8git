@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronUp, FileText, Info, Plus, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,67 @@ import {
 } from "@/lib/commit-message";
 import { useCommitMessagePrefs } from "@/lib/commit-message-prefs";
 import { inspectCoAuthorDraft, type CoAuthorDraftLine } from "@/lib/commit-trailers";
+
+const BODY_TEMPLATES = ["summary", "behavior", "breaking"] as const;
+
+const CommitTypeMenu = memo(function CommitTypeMenu({ type, disabled, onSelect }: {
+  type: string | undefined;
+  disabled: boolean;
+  onSelect: (type: (typeof COMMIT_TYPES)[number] | null) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="xs" variant="ghost" disabled={disabled} aria-label={t("commitGuidance.typeLabel")}>
+          <span className={cn(type && "font-mono text-primary")}>{type ?? t("commitGuidance.type")}</span>
+          <ChevronDown className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="max-h-80 overflow-y-auto">
+        <DropdownMenuLabel>{t("commitGuidance.conventionalTitle")}</DropdownMenuLabel>
+        {COMMIT_TYPES.map((option) => (
+          <DropdownMenuItem key={option} onClick={() => onSelect(option)}>
+            <span className="w-16 shrink-0 font-mono text-xs">{option}</span>
+            <span className="text-xs text-muted-foreground">{t(`commitGuidance.types.${option}`)}</span>
+            {option === type && <Check className="ml-auto size-3.5" />}
+          </DropdownMenuItem>
+        ))}
+        {type !== undefined && <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => onSelect(null)}>
+            {t("commitGuidance.removeType")}
+          </DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+});
+
+const CommitStructureMenu = memo(function CommitStructureMenu({ disabled, onSelect }: {
+  disabled: boolean;
+  onSelect: (kind: (typeof BODY_TEMPLATES)[number]) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="xs" variant="ghost" disabled={disabled} aria-label={t("commitGuidance.structureLabel")}>
+          <FileText className="size-3" />
+          {t("commitGuidance.structure")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top">
+        <DropdownMenuLabel>{t("commitGuidance.editableTemplates")}</DropdownMenuLabel>
+        {BODY_TEMPLATES.map((kind) => (
+          <DropdownMenuItem key={kind} onClick={() => onSelect(kind)}>
+            {t(`commitGuidance.templates.${kind}.label`)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+});
 
 export function CommitMessageGuidance({ subject, body, onSubjectChange, onBodyChange, onEditCoAuthor, bodyStartsAfterBlankLine = true, disabled = false, compact = false }: {
   subject: string;
@@ -41,6 +102,26 @@ export function CommitMessageGuidance({ subject, body, onSubjectChange, onBodyCh
   const [trailerKey, setTrailerKey] = useState<"Refs" | "Closes" | "BREAKING CHANGE">("Refs");
   const [trailerValue, setTrailerValue] = useState("");
 
+  const latest = useRef({ subject, body, conventional });
+  useLayoutEffect(() => {
+    latest.current = { subject, body, conventional };
+  });
+  const selectType = useCallback(
+    (type: (typeof COMMIT_TYPES)[number] | null) =>
+      onSubjectChange(updateConventionalSubject(latest.current.subject, { type })),
+    [onSubjectChange],
+  );
+  const addTemplate = useCallback(
+    (kind: (typeof BODY_TEMPLATES)[number]) => {
+      const current = latest.current;
+      onBodyChange(addCommitBodyTemplate(current.body, t(`commitGuidance.templates.${kind}.body`)));
+      if (kind === "breaking" && current.conventional && !current.conventional.breaking) {
+        onSubjectChange(updateConventionalSubject(current.subject, { breaking: true }));
+      }
+    },
+    [onBodyChange, onSubjectChange, t],
+  );
+
   const appendTrailer = () => {
     if (disabled || !trailerValue.trim()) return;
     onBodyChange(addCommitTrailer(body, trailerKey, trailerValue));
@@ -50,30 +131,7 @@ export function CommitMessageGuidance({ subject, body, onSubjectChange, onBodyCh
   return (
     <div className={cn("space-y-1.5 text-[0.6875rem]", !compact && "px-2.5 pb-2")}>
       <div className="flex flex-wrap items-center gap-1">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="xs" variant="ghost" disabled={disabled} aria-label={t("commitGuidance.typeLabel")}>
-              <span className={cn(conventional && "font-mono text-primary")}>{conventional?.type ?? t("commitGuidance.type")}</span>
-              <ChevronDown className="size-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" className="max-h-80 overflow-y-auto">
-            <DropdownMenuLabel>{t("commitGuidance.conventionalTitle")}</DropdownMenuLabel>
-            {COMMIT_TYPES.map((type) => (
-              <DropdownMenuItem key={type} onClick={() => onSubjectChange(updateConventionalSubject(subject, { type }))}>
-                <span className="w-16 shrink-0 font-mono text-xs">{type}</span>
-                <span className="text-xs text-muted-foreground">{t(`commitGuidance.types.${type}`)}</span>
-                {conventional?.type === type && <Check className="ml-auto size-3.5" />}
-              </DropdownMenuItem>
-            ))}
-            {conventional && <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => onSubjectChange(updateConventionalSubject(subject, { type: null }))}>
-                {t("commitGuidance.removeType")}
-              </DropdownMenuItem>
-            </>}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <CommitTypeMenu type={conventional?.type} disabled={disabled} onSelect={selectType} />
 
         {conventional && !compact ? <>
           <Input
@@ -97,27 +155,7 @@ export function CommitMessageGuidance({ subject, body, onSubjectChange, onBodyCh
           </Button>
         </> : null}
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="xs" variant="ghost" disabled={disabled} aria-label={t("commitGuidance.structureLabel")}>
-              <FileText className="size-3" />
-              {t("commitGuidance.structure")}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top">
-            <DropdownMenuLabel>{t("commitGuidance.editableTemplates")}</DropdownMenuLabel>
-            {(["summary", "behavior", "breaking"] as const).map((kind) => (
-              <DropdownMenuItem key={kind} onClick={() => {
-                onBodyChange(addCommitBodyTemplate(body, t(`commitGuidance.templates.${kind}.body`)));
-                if (kind === "breaking" && conventional && !conventional.breaking) {
-                  onSubjectChange(updateConventionalSubject(subject, { breaking: true }));
-                }
-              }}>
-                {t(`commitGuidance.templates.${kind}.label`)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <CommitStructureMenu disabled={disabled} onSelect={addTemplate} />
 
         <Button
           type="button" size="xs" variant="ghost"

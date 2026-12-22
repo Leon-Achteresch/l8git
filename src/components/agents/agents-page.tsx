@@ -1,5 +1,5 @@
 import { formatBackendError } from '@/lib/backend-error';
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { AgentsSidebar, type SidebarThread } from "@/components/agents/sidebar/agents-sidebar";
@@ -27,14 +27,16 @@ import {
   usageSegments,
   type TranscriptEntry,
 } from "@/lib/agents/agents-page";
+import { createOverviewConversationSelector } from "@/lib/agents/overview";
 import { AGENT_PROVIDERS } from "@/lib/agents/provider-meta";
 import { loadModelCatalog } from "@/lib/agents/model-catalog";
 import { NATIVE_AGENT_PROVIDERS, useAgentProviderStore, type NativeAgentProvider } from "@/lib/agents/provider-store";
 import { estimateCost } from "@/lib/agents/token-cost";
-import type { AgentPendingRequest } from "@/lib/agents/types";
+import type { AgentPendingRequest, AgentTurn } from "@/lib/agents/types";
 import { useRepoStore } from "@/lib/repo-store";
 
 const EMPTY_REQUESTS: AgentPendingRequest[] = [];
+const EMPTY_TURNS: AgentTurn[] = [];
 
 const COMPOSER_PROVIDERS = AGENT_PROVIDERS.map(entry => ({
   id: entry.value as string,
@@ -42,9 +44,14 @@ const COMPOSER_PROVIDERS = AGENT_PROVIDERS.map(entry => ({
   Icon: entry.Logo,
 }));
 
+function useConversationOverviews(provider: NativeAgentProvider) {
+  const selectConversations = useMemo(() => createOverviewConversationSelector(), [provider]);
+  return useProviderChatStore(provider, selectConversations);
+}
+
 function useProviderRows(provider: NativeAgentProvider, path: string) {
   const threadsByPath = useProviderChatStore(provider, state => state.threadsByPath);
-  const conversations = useProviderChatStore(provider, state => state.conversations);
+  const conversations = useConversationOverviews(provider);
   const requestsByThread = useProviderChatStore(provider, state => state.requestsByThread);
   return useMemo(
     () =>
@@ -58,7 +65,7 @@ function useProviderModels(provider: NativeAgentProvider) {
   return useMemo(() => (live.length > 0 ? live : loadModelCatalog(provider)), [live, provider]);
 }
 
-function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
+const TranscriptRow = memo(function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
   if (entry.kind === "user") {
     return (
       <div className="flex justify-end">
@@ -90,7 +97,33 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       <span className="min-w-0 truncate font-mono text-xs">{entry.detail}</span>
     </div>
   );
-}
+});
+
+const Transcript = memo(function Transcript({
+  provider,
+  threadId,
+  onGrow,
+}: {
+  provider: NativeAgentProvider;
+  threadId: string | null;
+  onGrow: () => void;
+}) {
+  const turns = useProviderChatStore(
+    provider,
+    state => (threadId ? state.conversations[threadId]?.turns : undefined) ?? EMPTY_TURNS,
+  );
+  const entries = useMemo(() => transcriptEntries(turns), [turns]);
+
+  useEffect(onGrow, [entries.length, onGrow]);
+
+  return (
+    <div className="flex w-full min-w-0 max-w-5xl flex-col gap-3">
+      {entries.map(entry => (
+        <TranscriptRow key={entry.key} entry={entry} />
+      ))}
+    </div>
+  );
+});
 
 function PendingRequestCard({
   request,
@@ -136,7 +169,7 @@ export function AgentsPage() {
   const connectionStatus = useAgentChatStore(state => state.connectionStatus);
   const connectionError = useAgentChatStore(state => state.connectionError);
   const requiresAuth = useAgentChatStore(state => state.requiresAuth);
-  const conversations = useAgentChatStore(state => state.conversations);
+  const conversations = useConversationOverviews(provider);
   const requestsByThread = useAgentChatStore(state => state.requestsByThread);
   const rateLimits = useAgentChatStore(state => state.rateLimits);
   const account = useAgentChatStore(state => state.account);
@@ -212,12 +245,13 @@ export function AgentsPage() {
     [rows],
   );
   const conversation = threadId ? conversations[threadId] : undefined;
-  const entries = useMemo(() => transcriptEntries(conversation?.turns ?? []), [conversation?.turns]);
   const requests = (threadId && requestsByThread[threadId]) || EMPTY_REQUESTS;
 
-  useEffect(() => {
+  const scrollToEnd = useCallback(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [entries.length, requests.length]);
+  }, []);
+
+  useEffect(scrollToEnd, [requests.length, scrollToEnd]);
 
   const composerModels: ComposerModel[] = useMemo(() => {
     const byProvider: Array<[NativeAgentProvider, typeof codexModels]> = [
@@ -362,11 +396,7 @@ export function AgentsPage() {
               <h1 className="mt-1 text-lg font-medium">{conversation.title || "Untitled thread"}</h1>
             </AgentsEnter>
           )}
-          <div className="flex w-full min-w-0 max-w-5xl flex-col gap-3">
-            {entries.map(entry => (
-              <TranscriptRow key={entry.key} entry={entry} />
-            ))}
-          </div>
+          <Transcript provider={provider} threadId={threadId} onGrow={scrollToEnd} />
           {conversation?.error && (
             <p className="w-full max-w-5xl break-words text-sm text-destructive" role="alert">{conversation.error}</p>
           )}
@@ -378,7 +408,7 @@ export function AgentsPage() {
               onDecide={decide}
             />
           ))}
-          {!conversation && entries.length === 0 && (
+          {!conversation && (
             <div className="flex flex-col items-center gap-3 py-10 text-center">
               <Illustration name="agents-idle" className="size-36" />
               <p className="text-sm text-muted-foreground">

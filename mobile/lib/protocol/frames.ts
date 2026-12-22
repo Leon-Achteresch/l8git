@@ -5,6 +5,7 @@ import { PROTOCOL_VERSION, open, seal } from './crypto';
 
 export const GLOBAL_EVENTS = [
   'repo-changed',
+  'repo-git-changed',
   'git-command',
   'git-progress',
   'git-progress-done',

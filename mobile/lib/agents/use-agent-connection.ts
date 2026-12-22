@@ -15,7 +15,12 @@ import {
 } from './binding';
 import { applyProviderForHost, useActiveProvider } from './provider-selection';
 import { useAgentRuntime } from './runtime';
-import { recordBoundSnapshot, unbindHostSnapshot, useAgentSnapshots } from './snapshots';
+import {
+  recordBoundSnapshot,
+  subscribeOverviewChanges,
+  unbindHostSnapshot,
+  useAgentSnapshots,
+} from './snapshots';
 import {
   resetAllChatStores,
   tryChatStore,
@@ -135,7 +140,7 @@ export function useAgentConnection(hostId: string | null | undefined): AgentConn
       return;
     }
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = store.subscribe(() => {
+    const off = subscribeOverviewChanges(store, () => {
       if (timer) {
         return;
       }
