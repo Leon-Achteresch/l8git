@@ -2,7 +2,6 @@ import { useInboxRefresh } from "@/lib/use-inbox-refresh";
 import { createRootRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 const AppUpdateDialog = lazy(() =>
   import("@/components/app/app-update-dialog").then((m) => ({
@@ -82,14 +81,14 @@ function RootLayout() {
   useEffect(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
+    void import("@tauri-apps/api/webview")
+      .then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((event) => {
         if (event.payload.type !== "drop") return;
         const paths: string[] = (event.payload as { paths?: string[] }).paths ?? [];
         for (const p of paths) {
           void addRepo(p);
         }
-      })
+      }))
       .then((fn) => { unlisten = fn; });
     return () => unlisten?.();
   }, [addRepo]);

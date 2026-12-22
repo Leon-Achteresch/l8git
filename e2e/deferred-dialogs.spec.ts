@@ -73,6 +73,25 @@ test('remote progress appears for a running fetch, follows its events and disapp
   await expect(card).toHaveCount(0);
 });
 
+test('the repository overview loads on first use, filters and closes with Escape', async ({ page }) => {
+  await page.evaluate(() => {
+    const key = 'l8git-workspace-prefs';
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{"state":{},"version":0}');
+    localStorage.setItem(key, JSON.stringify({ ...saved, state: { ...saved.state, shellLayout: 'expose' } }));
+  });
+  await page.reload();
+  const button = page.getByRole('button', { name: en.shellLayout.exposeOpen, exact: true });
+  await button.click();
+  const overview = page.getByRole('dialog', { name: en.shellLayout.exposeOpen, exact: true });
+  await expect(overview.getByRole('textbox')).toBeFocused();
+  await overview.getByRole('textbox').fill('no-such-repository');
+  await expect(overview).toContainText(en.repoTabPicker.empty);
+  await page.keyboard.press('Escape');
+  await expect(overview).toHaveCount(0);
+  await button.click();
+  await expect(overview).toBeVisible();
+});
+
 test('pending check reminders are polled after startup, also while the window never paints', async ({ page }) => {
   await page.addInitScript(() => {
     window.requestAnimationFrame = () => 0;
