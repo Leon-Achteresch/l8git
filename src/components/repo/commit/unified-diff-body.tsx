@@ -33,6 +33,7 @@ import { languageFromPath } from "@/lib/agents/agent-code-types";
 import { cn } from "@/lib/utils";
 import { Minus as MinusData, Plus as PlusData } from "lucide";
 import { MorphIcon } from "@/components/ui/morph-icon";
+import { useDiffRowSlots } from "./diff-row-slots";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { anchorAt, indexDiffHunks, sideLineKey, type DiffAnchor } from "@/lib/github-ui/diff-ranges";
@@ -41,8 +42,10 @@ import { anchorAt, indexDiffHunks, sideLineKey, type DiffAnchor } from "@/lib/gi
 const LINE_HEIGHT_PX = 20;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
-const lineWrap =
-  "box-border block w-max min-w-full whitespace-pre px-4 py-0.5 font-mono text-[0.6875rem] leading-4";
+const lineText =
+  "box-border block min-h-5 whitespace-pre px-4 py-0.5 font-mono text-[0.6875rem] leading-4";
+const fitLine = `${lineText} w-max min-w-full`;
+const fillLine = `${lineText} flex-1`;
 
 type WordDiffLookup = (index: number) => WordDiffSegment[] | null;
 type SyntaxLookup = (index: number) => AgentCodeToken[] | undefined;
@@ -171,6 +174,7 @@ function diffLineNode(
   line: DiffLine,
   segments: WordDiffSegment[] | null,
   tokens: AgentCodeToken[] | undefined,
+  lineWrap: string,
 ) {
   if (line.kind === "meta" || line.kind === "hunk") {
     return (
@@ -216,7 +220,7 @@ const DiffLineRow = memo(function DiffLineRow({
   tokens: AgentCodeToken[] | undefined;
   lineNumbers?: boolean;
 }) {
-  if (!lineNumbers) return diffLineNode(line, segments, tokens);
+  if (!lineNumbers) return diffLineNode(line, segments, tokens, fitLine);
   return (
     <div className="flex w-max min-w-full">
       <span
@@ -226,7 +230,7 @@ const DiffLineRow = memo(function DiffLineRow({
         <span className="w-10 pr-2 text-right">{line.oldLineNo ?? ""}</span>
         <span className="w-10 pr-2 text-right">{line.newLineNo ?? ""}</span>
       </span>
-      <div className="min-w-0 flex-1">{diffLineNode(line, segments, tokens)}</div>
+      {diffLineNode(line, segments, tokens, fillLine)}
     </div>
   );
 });
@@ -265,6 +269,7 @@ function VirtualDiffRows({
   useLayoutEffect(() => { virtualizer.measure(); }, [lineHeight, virtualizer]);
 
   const items = virtualizer.getVirtualItems();
+  const slots = useDiffRowSlots(items.map((vi) => vi.index), scrollerRef);
 
   return (
     <div ref={scrollerRef} className="h-full min-h-0 min-w-0 overflow-auto">
@@ -277,21 +282,20 @@ function VirtualDiffRows({
           if (!line) return null;
           return (
             <div
-              key={vi.key}
+              key={slots.get(vi.index)}
               data-index={vi.index}
-              // Matches the estimate, so this only corrects odd font metrics or root sizes.
-              ref={virtualizer.measureElement}
               style={{
                 position: "absolute",
                 top: 0,
                 left: 0,
                 right: 0,
+                height: lineHeight,
                 transform: `translateY(${vi.start}px)`,
               }}
               data-moved={movedLines?.has(vi.index) || undefined}
               className={movedLines?.has(vi.index) ? "diff-moved-line" : undefined}
             >
-              <DiffLineRow line={line} segments={wordDiffAt(vi.index)} tokens={syntaxAt(vi.index)} lineNumbers={lineNumbers} />
+              <DiffLineRow key={line.kind} line={line} segments={wordDiffAt(vi.index)} tokens={syntaxAt(vi.index)} lineNumbers={lineNumbers} />
             </div>
           );
         })}
