@@ -60,6 +60,12 @@ async fn direct_and_merge_base_comparisons_distinguish_independent_work() {
     assert_eq!(proposed["merge_base"], ancestor);
     assert_eq!(proposed["files"].as_array().unwrap().len(), 1);
     assert_eq!(proposed["files"][0]["path"], "feature.txt");
+    let feature = repo.git(&["rev-parse", "feature"]);
+    for (base, head) in [("main", "feature"), (before.as_str(), feature.as_str())] {
+        let patch = |mode: &str| repo_compare_file_diff(repo.s(), base.into(), head.into(), Some(mode.into()), "main.txt".into(), None);
+        assert!(patch("direct").await.unwrap().patch.contains("-main"));
+        assert!(patch("merge-base").await.is_err());
+    }
     assert_eq!(repo.head(), before);
     assert_eq!(repo.branch(), "main");
     assert!(repo.git(&["status", "--porcelain"]).is_empty());
@@ -189,6 +195,15 @@ async fn unrelated_histories_can_be_compared_directly_but_require_a_base_for_pro
     assert!(result.merge_base.is_none());
     let error = repo_compare_commits(repo.s(), "main".into(), "orphan".into(), Some("merge-base".into())).await.err().unwrap();
     assert!(error.contains("__COMPARE_NO_COMMON_ANCESTOR__"));
+    let (main, orphan) = (repo.git(&["rev-parse", "main"]), repo.git(&["rev-parse", "orphan"]));
+    let patch = |base: &str, mode: &str| repo_compare_file_diff(repo.s(), base.into(), orphan.clone(), Some(mode.into()), "orphan.txt".into(), None);
+    assert!(patch(&main, "direct").await.unwrap().patch.contains("+orphan"));
+    assert!(patch(&main, "merge-base").await.err().unwrap().contains("__COMPARE_NO_COMMON_ANCESTOR__"));
+    let missing = "1".repeat(40);
+    let named = repo_compare_commits(repo.s(), missing.clone(), orphan.clone(), None).await.err().unwrap();
+    for mode in ["direct", "merge-base"] {
+        assert_eq!(patch(&missing, mode).await.err().unwrap(), named);
+    }
 }
 
 #[tokio::test]
