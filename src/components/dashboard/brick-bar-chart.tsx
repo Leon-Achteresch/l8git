@@ -1,5 +1,6 @@
-import { Fragment, memo, useState } from "react";
+import { Fragment, memo, useMemo, useState, type MouseEvent } from "react";
 
+import { roundedRectPath } from "@/components/dashboard/chart-paths";
 import { ChartTooltip, ChartTooltipRow } from "@/components/dashboard/chart-tooltip";
 import { useMeasure } from "@/hooks/use-measure";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ const BRICK_GAP = 2;
 const UNIT = BRICK_H + BRICK_GAP;
 const AXIS_W = 38;
 const LABEL_H = 22;
+const BRICK_R = 1.5;
 
 function niceCeil(value: number): number {
   if (value <= 0) return 4;
@@ -77,83 +79,58 @@ const BrickAxis = memo(function BrickAxis({
   );
 });
 
-const BrickColumn = memo(function BrickColumn({
-  datum,
-  index,
-  slot,
-  barW,
-  height,
-  rows,
-  axisMax,
-  labelled,
-  hovered,
-  onHover,
-}: {
-  datum: BrickDatum;
-  index: number;
-  slot: number;
-  barW: number;
-  height: number;
-  rows: number;
-  axisMax: number;
-  labelled: boolean;
-  hovered: boolean;
-  onHover: (index: number | null) => void;
-}) {
-  const chartH = height - LABEL_H;
-  const x = AXIS_W + index * slot + (slot - barW) / 2;
+type BrickColumn = { primary: string; secondary: string };
+
+export function brickColumn(
+  datum: BrickDatum,
+  x: number,
+  barW: number,
+  chartH: number,
+  rows: number,
+  axisMax: number,
+): BrickColumn {
   const total = datum.primary + datum.secondary;
   const totalUnits = total <= 0 ? 0 : Math.max(1, Math.round((total / axisMax) * rows));
   const primaryUnits =
     datum.primary <= 0
       ? 0
       : Math.max(1, Math.min(totalUnits, Math.round((datum.primary / axisMax) * rows)));
-  const secondaryUnits = Math.max(0, totalUnits - primaryUnits);
-  const bricks = [];
-  for (let i = 0; i < primaryUnits + secondaryUnits; i++) {
-    bricks.push(
-      <rect
-        key={i}
-        x={x}
-        y={chartH - BRICK_H - i * UNIT}
-        width={barW}
-        height={BRICK_H}
-        rx={1.5}
-        className={cn(
-          i < primaryUnits
-            ? hovered
-              ? "fill-foreground/40"
-              : "fill-foreground/[0.22]"
-            : hovered
-              ? "fill-foreground"
-              : "fill-foreground/80",
-        )}
-      />,
+  const column = { primary: "", secondary: "" };
+  for (let i = 0; i < totalUnits; i++) {
+    column[i < primaryUnits ? "primary" : "secondary"] += roundedRectPath(
+      x,
+      chartH - BRICK_H - i * UNIT,
+      barW,
+      BRICK_H,
+      BRICK_R,
     );
   }
-  return (
-    <>
-      {bricks}
-      {labelled ? (
-        <text
-          x={AXIS_W + index * slot + slot / 2}
-          y={height - 6}
-          textAnchor="middle"
-          className="fill-muted-foreground text-[0.625rem]"
-        >
-          {datum.label}
-        </text>
-      ) : null}
-      <rect
-        x={AXIS_W + index * slot}
-        y={0}
-        width={slot}
-        height={chartH}
-        fill="transparent"
-        onMouseEnter={() => onHover(index)}
-        onMouseLeave={() => onHover(null)}
-      />
-    </>
+  return column;
+}
+
+const BrickLabels = memo(function BrickLabels({
+  data,
+  slot,
+  height,
+  labelEvery,
+}: {
+  data: BrickDatum[];
+  slot: number;
+  height: number;
+  labelEvery: number;
+}) {
+  return data.map((d, idx) =>
+    idx % labelEvery === 0 ? (
+      <text
+        key={d.key}
+        x={AXIS_W + idx * slot + slot / 2}
+        y={height - 6}
+        textAnchor="middle"
+        className="fill-muted-foreground text-[0.625rem]"
+      >
+        {d.label}
+      </text>
+    ) : null,
   );
 });
 
@@ -185,28 +162,47 @@ export function BrickBarChart({
   const barW = Math.max(3, Math.min(15, slot * 0.62));
   const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(chartW / 88))));
 
+  const columns = useMemo(
+    () =>
+      data.map((d, idx) =>
+        brickColumn(d, AXIS_W + idx * slot + (slot - barW) / 2, barW, chartH, rows, axisMax),
+      ),
+    [data, slot, barW, chartH, rows, axisMax],
+  );
   const hovered = hover !== null ? data[hover] : null;
+  const hoveredColumn = hover !== null ? columns[hover] : null;
+  const resting = columns.filter((column) => column !== hoveredColumn);
+
+  const onPointer = (event: MouseEvent<SVGRectElement>) => {
+    const plot = event.currentTarget.getBoundingClientRect();
+    const index = Math.floor(((event.clientX - plot.left) / plot.width) * data.length);
+    setHover(Math.min(data.length - 1, Math.max(0, index)));
+  };
 
   return (
     <div ref={ref} className={cn("relative w-full select-none", className)} style={{ height }}>
       {width > 0 && data.length > 0 ? (
         <svg width={width} height={height} className="block">
           <BrickAxis width={width} chartH={chartH} rows={rows} axisMax={axisMax} formatValue={formatValue} />
-          {data.map((d, idx) => (
-            <BrickColumn
-              key={d.key}
-              datum={d}
-              index={idx}
-              slot={slot}
-              barW={barW}
-              height={height}
-              rows={rows}
-              axisMax={axisMax}
-              labelled={idx % labelEvery === 0}
-              hovered={hover === idx}
-              onHover={setHover}
-            />
-          ))}
+          <path d={resting.map((c) => c.primary).join("")} className="fill-foreground/[0.22]" />
+          <path d={resting.map((c) => c.secondary).join("")} className="fill-foreground/80" />
+          {hoveredColumn ? (
+            <>
+              <path d={hoveredColumn.primary} className="fill-foreground/40" />
+              <path d={hoveredColumn.secondary} className="fill-foreground" />
+            </>
+          ) : null}
+          <BrickLabels data={data} slot={slot} height={height} labelEvery={labelEvery} />
+          <rect
+            x={AXIS_W}
+            y={0}
+            width={chartW}
+            height={chartH}
+            fill="transparent"
+            onMouseEnter={onPointer}
+            onMouseMove={onPointer}
+            onMouseLeave={() => setHover(null)}
+          />
         </svg>
       ) : null}
 
