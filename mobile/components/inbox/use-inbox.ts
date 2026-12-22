@@ -67,34 +67,33 @@ async function loadRepoInbox(
 
   const providerHost = normalizeHost(caps.host) || null;
 
+  const [prsResult, defaultBranchResult, runsResult] = await Promise.all([
+    client.request<InboxPullRequest[]>('pr_list', { path }).then(
+      (value) => ({ ok: true as const, value }),
+      (cause) => ({ ok: false as const, cause })
+    ),
+    client.request<string | null>('pr_default_branch', { path }).catch(() => null),
+    caps.can_workflows
+      ? client.request<InboxWorkflowRun[]>('list_workflow_runs', { path }).catch(() => [])
+      : Promise.resolve<InboxWorkflowRun[]>([]),
+  ]);
+
   let prs: InboxPullRequest[] = [];
   let error: InboxRepoError | null = null;
-  try {
-    prs = await client.request<InboxPullRequest[]>('pr_list', { path });
-  } catch (cause) {
+  if (prsResult.ok) {
+    prs = prsResult.value;
+  } else {
     error = {
       hostId,
       path,
       repoName,
-      message: cause instanceof Error ? cause.message : String(cause),
+      message:
+        prsResult.cause instanceof Error ? prsResult.cause.message : String(prsResult.cause),
     };
   }
 
-  let defaultBranch: string | null = null;
-  try {
-    defaultBranch = await client.request<string | null>('pr_default_branch', { path });
-  } catch {
-    defaultBranch = null;
-  }
-
-  let runs: InboxWorkflowRun[] = [];
-  if (caps.can_workflows) {
-    try {
-      runs = await client.request<InboxWorkflowRun[]>('list_workflow_runs', { path });
-    } catch {
-      runs = [];
-    }
-  }
+  const defaultBranch = defaultBranchResult;
+  const runs = runsResult;
 
   if (error && prs.length === 0 && runs.length === 0) {
     return { input: null, providerHost, error };

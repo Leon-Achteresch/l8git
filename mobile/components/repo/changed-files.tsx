@@ -9,8 +9,12 @@ import { QueryErrorState } from '~/components/repo/repo-states';
 import { SectionHeader } from '~/components/section-header';
 import { DiffSkeleton, DiffView } from '~/components/shared/diff-view';
 import { FileChangeRow } from '~/components/shared/file-change-row';
+import { GlassPill } from '~/components/ui/glass';
 import { Text } from '~/components/ui/text';
 import { cn } from '~/lib/utils';
+
+const INITIAL_FILES = 80;
+const MORE_FILES = 120;
 
 export function statusForChange(file: ChangedFile): string {
   if (file.additions > 0 && file.deletions === 0) {
@@ -41,6 +45,17 @@ export function ChangedFilesSection({
   onRetry: () => void;
   title?: string;
 }) {
+  const [visibleCount, setVisibleCount] = React.useState(INITIAL_FILES);
+  React.useEffect(() => {
+    setVisibleCount(INITIAL_FILES);
+  }, [files]);
+
+  const effectiveVisible = React.useMemo(() => {
+    if (!selected) return visibleCount;
+    const selectedIdx = files.findIndex((f) => f.path === selected);
+    return selectedIdx >= visibleCount ? selectedIdx + 1 : visibleCount;
+  }, [files, selected, visibleCount]);
+
   const totals = React.useMemo(
     () =>
       files.reduce(
@@ -62,6 +77,9 @@ export function ChangedFilesSection({
       />
     );
   }
+
+  const visibleFiles = files.length > effectiveVisible ? files.slice(0, effectiveVisible) : files;
+  const remainingFiles = files.length - visibleFiles.length;
 
   return (
     <View>
@@ -88,8 +106,9 @@ export function ChangedFilesSection({
         }
       />
       <Animated.View layout={LinearTransition.duration(180)} className="overflow-hidden rounded-3xl">
-        {files.map((file, index) => {
+        {visibleFiles.map((file, index) => {
           const open = selected === file.path;
+          const isLastRow = index === visibleFiles.length - 1 && remainingFiles === 0;
           return (
             <View key={file.path}>
               <FileChangeRow
@@ -100,7 +119,7 @@ export function ChangedFilesSection({
                 binary={file.binary}
                 selected={open}
                 first={index === 0}
-                last={!open && index === files.length - 1}
+                last={!open && isLastRow}
                 onPress={() => onSelect(open ? null : file.path)}
               />
               {open ? (
@@ -108,7 +127,7 @@ export function ChangedFilesSection({
                   entering={FadeIn.duration(160)}
                   className={cn(
                     'bg-muted border-white/5 border-b p-3',
-                    index === files.length - 1 && 'rounded-b-3xl border-b-0'
+                    isLastRow && 'rounded-b-3xl border-b-0'
                   )}>
                   {loading ? (
                     <DiffSkeleton rows={10} />
@@ -131,6 +150,14 @@ export function ChangedFilesSection({
             </View>
           );
         })}
+        {remainingFiles > 0 ? (
+          <View className="bg-card items-center px-4 py-3">
+            <GlassPill
+              label={`Show ${Math.min(remainingFiles, MORE_FILES)} more of ${remainingFiles} files`}
+              onPress={() => setVisibleCount((current) => Math.max(current, effectiveVisible) + MORE_FILES)}
+            />
+          </View>
+        ) : null}
       </Animated.View>
     </View>
   );
