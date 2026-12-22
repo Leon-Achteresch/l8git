@@ -1,5 +1,5 @@
 //! Read-only display diffs. These transformed patches must never feed staging.
-use crate::git::{commit_with_parent, literal_file_path, resolve_git_commit, run_git};
+use crate::git::{commit_with_parent, is_full_hash, literal_file_path, resolve_git_commit, run_git};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::PathBuf;
@@ -74,8 +74,9 @@ fn preview(repo: PathBuf, request: DiffPreviewRequest) -> Result<DiffPreviewResp
         }
         "unstaged" => { args.push("diff".into()); (None, None, vec![]) }
         "compare" | "merge-base" => {
-            let base = resolve_git_commit(&repo, request.base.as_deref().ok_or("Missing base ref")?)?;
-            let head = resolve_git_commit(&repo, request.head.as_deref().ok_or("Missing head ref")?)?;
+            let base = request.base.as_deref().ok_or("Missing base ref")?;
+            let head = request.head.as_deref().ok_or("Missing head ref")?;
+            let (base, head) = resolve_pair(&repo, base, head)?;
             let base = if request.kind == "merge-base" { run_git(&repo, &["merge-base", &base, &head])?.trim().to_string() } else { base };
             args.push("diff".into());
             (Some(base.clone()), Some(head.clone()), vec![base, head])
@@ -106,6 +107,17 @@ fn preview(repo: PathBuf, request: DiffPreviewRequest) -> Result<DiffPreviewResp
     let (patch, moved_lines) = if request.color_moved { strip_colors(&output) } else { (output, vec![]) };
     let binary = patch.lines().any(|line| line.starts_with("Binary files ") || line.starts_with("GIT binary patch"));
     Ok(DiffPreviewResponse { patch, moved_lines, truncated, binary, base_sha, head_sha })
+}
+
+fn resolve_pair(repo: &PathBuf, base: &str, head: &str) -> Result<(String, String), String> {
+    if is_full_hash(base) && is_full_hash(head) {
+        let revisions = [base, head].map(|hash| format!("{hash}^{{commit}}"));
+        let commits = run_git(repo, &["rev-parse", &revisions[0], &revisions[1]]).unwrap_or_default();
+        if let Some((base, head)) = commits.trim().split_once('\n') {
+            return Ok((base.trim().into(), head.into()));
+        }
+    }
+    Ok((resolve_git_commit(repo, base)?, resolve_git_commit(repo, head)?))
 }
 
 pub(crate) struct BoundedDiffOutput {

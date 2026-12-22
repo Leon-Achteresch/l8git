@@ -114,19 +114,23 @@ async fn read_note(repo: &Path, commit: &str, deadline: Instant) -> Result<NoteO
     {
         return Err("Local Git notes require a repository and a full commit ID".into());
     }
-    let context = checked(
-        repo,
-        deadline,
-        &[
-            "rev-parse",
-            "--is-bare-repository",
-            "--is-inside-work-tree",
-            "--show-object-format",
-            "--show-prefix",
-        ],
-        8192,
-    )
-    .await?;
+    let commit = commit.to_ascii_lowercase();
+    let peeled = format!("{commit}^{{commit}}");
+    let arguments = [
+        "rev-parse",
+        "--is-bare-repository",
+        "--is-inside-work-tree",
+        "--show-object-format",
+        "--show-prefix",
+        &peeled,
+    ];
+    let mut context = checked(repo, deadline, &arguments, 8192).await.unwrap_or_default();
+    let is_commit = context.ends_with(format!("\n{commit}\n").as_bytes());
+    if is_commit {
+        context.truncate(context.len() - commit.len() - 1);
+    } else {
+        context = checked(repo, deadline, &arguments[..5], 8192).await?;
+    }
     // The prefix is the final field, so a newline in a directory's name
     // cannot turn a nonempty prefix into an empty field.
     let mut lines = context.splitn(4, |byte| *byte == b'\n');
@@ -147,8 +151,7 @@ async fn read_note(repo: &Path, commit: &str, deadline: Instant) -> Result<NoteO
         _ => return Err("Invalid repository root for Git notes".into()),
     };
 
-    let commit = commit.to_ascii_lowercase();
-    if checked(repo, deadline, &[git_dir, "cat-file", "-t", &commit], 128).await? != b"commit\n" {
+    if !is_commit && checked(repo, deadline, &[git_dir, "cat-file", "-t", &commit], 128).await? != b"commit\n" {
         return Err("Git notes require a commit object".into());
     }
     let ref_option = format!("--ref={NOTES_REF}");
@@ -172,24 +175,24 @@ async fn read_note(repo: &Path, commit: &str, deadline: Instant) -> Result<NoteO
         .filter(|_| status.success() && stderr.is_empty())
         .and_then(|oid| std::str::from_utf8(oid).ok())
         .ok_or("Could not resolve the local Git note")?;
-    if checked(repo, deadline, &[git_dir, "cat-file", "-t", note], 128).await? != b"blob\n" {
+    let [kind, size, raw] =
+        ["-t", "-s", "blob"].map(|option| [git_dir, "cat-file", option, note]);
+    let (kind, size, raw) = tokio::join!(
+        checked(repo, deadline, &kind, 128),
+        checked(repo, deadline, &size, 128),
+        checked(repo, deadline, &raw, TEXT_LIMIT),
+    );
+    if kind? != b"blob\n" {
         return Ok(NoteOutcome::Unsupported);
     }
-    let size = checked(repo, deadline, &[git_dir, "cat-file", "-s", note], 128).await?;
-    let size = std::str::from_utf8(&size)
+    let size = std::str::from_utf8(&size?)
         .ok()
         .and_then(|size| size.trim_end().parse::<u64>().ok())
         .ok_or("Invalid Git note size")?;
     if size > TEXT_LIMIT as u64 {
         return Ok(NoteOutcome::TooLarge);
     }
-    let raw = checked(
-        repo,
-        deadline,
-        &[git_dir, "cat-file", "blob", note],
-        TEXT_LIMIT,
-    )
-    .await?;
+    let raw = raw?;
     if raw.len() as u64 != size {
         return Err("Git note size changed while reading".into());
     }

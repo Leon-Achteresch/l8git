@@ -6,10 +6,11 @@ use std::process::{Command, Stdio};
 use serde::Serialize;
 
 use crate::cmd::git_command;
-use crate::git::{resolve_git_commit_with, run_git_command};
+use crate::git::{is_full_hash, resolve_git_commit_with, run_git_command};
 
 const MAX_FILES: usize = 5_000;
 const MAX_PATCH_BYTES: usize = 1_048_576;
+const NO_COMMON_ANCESTOR: &str = "__COMPARE_NO_COMMON_ANCESTOR__";
 
 #[derive(Serialize)]
 pub struct CompareFile {
@@ -82,20 +83,33 @@ fn resolve_compare_commit(repo: &PathBuf, revision: &str) -> Result<String, Stri
     resolve_git_commit_with(compare_git_command(), repo, revision)
 }
 
-fn comparison_refs(repo: &PathBuf, base: &str, head: &str, mode: &str) -> Result<(String, String, Option<String>), String> {
-    validate_mode(mode)?;
+fn resolve_pair(repo: &PathBuf, base: &str, head: &str) -> Result<(String, String), String> {
     let (base, head) = std::thread::scope(|scope| {
         let base = scope.spawn(|| resolve_compare_commit(repo, base));
         let head = resolve_compare_commit(repo, head);
         (base.join(), head)
     });
-    let base = base.map_err(|_| "base revision thread panicked")??;
-    let head = head?;
-    let merge_base = run_git(repo, &["merge-base", &base, &head]).ok().map(|hash| hash.trim().to_string()).filter(|hash| !hash.is_empty());
-    if mode == "merge-base" && merge_base.is_none() {
-        return Err("__COMPARE_NO_COMMON_ANCESTOR__".into());
+    Ok((base.map_err(|_| "base revision thread panicked")??, head?))
+}
+
+fn common_ancestor(repo: &PathBuf, base: &str, head: &str) -> Option<String> {
+    run_git(repo, &["merge-base", base, head]).ok().map(|hash| hash.trim().to_string()).filter(|hash| !hash.is_empty())
+}
+
+fn diff_revisions(repo: &PathBuf, base: &str, head: &str, mode: &str) -> Result<(String, String), String> {
+    validate_mode(mode)?;
+    let (base, head) = if is_full_hash(base) && is_full_hash(head) {
+        (format!("{base}^{{commit}}"), format!("{head}^{{commit}}"))
+    } else {
+        resolve_pair(repo, base, head)?
+    };
+    if mode == "direct" {
+        return Ok((base, head));
     }
-    Ok((base, head, merge_base))
+    match common_ancestor(repo, &base, &head) {
+        Some(ancestor) => Ok((ancestor, head)),
+        None => resolve_pair(repo, &base, &head).and(Err(NO_COMMON_ANCESTOR.into())),
+    }
 }
 
 fn parse_changes(output: &str) -> Result<Vec<CompareFile>, String> {
@@ -143,14 +157,24 @@ fn validate_file(file: &str) -> Result<(), String> {
 }
 
 fn summary(repo: PathBuf, base: String, head: String, mode: String) -> Result<CompareSummary, String> {
-    let (base_hash, head_hash, merge_base) = comparison_refs(&repo, &base, &head, &mode)?;
-    let diff_base = if mode == "merge-base" { merge_base.as_deref().unwrap() } else { &base_hash };
+    validate_mode(&mode)?;
+    let (base_hash, head_hash) = resolve_pair(&repo, &base, &head)?;
     let range = format!("{base_hash}...{head_hash}");
-    let (changes, counts) = std::thread::scope(|scope| {
+    let proposed = match mode.as_str() {
+        "merge-base" => Some(common_ancestor(&repo, &base_hash, &head_hash).ok_or(NO_COMMON_ANCESTOR)?),
+        _ => None,
+    };
+    let diff_base = proposed.as_deref().unwrap_or(&base_hash);
+    let (ancestor, changes, counts) = std::thread::scope(|scope| {
         let counts = scope.spawn(|| run_git(&repo, &["rev-list", "--left-right", "--count", &range, "--"]));
+        let ancestor = proposed.is_none().then(|| scope.spawn(|| common_ancestor(&repo, &base_hash, &head_hash)));
         let changes = run_git(&repo, &["diff", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-z", "--find-renames", "-l1000", diff_base, &head_hash, "--"]);
-        (changes, counts.join())
+        (ancestor.map(|ancestor| ancestor.join()), changes, counts.join())
     });
+    let merge_base = match ancestor {
+        Some(ancestor) => ancestor.map_err(|_| "merge base thread panicked")?,
+        None => proposed,
+    };
     let mut files = parse_changes(&changes?)?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let additions = files.iter().map(|file| file.additions).sum();
@@ -169,9 +193,8 @@ fn summary(repo: PathBuf, base: String, head: String, mode: String) -> Result<Co
 fn file_patch(repo: PathBuf, base: String, head: String, mode: String, file: String, previous_file: Option<String>) -> Result<CompareFileDiff, String> {
     validate_file(&file)?;
     if let Some(previous) = &previous_file { validate_file(previous)?; }
-    let (base_hash, head_hash, merge_base) = comparison_refs(&repo, &base, &head, &mode)?;
-    let diff_base = if mode == "merge-base" { merge_base.as_deref().unwrap() } else { &base_hash };
-    let mut args = vec!["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "-l1000", "--unified=3", diff_base, &head_hash, "--", &file];
+    let (diff_base, head_hash) = diff_revisions(&repo, &base, &head, &mode)?;
+    let mut args = vec!["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "-l1000", "--unified=3", &diff_base, &head_hash, "--", &file];
     if let Some(previous) = &previous_file { args.push(previous); }
     let span = crate::cmdlog::start(&repo.to_string_lossy(), &args);
     let mut child = compare_git_command().arg("-C").arg(&repo).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|error| format!("Failed to run git: {error}"))?;
@@ -195,7 +218,10 @@ fn file_patch(repo: PathBuf, base: String, head: String, mode: String, file: Str
     let errors = errors.join().unwrap_or_default();
     span.finish(status.success() || truncated);
     read.map_err(|error| format!("Failed to read git output: {error}"))?;
-    if !status.success() && !truncated { return Err(String::from_utf8_lossy(&errors).trim().to_string()); }
+    if !status.success() && !truncated {
+        resolve_pair(&repo, &base, &head)?;
+        return Err(String::from_utf8_lossy(&errors).trim().to_string());
+    }
     bytes.truncate(MAX_PATCH_BYTES);
     let mut patch = String::from_utf8_lossy(&bytes).to_string();
     if patch.is_empty() { return Err("__COMPARE_FILE_NOT_CHANGED__".into()); }

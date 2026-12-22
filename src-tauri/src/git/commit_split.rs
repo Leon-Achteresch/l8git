@@ -1,3 +1,4 @@
+use super::commit_scan::stream_git;
 use super::{
     active_operation, file_snapshot, git_dirs, patch_batch, repo_coordination_mutex,
     repo_mutation_mutex, run_git, spawn_git, WorktreePathGuard,
@@ -7,13 +8,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const REVIEW_CHANGED: &str = "__SPLIT_REVIEW_CHANGED__";
 const STAGING_CHANGED: &str = "__SPLIT_STAGING_CHANGED__";
+const OPERATION_IN_PROGRESS: &str = "__SPLIT_OPERATION_IN_PROGRESS__";
 const INVALID_SELECTION: &str = "__INVALID_SPLIT_SELECTION__";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -37,6 +39,7 @@ struct SourceState {
     head: Option<String>,
     branch: Option<String>,
     index_fingerprint: String,
+    unmerged: bool,
 }
 
 fn frame(hash: &mut Sha256, bytes: &[u8]) {
@@ -91,42 +94,50 @@ fn empty_index(repo: &PathBuf, index: Option<&Path>) -> Result<bool, String> {
 // Hash every logical index entry and its persistent flags, rather than stat
 // caches which ordinary Git reads may refresh. Raw NUL records keep odd and
 // non-UTF-8 names distinct; intent-to-add/skip/assume flags remain significant.
-fn index_fingerprint(repo: &PathBuf) -> Result<String, String> {
-    let (entries, debug) = std::thread::scope(|scope| {
-        let entries = scope.spawn(|| git_output(repo, &["ls-files", "--stage", "-v", "-z"], None));
-        let debug = git_output(repo, &["ls-files", "--debug", "-z"], None);
-        (entries.join(), debug)
+fn index_fingerprint(repo: &PathBuf) -> Result<(String, bool), String> {
+    let (entries, flags) = std::thread::scope(|scope| {
+        let entries = scope.spawn(|| stream_git(repo, &["ls-files", "--stage", "-v", "-z"], hash_entries));
+        let flags = stream_git(repo, &["ls-files", "--debug", "-z"], hash_flags);
+        (entries.join(), flags)
     });
-    let entries = success(entries.map_err(|_| "index entries thread panicked")??)?;
-    let debug = success(debug?)?;
+    let (entries, unmerged) = entries.map_err(|_| "index entries thread panicked")??;
     let mut hash = Sha256::new();
-    frame(&mut hash, b"l8git-split-index-v1");
-    frame(&mut hash, &entries);
-    let mut remaining = debug.as_slice();
-    while !remaining.is_empty() {
-        let end = remaining
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or(STAGING_CHANGED)?;
-        frame(&mut hash, &remaining[..end]);
-        remaining = &remaining[end + 1..];
-        for field in 0..5 {
-            let end = remaining
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .ok_or(STAGING_CHANGED)?;
-            let line = &remaining[..end];
-            remaining = &remaining[end + 1..];
-            if field == 4 {
-                let flags = line
-                    .split(|byte| *byte == b'\t')
-                    .find_map(|part| part.strip_prefix(b"flags: "))
-                    .ok_or(STAGING_CHANGED)?;
-                frame(&mut hash, flags.strip_suffix(b"\r").unwrap_or(flags));
-            }
-        }
+    frame(&mut hash, b"l8git-split-index-v2");
+    hash.update(entries.finalize());
+    hash.update(flags?.finalize());
+    Ok((format!("sha256-split-index-v2:{}", crate::hex(&hash.finalize())), unmerged))
+}
+
+fn hash_entries(mut input: impl BufRead) -> Result<(Sha256, bool), String> {
+    let mut hash = Sha256::new();
+    let mut unmerged = false;
+    let mut entry = Vec::new();
+    while input.read_until(0, &mut entry).map_err(|error| error.to_string())? > 0 {
+        hash.update(&entry);
+        unmerged |= entry[0].eq_ignore_ascii_case(&b'M');
+        entry.clear();
     }
-    Ok(format!("sha256-split-index-v1:{}", crate::hex(&hash.finalize())))
+    Ok((hash, unmerged))
+}
+
+fn hash_flags(mut input: impl BufRead) -> Result<Sha256, String> {
+    let mut hash = Sha256::new();
+    let mut record = Vec::new();
+    while input.read_until(0, &mut record).map_err(|error| error.to_string())? > 0 {
+        frame(&mut hash, record.strip_suffix(b"\0").ok_or(STAGING_CHANGED)?);
+        for _ in 0..4 {
+            input.skip_until(b'\n').map_err(|error| error.to_string())?;
+        }
+        record.clear();
+        input.read_until(b'\n', &mut record).map_err(|error| error.to_string())?;
+        let flags = record
+            .strip_suffix(b"\n")
+            .and_then(|line| line.split(|byte| *byte == b'\t').find_map(|part| part.strip_prefix(b"flags: ")))
+            .ok_or(STAGING_CHANGED)?;
+        frame(&mut hash, flags.strip_suffix(b"\r").unwrap_or(flags));
+        record.clear();
+    }
+    Ok(hash)
 }
 
 fn one_record(output: Vec<u8>) -> Result<String, String> {
@@ -167,17 +178,25 @@ fn source_state(repo: &PathBuf) -> Result<SourceState, String> {
     } else {
         return Err(REVIEW_CHANGED.into());
     };
+    let (index_fingerprint, unmerged) = index_fingerprint?;
     Ok(SourceState {
         head,
         branch,
-        index_fingerprint: index_fingerprint?,
+        index_fingerprint,
+        unmerged,
     })
 }
 
-fn operation_guard(repo: &PathBuf) -> Result<(), String> {
-    if !run_git(repo, &["ls-files", "--unmerged", "-z"])?.is_empty() {
-        return Err("__SPLIT_OPERATION_IN_PROGRESS__".into());
-    }
+fn index_and_source(repo: &PathBuf) -> Result<(bool, Result<SourceState, String>), String> {
+    let (empty, state) = std::thread::scope(|scope| {
+        let empty = scope.spawn(|| empty_index(repo, None));
+        let state = source_state(repo);
+        (empty.join(), state)
+    });
+    Ok((empty.map_err(|_| "staged changes thread panicked")??, state))
+}
+
+fn operation_guard(repo: &Path) -> Result<(), String> {
     let markers = [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
@@ -188,7 +207,7 @@ fn operation_guard(repo: &PathBuf) -> Result<(), String> {
         "BISECT_START",
     ];
     if active_operation(repo, &markers)?.is_some() {
-        return Err("__SPLIT_OPERATION_IN_PROGRESS__".into());
+        return Err(OPERATION_IN_PROGRESS.into());
     }
     Ok(())
 }
@@ -208,13 +227,18 @@ fn validate_files(repo: &PathBuf, files: &[String]) -> Result<(), String> {
 fn snapshot_locked(repo: &PathBuf, files: &[String]) -> Result<CommitSplitSnapshot, String> {
     validate_files(repo, files)?;
     operation_guard(repo)?;
-    if !empty_index(repo, None)? {
+    let (empty, before) = index_and_source(repo)?;
+    if before.as_ref().is_ok_and(|state| state.unmerged) {
+        return Err(OPERATION_IN_PROGRESS.into());
+    }
+    if !empty {
         return Err(STAGING_CHANGED.into());
     }
-    let before = source_state(repo)?;
+    let before = before?;
     let worktree_fingerprint = file_snapshot::split_worktree_fingerprint(repo, files)?;
-    let after = source_state(repo)?;
-    if before.index_fingerprint != after.index_fingerprint || !empty_index(repo, None)? {
+    let (empty, after) = index_and_source(repo)?;
+    let after = after?;
+    if before.index_fingerprint != after.index_fingerprint || !empty {
         return Err(STAGING_CHANGED.into());
     }
     if before.head != after.head || before.branch != after.branch {
@@ -664,6 +688,23 @@ mod tests {
             );
             assert_eq!(repo.index(), before);
         }
+    }
+
+    #[tokio::test]
+    async fn snapshot_reports_unmerged_entries_without_operation_markers() {
+        let repo = Repo::new(false);
+        let blob = repo.git(&["rev-parse", "HEAD:first.txt"]);
+        let mut entries = String::new();
+        for stage in 1..=3 {
+            entries.push_str(&format!("100644 {} {stage}\tconflict.txt\n", blob.trim()));
+        }
+        patch_batch::git_input(&repo.0, &["update-index", "--index-info"], &entries).unwrap();
+        assert_eq!(
+            git_commit_split_snapshot(repo.path(), strings(&["first.txt"]))
+                .await
+                .unwrap_err(),
+            OPERATION_IN_PROGRESS
+        );
     }
 
     #[tokio::test]

@@ -211,12 +211,7 @@ pub async fn unstage_files(path: String, files: Vec<String>) -> Result<(), Strin
         let repo = PathBuf::from(&path);
         let lock = repo_mutation_mutex(&repo)?;
         let _guard = lock.lock().map_err(|e| e.to_string())?;
-        let has_head = run_git(&repo, &["rev-parse", "--verify", "HEAD"]).is_ok();
-        if has_head {
-            run_index_paths(&repo, &["reset", "HEAD"], &files)
-        } else {
-            run_index_paths(&repo, &["rm", "--cached"], &files)
-        }
+        run_index_paths(&repo, &["reset"], &files)
     })
     .await
 }

@@ -1,3 +1,4 @@
+use super::commit_scan::stream_git;
 use super::{
     repo_mutation_mutex, resolve_git_commit, run_git, run_git_merged_output, spawn_git,
     validate_branch_name, WorktreePathGuard,
@@ -7,7 +8,7 @@ use crate::cmd::local_git_command;
 use std::{
     collections::BTreeMap,
     fs,
-    io::ErrorKind,
+    io::{BufRead, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -72,14 +73,20 @@ impl SubmoduleRegistry {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("Cannot read .gitmodules: {error}")),
         };
+        // Git decodes quoting, escapes, comments and repeated assignments.
+        // The first newline separates key/value; values may contain newlines.
+        let (index, config) = std::thread::scope(|scope| {
+            let index = scope.spawn(|| gitlink_records(repo));
+            let config = (!raw.is_empty()).then(|| {
+                run_git(
+                    repo,
+                    &["config", "--null", "--file", ".gitmodules", "--list"],
+                )
+            });
+            (index.join(), config.transpose())
+        });
         let mut by_name: BTreeMap<String, SubmoduleDefinition> = BTreeMap::new();
-        if !raw.is_empty() {
-            // Git decodes quoting, escapes, comments and repeated assignments.
-            // The first newline separates key/value; values may contain newlines.
-            let config = run_git(
-                repo,
-                &["config", "--null", "--file", ".gitmodules", "--list"],
-            )?;
+        if let Some(config) = config? {
             for record in config.split_terminator('\0') {
                 let (key, value) = record.split_once('\n').unwrap_or((record, ""));
                 let Some(key) = key.strip_prefix("submodule.") else {
@@ -118,20 +125,16 @@ impl SubmoduleRegistry {
             definitions.insert(definition.path.clone(), definition);
         }
         let mut gitlinks: BTreeMap<String, Gitlink> = BTreeMap::new();
-        let index = run_git(repo, &["ls-files", "--stage", "-z"])?;
-        for record in index.split_terminator('\0') {
+        for record in index.map_err(|_| "submodule index thread panicked")?? {
             let Some((header, path)) = record.split_once('\t') else {
                 return Err("Invalid Git index record".into());
             };
             let mut fields = header.split_whitespace();
-            let (Some(mode), Some(commit), Some(stage), None) =
+            let (Some(_), Some(commit), Some(stage), None) =
                 (fields.next(), fields.next(), fields.next(), fields.next())
             else {
                 return Err("Invalid Git index entry".into());
             };
-            if mode != "160000" {
-                continue;
-            }
             guard.regular_file(path)?;
             let stage = stage
                 .parse::<u8>()
@@ -170,6 +173,21 @@ impl SubmoduleRegistry {
         }
         Ok(())
     }
+}
+
+fn gitlink_records(repo: &PathBuf) -> Result<Vec<String>, String> {
+    stream_git(repo, &["ls-files", "--stage", "-z"], |mut input| {
+        let mut gitlinks = Vec::new();
+        let mut record = Vec::new();
+        while input.read_until(0, &mut record).map_err(|error| error.to_string())? > 0 {
+            if record.starts_with(b"160000 ") {
+                let text = record.strip_suffix(b"\0").unwrap_or(&record);
+                gitlinks.push(String::from_utf8_lossy(text).into_owned());
+            }
+            record.clear();
+        }
+        Ok(gitlinks)
+    })
 }
 
 fn extract_gitmodules_block(content: &str, name: &str) -> String {

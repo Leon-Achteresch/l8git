@@ -312,7 +312,7 @@ fn run_local_git(repo: &PathBuf, args: &[&str]) -> Result<String, String> {
     run_git_command(crate::cmd::local_git_command(), repo, args)
 }
 
-fn is_full_hash(revision: &str) -> bool {
+pub(crate) fn is_full_hash(revision: &str) -> bool {
     matches!(revision.len(), 40 | 64) && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 

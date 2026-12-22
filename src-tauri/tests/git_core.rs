@@ -517,6 +517,14 @@ async fn unstage_files_works_before_the_first_commit() {
         .unwrap();
     assert_eq!(repo.porcelain(), "?? a.txt");
     assert!(repo.exists("a.txt"));
+
+    repo.git(&["add", "a.txt"]);
+    repo.write("a.txt", "two\n");
+    git::unstage_files(repo.s(), vec!["a.txt".into()])
+        .await
+        .unwrap();
+    assert_eq!(repo.porcelain(), "?? a.txt");
+    assert_eq!(repo.read("a.txt"), "two\n");
 }
 
 #[tokio::test]

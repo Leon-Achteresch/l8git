@@ -160,22 +160,30 @@ fn workspace_fetch_target(repo: &PathBuf, remotes: &[String]) -> Option<Resolved
         )
         .ok()
     };
-    let configured = config("url")?;
+    let (configured, urls, refspecs) = std::thread::scope(|scope| {
+        let configured = scope.spawn(|| config("url"));
+        let urls = scope.spawn(|| {
+            run_git_command_bytes(
+                git_command(),
+                repo,
+                &["remote", "get-url", "--all", "--", remote],
+            )
+            .ok()
+        });
+        let refspecs = config("fetch");
+        (configured.join(), urls.join(), refspecs)
+    });
+    let configured = configured.ok()??;
     let configured = configured.strip_suffix(b"\0")?;
     if configured.is_empty() || configured.contains(&0) {
         return None;
     }
-    let urls = run_git_command_bytes(
-        git_command(),
-        repo,
-        &["remote", "get-url", "--all", "--", remote],
-    )
-    .ok()?;
+    let urls = urls.ok()??;
     let url = std::str::from_utf8(urls.strip_suffix(b"\n")?).ok()?;
     if url.is_empty() || url.trim() != url || url.chars().any(char::is_control) {
         return None;
     }
-    let refspecs = config("fetch")?;
+    let refspecs = refspecs?;
     if refspecs
         .strip_suffix(b"\0")?
         .split(|byte| *byte == 0)
