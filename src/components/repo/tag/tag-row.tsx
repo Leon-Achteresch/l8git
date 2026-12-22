@@ -1,3 +1,4 @@
+import { deferredDialog } from '@/components/ui/deferred-dialog';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -14,8 +15,9 @@ import { Tag as TagIcon, Trash2 } from 'lucide-react';
 import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRowT } from '@/lib/i18n';
-import { RemoteTagDeleteDialog } from './remote-tag-delete-dialog';
 import { TagKindBadge } from './tag-kind-badge';
+
+const RemoteTagDeleteDialog = deferredDialog(() => import('./remote-tag-delete-dialog').then(m => m.RemoteTagDeleteDialog));
 
 function TagRowInner({
   path,

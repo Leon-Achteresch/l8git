@@ -1,17 +1,7 @@
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { ListRow } from "@/components/ui/list-row";
-import { NewBranchDialog } from "@/components/repo/branch/new-branch-dialog";
 import { BranchTree } from "@/components/repo/layout/branch-tree";
 import { SidebarNavItem } from "@/components/repo/layout/sidebar-nav-item";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type Branch } from "@/lib/repo-store";
@@ -56,6 +46,9 @@ export const REPO_SIDEBAR_ICONS_ENABLED = true;
 
 /** Grid-Sidebar-Breite ab der der Branch-Baum inline statt im Popover gezeigt wird */
 const BRANCH_INLINE_MIN_WIDTH = 200;
+
+const NewBranchDialog = deferredDialog(() => import("@/components/repo/branch/new-branch-dialog").then(m => m.NewBranchDialog));
+const BranchForceDeleteDialog = deferredDialog(() => import("@/components/repo/branch/branch-force-delete-dialog").then(m => m.BranchForceDeleteDialog));
 
 const RARE_TABS: SidebarTab[] = ["submodules", "worktrees", "hooks", "tools"];
 
@@ -528,25 +521,12 @@ export function RepoSidebar() {
         branches={repo.branches}
       />
 
-      <AlertDialog open={!!forceDeleteTarget} onOpenChange={(open) => { if (!open) setForceDeleteTarget(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("sidebar.branchForceDeleteTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("sidebar.branchForceDeleteDesc", { name: forceDeleteTarget?.name ?? "" })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={confirmForceDelete}
-            >
-              {t("sidebar.branchForceDeleteVerb")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <BranchForceDeleteDialog
+        open={!!forceDeleteTarget}
+        name={forceDeleteTarget?.name ?? ""}
+        onClose={() => setForceDeleteTarget(null)}
+        onConfirm={confirmForceDelete}
+      />
     </aside>
   );
 }

@@ -1,3 +1,4 @@
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -38,10 +39,11 @@ import { m } from "motion/react";
 import { memo, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { RepoGroupDialog } from "./repo-group-dialog";
-import { RepoLanguageStats } from "./repo-language-stats";
 import { RepoTabGroupActions } from "./repo-tab-group-actions";
 import { RepoWorkspaceMoveActions } from "./repo-workspace-move-actions";
+
+const RepoGroupDialog = deferredDialog(() => import("./repo-group-dialog").then(m => m.RepoGroupDialog));
+const RepoLanguageStats = deferredDialog(() => import("./repo-language-stats").then(m => m.RepoLanguageStats));
 
 export type RepoTabVariant = "bar" | "group" | "labeled" | "flat" | "rail" | "list";
 
