@@ -82,7 +82,11 @@ function commitRowClassName(
     bg =
       "bg-git-branch/12 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-branch before:content-['']";
   } else if (bisectRole) {
-    bg = `${searchHit ? "bg-git-branch/10" : "bg-card"} hover:bg-muted/50 ${BISECT_CLASSES[bisectRole]}`;
+    // bad, good, and result specify their own background color; avoid emitting
+    // a competing bg-* class alongside them (matching tailwind-merge's last-wins behavior).
+    const hasOwnBg = bisectRole === "bad" || bisectRole === "good" || bisectRole === "result";
+    const baseBg = hasOwnBg ? "" : searchHit ? "bg-git-branch/10 " : "bg-card ";
+    bg = `${baseBg}hover:bg-muted/50 ${BISECT_CLASSES[bisectRole]}`;
   } else if (searchHit) {
     bg = "bg-git-branch/10 hover:bg-muted/50";
   } else {

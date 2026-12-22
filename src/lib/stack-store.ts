@@ -39,10 +39,11 @@ type StackStoreState = {
 
 const resumeInFlight = new Set<string>();
 const loadInFlight = new Map<string, Promise<void>>();
+const loadGeneration = new Map<string, number>();
 
 async function refreshRepo(path: string) {
   const repo = useRepoStore.getState();
-  await Promise.all([repo.reload(path), repo.reloadRebaseState(path)]);
+  await Promise.all([repo.reload(path), repo.reloadRebaseState(path, true)]);
 }
 
 export const useStackStore = create<StackStoreState>((set, get) => ({
@@ -54,24 +55,28 @@ export const useStackStore = create<StackStoreState>((set, get) => ({
 
   load: async (path) => {
     if (!path || !isTauri()) return;
-    const existing = loadInFlight.get(path);
-    if (existing) return existing;
+    const gen = (loadGeneration.get(path) ?? 0) + 1;
+    loadGeneration.set(path, gen);
     const promise = (async () => {
       set((s) => ({ loading: { ...s.loading, [path]: true } }));
       try {
         const list = await invoke<StackList>("stack_list", { path });
+        if (loadGeneration.get(path) !== gen) return;
         set((s) => ({
           lists: { ...s.lists, [path]: list },
           error: { ...s.error, [path]: null },
         }));
       } catch (e) {
+        if (loadGeneration.get(path) !== gen) return;
         set((s) => ({
           lists: { ...s.lists, [path]: s.lists[path] ?? EMPTY_STACK_LIST },
           error: { ...s.error, [path]: formatBackendError(e) },
         }));
       } finally {
-        loadInFlight.delete(path);
-        set((s) => ({ loading: { ...s.loading, [path]: false } }));
+        if (loadGeneration.get(path) === gen) {
+          loadInFlight.delete(path);
+          set((s) => ({ loading: { ...s.loading, [path]: false } }));
+        }
       }
     })();
     loadInFlight.set(path, promise);
@@ -245,6 +250,7 @@ useRepoStore.subscribe((next, previous) => {
   for (const oldPath of previous.paths) {
     if (!next.paths.includes(oldPath)) {
       loadInFlight.delete(oldPath);
+      loadGeneration.delete(oldPath);
       useStackStore.getState().clear(oldPath);
     }
   }

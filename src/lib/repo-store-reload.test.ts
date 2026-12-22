@@ -96,6 +96,46 @@ it("preserves paged commits across reloads when the head window overlaps", async
   expect(useRepoStore.getState().repos).toBe(beforeRepos);
 });
 
+it("re-reads the paged tail from git when refs change during a reload", async () => {
+  const mk = (i: number, tags: string[] = []) => ({
+    hash: `h${String(i).padStart(4, "0")}`,
+    short_hash: `h${i}`,
+    subject: `commit ${i}`,
+    author: "dev",
+    email: "d@x",
+    date: "2026-01-01",
+    body: "",
+    parents: i < 159 ? [`h${String(i + 1).padStart(4, "0")}`] : [],
+    tags,
+  });
+  const paged = Array.from({ length: 160 }, (_, i) => mk(i));
+  const headWindow = paged.slice(0, 80);
+  const updatedTail = paged.slice(80).map((c, idx) => (idx === 40 ? { ...c, tags: ["v1.2.0"] } : c));
+  invoke.mockImplementation(async (cmd: string) => {
+    if (cmd === "open_repo") {
+      return {
+        path: "/r",
+        branch: "main",
+        commits: structuredClone(headWindow),
+        branches: [],
+        tags: [{ name: "v1.2.0", commit: "h0120", kind: "lightweight", message: null, tagger: null }],
+      };
+    }
+    if (cmd === "repo_log_page") return structuredClone(updatedTail);
+    return [];
+  });
+  useRepoStore.setState({
+    repos: { "/r": { path: "/r", branch: "main", commits: paged, branches: [], tags: [] } },
+    favicons: { "/r": null },
+    stashes: { "/r": [] },
+  });
+  const p = useRepoStore.getState().reload("/r");
+  await vi.advanceTimersByTimeAsync(400);
+  await p;
+  expect(useRepoStore.getState().repos["/r"].commits).toHaveLength(160);
+  expect(useRepoStore.getState().repos["/r"].commits[120].tags).toEqual(["v1.2.0"]);
+});
+
 it("removes all per-path slices when a repository is closed", () => {
   invoke.mockImplementation(async () => []);
   useRepoStore.setState({

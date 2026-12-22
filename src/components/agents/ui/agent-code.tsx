@@ -101,8 +101,7 @@ function setCachedTokens(
   language: AgentCodeLanguage,
   lines: AgentCodeTokenLines,
 ): void {
-  let langMap = tokenCacheByLang.get(language);
-  const existing = langMap?.get(code);
+  const existing = tokenCacheByLang.get(language)?.get(code);
   if (existing) {
     tokenCacheOrder.delete(existing);
     tokenCacheChars -= existing.code.length;
@@ -123,6 +122,7 @@ function setCachedTokens(
       if (oldLangMap.size === 0) tokenCacheByLang.delete(oldest.language);
     }
   }
+  let langMap = tokenCacheByLang.get(language);
   if (!langMap) {
     langMap = new Map();
     tokenCacheByLang.set(language, langMap);

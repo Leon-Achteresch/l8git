@@ -28,8 +28,8 @@ function isAsciiSpace(c: number): boolean {
 
 /**
  * Fast ASCII tokenizer matching TOKEN_RE (`[\p{L}\p{N}_]+|\s+|[^\s]`).
- * Returns null if a non-ASCII character is encountered (falls back to TOKEN_RE)
- * or if `maxTokens > 0` and the token budget is exceeded (`overflow` flag).
+ * Returns `"unicode"` if a non-ASCII character is encountered (falls back to TOKEN_RE)
+ * or `null` if `maxTokens >= 0` and the token budget is exceeded.
  */
 function tokenizeAscii(line: string, maxTokens: number): string[] | null | "unicode" {
   const len = line.length;
@@ -38,7 +38,7 @@ function tokenizeAscii(line: string, maxTokens: number): string[] | null | "unic
   while (i < len) {
     const c = line.charCodeAt(i);
     if (c >= 128) return "unicode";
-    if (maxTokens > 0 && tokens.length === maxTokens) return null;
+    if (maxTokens >= 0 && tokens.length === maxTokens) return null;
     if (isAsciiWord(c)) {
       const start = i++;
       while (i < len) {
@@ -66,7 +66,7 @@ function tokenizeAscii(line: string, maxTokens: number): string[] | null | "unic
 
 export function tokenizeLine(line: string): string[] {
   if (line.length === 0) return [];
-  const ascii = tokenizeAscii(line, 0);
+  const ascii = tokenizeAscii(line, -1);
   if (ascii !== "unicode") return ascii ?? [];
   return line.match(TOKEN_RE) ?? [];
 }

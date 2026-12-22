@@ -1072,6 +1072,13 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const activeStep: PaletteStep | null = activeFlow && flowState ? activeFlow.step(flowState.args) : null;
   const stepToken = flowState ? `${flowState.id}/${flowState.args.length}` : "";
 
+  // When a flow is resumed while the palette was closed, flowById populates on the
+  // opening render; preselect its first step option (e.g. Cancel on force-delete).
+  useEffect(() => {
+    if (!open || !activeStep || selection) return;
+    setSelection(firstStepValue(activeStep, stepToken, query));
+  }, [open, activeStep, stepToken, query, selection]);
+
   const runFlow = useCallback((flow: PaletteFlow, args: string[], alt: boolean) => {
     setOpen(false);
     setFlowState(null);

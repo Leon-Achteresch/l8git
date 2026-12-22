@@ -47,7 +47,7 @@ export function initials(name: string): string {
   let inWord = false;
   for (let i = 0; i < name.length; i++) {
     const c = name.charCodeAt(i);
-    const space = c <= 32 || c === 160;
+    const space = c <= 32 || c === 160 || (c >= 128 && /\s/.test(name[i]));
     if (space) {
       inWord = false;
     } else if (!inWord) {

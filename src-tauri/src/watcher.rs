@@ -98,10 +98,42 @@ fn is_ignored_path(roots: &[PathBuf], path: &Path) -> bool {
         let first = names.next();
         if first == Some(Component::Normal("lfs".as_ref()))
             || inside.extension().is_some_and(|extension| extension == "lock")
-            || (first == Some(Component::Normal("modules".as_ref()))
-                && names.skip(1).any(|name| name == Component::Normal("objects".as_ref())))
         {
             return true;
+        }
+        // Only ignore `objects` / `logs` under `.git/modules/...` when its parent
+        // directory is an actual submodule gitdir (contains `HEAD`), so a submodule
+        // named e.g. `third_party/objects` does not have its git metadata ignored.
+        if first == Some(Component::Normal("modules".as_ref())) {
+            let mut cur = path;
+            while let Some(parent) = cur.parent() {
+                if parent.file_name().is_some_and(|n| n == "modules") {
+                    break;
+                }
+                if cur
+                    .file_name()
+                    .is_some_and(|n| n == "objects" || n == "logs")
+                {
+                    if parent.exists() {
+                        if parent.join("HEAD").is_file() {
+                            return true;
+                        }
+                    } else {
+                        // Synthetic / non-existent path fallback (e.g. unit tests):
+                        // treat as git object/log storage unless metadata lives beneath it.
+                        let child = path.strip_prefix(cur).ok().and_then(|p| p.components().next());
+                        let looks_like_gitdir = matches!(
+                            child,
+                            Some(Component::Normal(n))
+                                if n == "HEAD" || n == "refs" || n == "index" || n == "config"
+                        );
+                        if !looks_like_gitdir {
+                            return true;
+                        }
+                    }
+                }
+                cur = parent;
+            }
         }
     }
     let mut in_git_dir = false;

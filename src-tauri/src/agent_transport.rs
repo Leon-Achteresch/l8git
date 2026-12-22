@@ -694,14 +694,22 @@ fn spawn_pumps(
                 Ok(Some(status)) => {
                     process.closed.store(true, Ordering::Release);
                     let mut delivered = process.sequence.load(Ordering::Relaxed);
-                    while drained.recv_timeout(DRAIN_STALL_TIMEOUT)
-                        == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                    {
-                        let current = process.sequence.load(Ordering::Relaxed);
-                        if current == delivered {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                        if remaining.is_zero() {
                             break;
                         }
-                        delivered = current;
+                        match drained.recv_timeout(remaining.min(DRAIN_STALL_TIMEOUT)) {
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                let current = process.sequence.load(Ordering::Relaxed);
+                                if current == delivered {
+                                    break;
+                                }
+                                delivered = current;
+                            }
+                            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
                     }
                     let _ = exit_events.send(stream_event(
                         &process,

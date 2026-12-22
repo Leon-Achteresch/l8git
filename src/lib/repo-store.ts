@@ -24,12 +24,14 @@ import { useWorkspaceStore, workspaceRepo } from '@/lib/workspace-store';
 const reloadInFlight = new Map<string, Promise<void>>();
 const worktreeRequests = new Map<string, symbol>();
 const statusInFlight = new Map<string, Promise<void>>();
-const statusPending = new Map<string, number>();
+type PendingTimer = { handle: number; resolve: () => void };
+const statusPending = new Map<string, PendingTimer>();
 const localStatusInFlight = new Map<string, Promise<void>>();
-const localStatusPending = new Map<string, number>();
+const localStatusPending = new Map<string, PendingTimer>();
 const stashesInFlight = new Map<string, Promise<void>>();
-const stashesPending = new Map<string, number>();
+const stashesPending = new Map<string, PendingTimer>();
 const rebaseInFlight = new Map<string, Promise<RebaseStatus>>();
+const rebaseGeneration = new Map<string, number>();
 const loadMoreInFlight = new Map<string, boolean>();
 const loadMoreSearchInFlight = new Map<string, boolean>();
 const RELOAD_COALESCE_MS = 150;
@@ -608,7 +610,7 @@ type RepoState = {
   cherryPickAbort: (path: string) => Promise<string>;
   reloadCherryPickState: (path: string) => Promise<CherryPickState>;
   reloadMergeState: (path: string) => Promise<MergeState>;
-  reloadRebaseState: (path: string) => Promise<RebaseStatus>;
+  reloadRebaseState: (path: string, force?: boolean) => Promise<RebaseStatus>;
   rebaseStart: (
     path: string,
     upstream: string,
@@ -772,7 +774,7 @@ async function refreshAfterRebase(
   await Promise.all([
     s.reload(path),
     s.reloadStatus(path),
-    s.reloadRebaseState(path),
+    s.reloadRebaseState(path, true),
     s.reloadStashes(path),
   ]);
 }
@@ -1048,22 +1050,26 @@ export const useRepoStore = create<RepoState>()(
         statusInFlight.delete(path);
         const sp = statusPending.get(path);
         if (sp !== undefined) {
-          window.clearTimeout(sp);
+          window.clearTimeout(sp.handle);
           statusPending.delete(path);
+          sp.resolve();
         }
         localStatusInFlight.delete(path);
         const lsp = localStatusPending.get(path);
         if (lsp !== undefined) {
-          window.clearTimeout(lsp);
+          window.clearTimeout(lsp.handle);
           localStatusPending.delete(path);
+          lsp.resolve();
         }
         stashesInFlight.delete(path);
         const stp = stashesPending.get(path);
         if (stp !== undefined) {
-          window.clearTimeout(stp);
+          window.clearTimeout(stp.handle);
           stashesPending.delete(path);
+          stp.resolve();
         }
         rebaseInFlight.delete(path);
+        rebaseGeneration.delete(path);
         loadMoreInFlight.delete(path);
         loadMoreSearchInFlight.delete(path);
         forgetRepoViewState(path);
@@ -1210,55 +1216,92 @@ export const useRepoStore = create<RepoState>()(
             try {
               if (!current()) return;
               set(s => ({ loading: { ...s.loading, [path]: true } }));
+              const hideT3Checkpoints = useWorkspacePrefs.getState().hideT3Checkpoints;
               const opened = await invoke<RepoInfo>('open_repo', {
                 path,
-                hideT3Checkpoints: useWorkspacePrefs.getState().hideT3Checkpoints,
+                hideT3Checkpoints,
               });
               if (!current()) return;
-              set(s => {
-                const { [path]: __, ...restLoad } = s.loading;
-                const prev = s.repos[path];
-                const known = new Map<string, string | null | undefined>();
-                if (prev) {
-                  for (let i = 0; i < prev.commits.length; i++) {
-                    const c = prev.commits[i];
-                    if (c.author_avatar != null) known.set(c.hash, c.author_avatar);
-                  }
-                }
-                let commits = opened.commits.map(c =>
-                  c.author_avatar == null && known.has(c.hash)
-                    ? { ...c, author_avatar: known.get(c.hash) }
-                    : c
-                );
-                // Preserve paged history beyond the initial 80-commit window when
-                // the new head window overlaps previously loaded commits.
-                if (
-                  prev &&
-                  prev.commits.length > commits.length &&
-                  commits.length >= INITIAL_COMMIT_CAP
-                ) {
-                  let prefixMatches = true;
-                  for (let i = 0; i < commits.length; i++) {
-                    if (!sameCommit(prev.commits[i], commits[i])) {
-                      prefixMatches = false;
+              // If the user paged past the initial 80-commit window and any ref changed
+              // (branch/tag/head), re-read the paged tail from git so older commits from
+              // newly fetched branches, deleted branches, or new tags stay exact.
+              const prevBeforeSet = get().repos[path];
+              let commitsWithTail = opened.commits;
+              if (
+                prevBeforeSet &&
+                prevBeforeSet.commits.length > opened.commits.length &&
+                opened.commits.length >= INITIAL_COMMIT_CAP
+              ) {
+                const refsUnchanged =
+                  prevBeforeSet.branch === opened.branch &&
+                  prevBeforeSet.is_bare === opened.is_bare &&
+                  prevBeforeSet.is_shallow === opened.is_shallow &&
+                  prevBeforeSet.is_unborn === opened.is_unborn &&
+                  sameBranches(prevBeforeSet.branches, opened.branches) &&
+                  sameTags(prevBeforeSet.tags, opened.tags);
+                let headPrefixMatches = refsUnchanged;
+                if (headPrefixMatches) {
+                  for (let i = 0; i < opened.commits.length; i++) {
+                    const prevCommit = prevBeforeSet.commits[i];
+                    const nextCommit = opened.commits[i];
+                    const normalized =
+                      nextCommit.author_avatar == null && prevCommit.author_avatar != null
+                        ? { ...nextCommit, author_avatar: prevCommit.author_avatar }
+                        : nextCommit;
+                    if (!sameCommit(prevCommit, normalized)) {
+                      headPrefixMatches = false;
                       break;
                     }
                   }
-                  if (prefixMatches) {
-                    commits = prev.commits;
-                  } else {
-                    const lastHash = commits[commits.length - 1].hash;
-                    const overlapIdx = prev.commits.findIndex(c => c.hash === lastHash);
-                    if (overlapIdx !== -1 && overlapIdx + 1 < prev.commits.length) {
-                      const seen = new Set(commits.map(c => c.hash));
-                      const tail = prev.commits
-                        .slice(overlapIdx + 1)
-                        .filter(c => !seen.has(c.hash));
-                      if (tail.length > 0) {
-                        commits = [...commits, ...tail];
+                }
+                if (headPrefixMatches) {
+                  commitsWithTail = prevBeforeSet.commits;
+                } else {
+                  const targetCount = prevBeforeSet.commits.length;
+                  const combined = opened.commits.slice();
+                  const seen = new Set(combined.map(c => c.hash));
+                  let skip = opened.commits.length;
+                  while (combined.length < targetCount) {
+                    const limit = Math.min(500, targetCount - combined.length);
+                    const page = await invoke<Commit[]>('repo_log_page', {
+                      path,
+                      skip,
+                      limit,
+                      hideT3Checkpoints,
+                    });
+                    if (!current()) return;
+                    if (page.length === 0) break;
+                    for (const c of page) {
+                      if (!seen.has(c.hash)) {
+                        seen.add(c.hash);
+                        combined.push(c);
                       }
                     }
+                    skip += page.length;
+                    if (page.length < limit) break;
                   }
+                  commitsWithTail = combined;
+                }
+              }
+              set(s => {
+                const { [path]: __, ...restLoad } = s.loading;
+                const prev = s.repos[path];
+                let commits: Commit[];
+                if (commitsWithTail === prev?.commits) {
+                  commits = prev.commits;
+                } else {
+                  const known = new Map<string, string | null | undefined>();
+                  if (prev) {
+                    for (let i = 0; i < prev.commits.length; i++) {
+                      const c = prev.commits[i];
+                      if (c.author_avatar != null) known.set(c.hash, c.author_avatar);
+                    }
+                  }
+                  commits = commitsWithTail.map(c =>
+                    c.author_avatar == null && known.has(c.hash)
+                      ? { ...c, author_avatar: known.get(c.hash) }
+                      : c
+                  );
                 }
                 const next: RepoInfo = {
                   ...opened,
@@ -1296,7 +1339,7 @@ export const useRepoStore = create<RepoState>()(
         await Promise.all([
           get().reload(path),
           get().reloadStatus(path),
-          get().reloadRebaseState(path),
+          get().reloadRebaseState(path, true),
         ]);
       },
 
@@ -1339,7 +1382,11 @@ export const useRepoStore = create<RepoState>()(
         if (existing) return existing;
 
         const pending = statusPending.get(path);
-        if (pending !== undefined) window.clearTimeout(pending);
+        if (pending !== undefined) {
+          window.clearTimeout(pending.handle);
+          statusPending.delete(path);
+          pending.resolve();
+        }
 
         const delay = path in get().status ? RELOAD_COALESCE_MS : 0;
         const promise = new Promise<void>(resolve => {
@@ -1379,7 +1426,7 @@ export const useRepoStore = create<RepoState>()(
               resolve();
             }
           }, delay);
-          statusPending.set(path, handle);
+          statusPending.set(path, { handle, resolve });
         });
         statusInFlight.set(path, promise);
         return promise;
@@ -1390,7 +1437,11 @@ export const useRepoStore = create<RepoState>()(
         if (existing) return existing;
 
         const pending = localStatusPending.get(path);
-        if (pending !== undefined) window.clearTimeout(pending);
+        if (pending !== undefined) {
+          window.clearTimeout(pending.handle);
+          localStatusPending.delete(path);
+          pending.resolve();
+        }
 
         const delay = path in get().status ? RELOAD_COALESCE_MS : 0;
         const promise = new Promise<void>(resolve => {
@@ -1414,7 +1465,7 @@ export const useRepoStore = create<RepoState>()(
               resolve();
             }
           }, delay);
-          localStatusPending.set(path, handle);
+          localStatusPending.set(path, { handle, resolve });
         });
         localStatusInFlight.set(path, promise);
         return promise;
@@ -1621,10 +1672,17 @@ export const useRepoStore = create<RepoState>()(
         }
       },
 
-      async reloadRebaseState(path) {
-        const existing = rebaseInFlight.get(path);
-        if (existing) return existing;
+      async reloadRebaseState(path, force = false) {
+        if (!force) {
+          const existing = rebaseInFlight.get(path);
+          if (existing) return existing;
+        }
+        const gen = (rebaseGeneration.get(path) ?? 0) + 1;
+        rebaseGeneration.set(path, gen);
         const apply = (next: RebaseStatus): RebaseStatus => {
+          if (rebaseGeneration.get(path) !== gen) {
+            return get().rebaseState[path] ?? next;
+          }
           const cur = get().rebaseState[path];
           if (cur && sameRebaseStatus(cur, next)) return cur;
           set(s => ({ rebaseState: { ...s.rebaseState, [path]: next } }));
@@ -1637,7 +1695,9 @@ export const useRepoStore = create<RepoState>()(
           } catch {
             return apply(EMPTY_REBASE_STATUS);
           } finally {
-            rebaseInFlight.delete(path);
+            if (rebaseGeneration.get(path) === gen) {
+              rebaseInFlight.delete(path);
+            }
           }
         })();
         rebaseInFlight.set(path, promise);
@@ -1757,7 +1817,7 @@ export const useRepoStore = create<RepoState>()(
         await get().reloadStatus(path);
         await Promise.all([
           get().reloadMergeState(path),
-          get().reloadRebaseState(path),
+          get().reloadRebaseState(path, true),
         ]);
       },
 
@@ -1799,7 +1859,11 @@ export const useRepoStore = create<RepoState>()(
         if (existing) return existing;
 
         const pending = stashesPending.get(path);
-        if (pending !== undefined) window.clearTimeout(pending);
+        if (pending !== undefined) {
+          window.clearTimeout(pending.handle);
+          stashesPending.delete(path);
+          pending.resolve();
+        }
 
         const delay = path in get().stashes ? RELOAD_COALESCE_MS : 0;
         const promise = new Promise<void>(resolve => {
@@ -1829,7 +1893,7 @@ export const useRepoStore = create<RepoState>()(
               resolve();
             }
           }, delay);
-          stashesPending.set(path, handle);
+          stashesPending.set(path, { handle, resolve });
         });
         stashesInFlight.set(path, promise);
         return promise;
