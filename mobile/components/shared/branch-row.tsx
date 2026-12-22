@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { middleTruncate, relativeTime, shortHash } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { palette } from '~/lib/theme';
@@ -49,7 +50,7 @@ export function BranchRow({
   onPress,
   onLongPress,
 }: BranchRowProps) {
-  const meta = [subject, relativeTime(date)].filter(Boolean).join(' · ');
+  const meta = [subject, relativeTime(date, useNow())].filter(Boolean).join(' · ');
 
   return (
     <PressableRow

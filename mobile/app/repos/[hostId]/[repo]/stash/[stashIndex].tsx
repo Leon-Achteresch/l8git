@@ -19,6 +19,7 @@ import { decodeRouteValue, useRepoRoute } from '~/lib/repo/route';
 import { StashActionSheet, stashLabel } from '~/components/repo/stash/stash-sheets';
 import { relativeTime, shortHash } from '~/components/shared/format';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { SkeletonList } from '~/components/skeleton-list';
 import { GlassCircle } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
@@ -33,6 +34,7 @@ export default function StashDetailScreen() {
   const index = Number.parseInt(decodeRouteValue(params.stashIndex) || '0', 10);
   const scope = useRepoScope(hostId, repoPath);
   const toast = useGitToast();
+  const now = useNow();
 
   const stashes = useStashes(scope);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -104,7 +106,7 @@ export default function StashDetailScreen() {
                       {[
                         entry?.branch,
                         header.hash ? shortHash(header.hash) : null,
-                        relativeTime(entry?.date ?? header.authorDate),
+                        relativeTime(entry?.date ?? header.authorDate, now),
                       ]
                         .filter(Boolean)
                         .join(' · ')}

@@ -17,6 +17,7 @@ import {
 import { Spinner } from '~/components/shared/spinner';
 import { relativeTime } from '~/components/shared/format';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { cn } from '~/lib/utils';
@@ -85,6 +86,7 @@ function CheckRow({
   onRerun: ((check: RemoteCiCheck) => void) | null;
 }) {
   const [expanded, setExpanded] = React.useState(false);
+  const now = useNow();
   const url = check.html_url ?? check.details_url ?? null;
   const duration = formatDuration(check.started_at, check.completed_at);
   const detail = check.output_title ?? check.description ?? null;
@@ -92,7 +94,7 @@ function CheckRow({
     ciStateLabel(check.status, check.conclusion),
     duration,
     check.app_name ?? undefined,
-    relativeTime(check.completed_at ?? check.started_at ?? check.updated_at),
+    relativeTime(check.completed_at ?? check.started_at ?? check.updated_at, now),
   ]
     .filter(Boolean)
     .join(' · ');

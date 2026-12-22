@@ -9,6 +9,7 @@ import { AgentStatusChip } from '~/components/agents/agent-status-chip';
 import { agentTimestampMs, formatTokens } from '~/components/agents/overview-model';
 import { relativeTime } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
+import { useNow } from '~/components/shared/use-now';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import type { HostAgentEntry } from '~/lib/agents/overview-aggregator';
@@ -38,7 +39,7 @@ export const AgentThreadRow = React.memo(function AgentThreadRow({
   const failed = entry.status === 'failed';
   const tokens = formatTokens(entry.tokens);
   const cost = entry.costUsd && entry.costUsd > 0 ? formatUsd(entry.costUsd) : null;
-  const stamp = relativeTime(agentTimestampMs(entry.updatedAt));
+  const stamp = relativeTime(agentTimestampMs(entry.updatedAt), useNow());
 
   return (
     <PressableRow

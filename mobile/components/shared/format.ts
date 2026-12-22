@@ -1,3 +1,4 @@
+import { NOW_INTERVAL_MS } from '~/components/shared/use-now';
 import { palette } from '~/lib/theme';
 
 const ACCENTS: readonly string[] = palette.chart;
@@ -70,7 +71,7 @@ const UNITS: readonly [number, string][] = [
 
 export function relativeTime(
   value: string | number | Date | null | undefined,
-  now: number = Date.now()
+  now: number
 ): string {
   if (value === null || value === undefined || value === '') {
     return '';
@@ -81,7 +82,7 @@ export function relativeTime(
     return typeof value === 'string' ? value : '';
   }
   const seconds = Math.round((now - time) / 1000);
-  if (seconds < 0) {
+  if (seconds < -NOW_INTERVAL_MS / 1000) {
     return 'soon';
   }
   if (seconds < 45) {

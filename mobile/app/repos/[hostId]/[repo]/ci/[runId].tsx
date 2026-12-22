@@ -39,6 +39,7 @@ import { decodeRouteValue, useRepoRoute } from '~/lib/repo/route';
 import { SectionHeader } from '~/components/section-header';
 import { relativeTime, shortHash } from '~/components/shared/format';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { SkeletonList } from '~/components/skeleton-list';
 import { GlassCircle, GlassPill, SolidPill } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
@@ -76,6 +77,7 @@ export default function WorkflowRunDetailScreen() {
   const runId = Number.parseInt(decodeRouteValue(params.runId) || '0', 10);
   const scope = useRepoScope(hostId, repoPath);
   const toast = useGitToast();
+  const now = useNow();
 
   const caps = usePrCapabilities(scope);
   const workflowsSupported = caps.data ? caps.data.can_workflows : true;
@@ -222,7 +224,7 @@ export default function WorkflowRunDetailScreen() {
                 <Text
                   style={{ fontVariant: ['tabular-nums'] }}
                   className="text-muted-foreground text-2xs">
-                  {relativeTime(run.created_at)}
+                  {relativeTime(run.created_at, now)}
                 </Text>
                 {run.run_attempt && run.run_attempt > 1 ? (
                   <StatusPill label={`attempt ${run.run_attempt}`} tone="warning" size="xs" />
