@@ -1,11 +1,12 @@
 import { PanelLoading } from "@/components/ui/panel-loading";
 import { createFileRoute } from "@tanstack/react-router";
-import { lazy, Suspense, useDeferredValue, useEffect } from "react";
+import { lazy, Suspense, useDeferredValue, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { scheduleStartupServices } from "@/lib/startup-services";
 import { Button } from "@/components/ui/button";
 
 import { loadablePanel } from "@/components/ui/loadable-panel";
+import { MountLater } from "@/components/ui/mount-later";
 import { RepoTabLayout } from "@/components/repo/layout/repo-tab-layout";
 import { EmptyState } from "@/components/repo/layout/empty-state";
 import { useOnboardingPrefs } from "@/lib/onboarding-prefs";
@@ -86,8 +87,14 @@ export const Route = createFileRoute("/")({
   component: Home,
 });
 
+let homeSeen = false;
+
 function Home() {
   const { t } = useTranslation();
+  const [steps] = useState(() => (homeSeen ? 1 : 0));
+  useEffect(() => {
+    homeSeen = true;
+  }, []);
   useRepoRehydrate();
   useRepoStatusPoll();
   const activePath = useRepoStore((s) => s.activePath);
@@ -140,77 +147,83 @@ function Home() {
         </Suspense>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {activePath && <RepoSidebar />}
+        {activePath && (
+          <MountLater steps={steps}>
+            <RepoSidebar />
+          </MountLater>
+        )}
         <div
           className={`min-w-0 flex-1  pb-3 ${activePath ? "flex min-h-0 flex-col overflow-hidden" : "overflow-y-auto"}`}
         >
           {activePath && repoPath ? (
-            <RepoTabLayout path={repoPath}>
-              {isBare && (
-                <div className="mx-4 mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2">
-                  <p role="status" className="text-xs text-muted-foreground">
-                    {t("repoDetails.bareNotice")}
-                  </p>
-                  {sidebarTab !== "history" && (
-                    <Button size="sm" variant="outline" onClick={() => setSidebarTab("history")}>
-                      {t("repoDetails.bareOpenHistory")}
-                    </Button>
-                  )}
-                </div>
-              )}
-              <div
-                // The commit and history panels read the live repo themselves, so they remount with it right away.
-                // Keyed on the deferred path, they'd show the new repo with the old repo's selection and dialogs;
-                // a repo and tab switch together costs one throwaway mount instead.
-                key={sidebarTab === "commit" || sidebarTab === "history" ? `${repoPath}\0${sidebarTab}` : `${shownPath}\0${sidebarTab}`}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              >
-                {sidebarTab === "commit" ? (
-                  isBare ? null : <CommitPanel />
-                ) : (
-                  <Suspense fallback={<PanelLoading />}>
-                  {/* Until the deferred switch commits, the old repo's panel stays visible but takes no input.
-                      RepoDetails (the fallback) reads the live repo itself, so it stays usable. */}
-                  <div
-                    inert={shownPath !== repoPath && sidebarTab !== "history"}
-                    className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                    {sidebarTab === "stash" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <StashPanel key={shownPath} path={shownPath} />
-                      </div>
-                    ) : sidebarTab === "pr" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <PullRequestPanel path={shownPath} />
-                      </div>
-                    ) : sidebarTab === "submodules" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <SubmodulesPanel path={shownPath} />
-                      </div>
-                    ) : sidebarTab === "worktrees" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <WorktreePanel key={shownPath} path={shownPath} />
-                      </div>
-                    ) : sidebarTab === "hooks" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <GitHooksPanel path={shownPath} />
-                      </div>
-                    ) : sidebarTab === "ci" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <RepoCiPanel path={shownPath} />
-                      </div>
-                    ) : sidebarTab === "tools" ? (
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <ToolsPanel path={shownPath} />
-                      </div>
-                    ) : (
-                      <RepoDetails />
+            <MountLater steps={steps * 2}>
+              <RepoTabLayout path={repoPath}>
+                {isBare && (
+                  <div className="mx-4 mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2">
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {t("repoDetails.bareNotice")}
+                    </p>
+                    {sidebarTab !== "history" && (
+                      <Button size="sm" variant="outline" onClick={() => setSidebarTab("history")}>
+                        {t("repoDetails.bareOpenHistory")}
+                      </Button>
                     )}
                   </div>
-                  {sidebarTab !== "history" && <StartupServicesReady />}
-                  </Suspense>
                 )}
-              </div>
-            </RepoTabLayout>
+                <div
+                  // The commit and history panels read the live repo themselves, so they remount with it right away.
+                  // Keyed on the deferred path, they'd show the new repo with the old repo's selection and dialogs;
+                  // a repo and tab switch together costs one throwaway mount instead.
+                  key={sidebarTab === "commit" || sidebarTab === "history" ? `${repoPath}\0${sidebarTab}` : `${shownPath}\0${sidebarTab}`}
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                >
+                  {sidebarTab === "commit" ? (
+                    isBare ? null : <CommitPanel />
+                  ) : (
+                    <Suspense fallback={<PanelLoading />}>
+                    {/* Until the deferred switch commits, the old repo's panel stays visible but takes no input.
+                        RepoDetails (the fallback) reads the live repo itself, so it stays usable. */}
+                    <div
+                      inert={shownPath !== repoPath && sidebarTab !== "history"}
+                      className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      {sidebarTab === "stash" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <StashPanel key={shownPath} path={shownPath} />
+                        </div>
+                      ) : sidebarTab === "pr" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <PullRequestPanel path={shownPath} />
+                        </div>
+                      ) : sidebarTab === "submodules" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <SubmodulesPanel path={shownPath} />
+                        </div>
+                      ) : sidebarTab === "worktrees" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <WorktreePanel key={shownPath} path={shownPath} />
+                        </div>
+                      ) : sidebarTab === "hooks" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <GitHooksPanel path={shownPath} />
+                        </div>
+                      ) : sidebarTab === "ci" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <RepoCiPanel path={shownPath} />
+                        </div>
+                      ) : sidebarTab === "tools" ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <ToolsPanel path={shownPath} />
+                        </div>
+                      ) : (
+                        <RepoDetails />
+                      )}
+                    </div>
+                    {sidebarTab !== "history" && <StartupServicesReady />}
+                    </Suspense>
+                  )}
+                </div>
+              </RepoTabLayout>
+            </MountLater>
           ) : (
             activePath ? <PanelLoading /> : null
           )}

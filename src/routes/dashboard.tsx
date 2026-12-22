@@ -22,6 +22,7 @@ import { useDashboardPrs } from "@/components/dashboard/use-dashboard-prs";
 import { useDashboardRepoData } from "@/components/dashboard/use-dashboard-repo-data";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { MountLater } from "@/components/ui/mount-later";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { selectRecentActivity, selectRepoHealth } from "@/lib/dashboard-aggregations";
 import { useRepoStore, type Commit } from "@/lib/repo-store";
@@ -155,46 +156,50 @@ function ActiveRepoDashboard({ path, repoName }: { path: string | null; repoName
         <MonthlyPanel path={path} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <HeatmapPanel path={path} className="lg:col-span-2" />
-        <ContributorsPanel path={path} range={range} />
-      </div>
+      <MountLater>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <HeatmapPanel path={path} className="lg:col-span-2" />
+          <ContributorsPanel path={path} range={range} />
+        </div>
+      </MountLater>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-        <Card className="lg:col-span-1">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <LanguagesIcon className="size-4 text-muted-foreground" />
-              {t("dashboard.languages.title")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <LanguageBreakdown path={path} />
-          </CardContent>
-        </Card>
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ActivityIcon className="size-4 text-muted-foreground" />
-              {t("dashboard.activityFeed.title")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <RecentActivityFeed items={recent} loading={prState.loading && !prState.data} />
-          </CardContent>
-        </Card>
-        <Card className="lg:col-span-1">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ListChecks className="size-4 text-muted-foreground" />
-              {t("dashboard.health.title")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <RepoHealthList items={health} refreshing={healthReads.refreshing} onRefresh={() => { void healthReads.refresh(); }} />
-          </CardContent>
-        </Card>
-      </div>
+      <MountLater steps={2}>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <LanguagesIcon className="size-4 text-muted-foreground" />
+                {t("dashboard.languages.title")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <LanguageBreakdown path={path} />
+            </CardContent>
+          </Card>
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <ActivityIcon className="size-4 text-muted-foreground" />
+                {t("dashboard.activityFeed.title")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <RecentActivityFeed items={recent} loading={prState.loading && !prState.data} />
+            </CardContent>
+          </Card>
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <ListChecks className="size-4 text-muted-foreground" />
+                {t("dashboard.health.title")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <RepoHealthList items={health} refreshing={healthReads.refreshing} onRefresh={() => { void healthReads.refresh(); }} />
+            </CardContent>
+          </Card>
+        </div>
+      </MountLater>
     </div>
   );
 }

@@ -54,6 +54,7 @@ import { HotkeysSection } from "@/components/settings/hotkeys-section";
 import { JiraCard } from "@/components/settings/jira-card";
 import { InterfaceElementsCard } from "@/components/settings/interface-elements-card";
 import { NotificationsCard } from "@/components/settings/notifications-card";
+import { MountLater } from "@/components/ui/mount-later";
 import { SidebarCustomizeSection } from "@/components/settings/sidebar-customize-section";
 import { Button } from "@/components/ui/button";
 import {
@@ -476,6 +477,7 @@ export function Settings() {
         ref={mainRef}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
+        <MountLater>
         <div className="mx-auto max-w-3xl space-y-6 px-6 py-6">
           {isSearching && matchedSectionIds?.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-muted/20 p-8 text-center">
@@ -488,7 +490,9 @@ export function Settings() {
               {renderHeader(PanelLeft, t("settings.sidebarSectionTitle"), t("settings.sidebarSectionSubtitle"))}
               <ShellLayoutCard />
               <LayoutPrefsCard />
-              <SidebarCustomizeSection />
+              <MountLater>
+                <SidebarCustomizeSection />
+              </MountLater>
             </section>
           )}
 
@@ -1299,6 +1303,7 @@ export function Settings() {
             </section>
           )}
         </div>
+        </MountLater>
       </main>
 
       <AddGitAccount
