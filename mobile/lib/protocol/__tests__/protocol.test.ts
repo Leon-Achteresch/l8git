@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { x25519 } from '@noble/curves/ed25519.js';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   channelArg,
@@ -46,6 +47,13 @@ describe('crypto primitives', () => {
     expect(Array.from(counterNonce(0))).toEqual(Array(12).fill(0));
     expect(Array.from(counterNonce(1))).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(Array.from(counterNonce(258))).toEqual([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('generates key pairs whose public key matches the x25519 fixed base result', () => {
+    for (let i = 0; i < 20; i += 1) {
+      const pair = generateEphemeralKeyPair();
+      expect(toBase64(pair.publicKey)).toBe(toBase64(x25519.getPublicKey(pair.secretKey)));
+    }
   });
 
   it('derives matching directional keys on both sides', () => {
@@ -168,6 +176,25 @@ describe('ProtocolClient against a spec-compliant test server', () => {
     expect(await client.request('repo_status', {})).toEqual({ branch: 'main' });
 
     client.close();
+  });
+
+  it('generates no key pair for an endpoint that never opens', async () => {
+    const randomSecretKey = vi.spyOn(crypto, 'getRandomValues');
+    const socket = {
+      send: vi.fn(),
+      close: vi.fn(),
+      onopen: null,
+      onmessage: null,
+      onerror: null as ((event: unknown) => void) | null,
+      onclose: null,
+    };
+    const client = new ProtocolClient({ socketFactory: () => socket });
+    const attempt = client.connect('ws://mock', pairing);
+    socket.onerror?.({ message: 'unreachable' });
+    await expect(attempt).rejects.toThrow(/unreachable/);
+    expect(randomSecretKey.mock.calls.map(([bytes]) => bytes?.byteLength)).not.toContain(32);
+    expect(socket.send).not.toHaveBeenCalled();
+    randomSecretKey.mockRestore();
   });
 
   it('aborts the handshake when the welcome tag does not verify', async () => {
