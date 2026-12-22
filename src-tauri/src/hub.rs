@@ -984,15 +984,24 @@ pub struct IdentityInfo {
     fingerprint: String,
 }
 
+const IDENTITY_KEYS: [&str; 5] = ["user.name", "user.email", "gpg.format", "user.signingkey", "commit.gpgsign"];
+
 fn identity_info(repo: &std::path::PathBuf) -> Result<IdentityInfo, String> {
     use sha2::{Digest, Sha256};
-    let mut effective = std::collections::BTreeMap::new();
-    let mut local = std::collections::BTreeMap::new();
-    for key in ["user.name", "user.email", "gpg.format", "user.signingkey", "commit.gpgsign"] {
-        // Read actual configuration, not safe_git's deliberate command-line overrides.
-        effective.insert(key.to_string(), crate::git::run_git(repo, &["config", "--get", "--default", "", key])?.trim_end_matches(['\r', '\n']).to_string());
-        local.insert(key.to_string(), crate::git::run_git(repo, &["config", "--local", "--get", "--default", "", key])?.trim_end_matches(['\r', '\n']).to_string());
-    }
+    // Read actual configuration, not safe_git's deliberate command-line overrides.
+    let read = |args: &[&str]| -> Result<std::collections::BTreeMap<String, String>, String> {
+        let listed = crate::git::run_git(repo, args)?;
+        let mut values = IDENTITY_KEYS.map(|key| (key.to_string(), String::new())).into_iter().collect::<std::collections::BTreeMap<_, _>>();
+        for entry in listed.split_terminator('\0') {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+            if let Some(known) = values.get_mut(key) {
+                *known = value.trim_end_matches(['\r', '\n']).to_string();
+            }
+        }
+        Ok(values)
+    };
+    let effective = read(&["config", "-z", "--list"])?;
+    let local = read(&["config", "-z", "--local", "--list"])?;
     let bytes = serde_json::to_vec(&(&effective, &local)).map_err(|e| e.to_string())?;
     Ok(IdentityInfo { effective, local, fingerprint: crate::hex(&Sha256::digest(bytes)) })
 }
@@ -1419,6 +1428,24 @@ mod tests {
         assert_eq!(applied.info.effective["user.name"], "Alice");
         assert_eq!(applied.info.local["gpg.format"], "ssh");
         assert_eq!(applied.info.local["commit.gpgsign"], "true");
+    }
+
+    #[test]
+    fn identity_values_match_what_git_resolves_for_each_key() {
+        let fixture = WorktreeFixture::new(); let repo = fixture.0.join("repo");
+        let config = repo.join(".git/config");
+        std::fs::write(repo.join(".git/extra"), "[user]\n\temail = included@example.test\n[gpg \"ssh\"]\n\tprogram = other\n").unwrap();
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[user]\n\tname = First\n\tname = \"Last = \\\"quoted\\\"\"\n\temail = own@example.test\n[include]\n\tpath = extra\n[Commit]\n\tgpgSign\n[GPG]\n\tformat =\n");
+        std::fs::write(&config, text).unwrap();
+        let info = identity_info(&repo).unwrap();
+        for key in super::IDENTITY_KEYS {
+            let read = |scope: &[&str]| fixture.git(&repo, &[&["config"], scope, &["--get", "--default", "", key]].concat()).trim_end().to_string();
+            assert_eq!(info.effective[key], read(&[]), "{key}");
+            assert_eq!(info.local[key], read(&["--local"]), "{key}");
+        }
+        assert_eq!(info.effective["user.name"], "Last = \"quoted\"");
+        assert_eq!(info.effective["user.email"], "included@example.test");
     }
 
     #[test]
