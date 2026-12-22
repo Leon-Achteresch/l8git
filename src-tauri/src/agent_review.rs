@@ -1007,7 +1007,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(
-            serde_json::from_str::<String>(result.get()).unwrap(),
+            serde_json::from_slice::<String>(&result).unwrap(),
             resolve_git_commit(&repo.worktree, "HEAD").unwrap()
         );
         assert_eq!(

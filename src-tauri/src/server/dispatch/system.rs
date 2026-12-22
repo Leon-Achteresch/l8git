@@ -2,7 +2,7 @@ pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<Box<serde_json::value::RawValue>, String>> {
+) -> Option<Result<Vec<u8>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
@@ -116,7 +116,7 @@ mod tests {
 
     async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Option<Result<Value, String>> {
         let reply = super::dispatch(cmd, args, ctx).await?;
-        Some(reply.map(|raw| serde_json::from_str(raw.get()).unwrap()))
+        Some(reply.map(|raw| serde_json::from_slice(&raw).unwrap()))
     }
 
     #[tokio::test]

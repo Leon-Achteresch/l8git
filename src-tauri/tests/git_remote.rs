@@ -130,7 +130,7 @@ async fn fetch_scope_dispatch_checks_the_repository_root_and_returns_the_same_ta
     let args = json!({ "path": repo.s() });
     state.ensure_command_allowed(command, &args).unwrap();
     let result = dispatch::dispatch(command, args, &ctx).await.unwrap();
-    let result: serde_json::Value = serde_json::from_str(result.get()).unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&result).unwrap();
     assert_eq!(
         result,
         common::json(&git::repo_fetch_scope(repo.s()).await.unwrap())
@@ -184,7 +184,7 @@ async fn remote_reservation_covers_aliases_and_dispatch_until_git_exits() {
     async fn daemon(ctx: &DispatchCtx, cmd: &str, args: Value) -> Result<Value, String> {
         ctx.state.ensure_command_allowed(cmd, &args)?;
         let raw = dispatch::dispatch(cmd, args, ctx).await?;
-        serde_json::from_str(raw.get()).map_err(|error| error.to_string())
+        serde_json::from_slice(&raw).map_err(|error| error.to_string())
     }
 
     async fn wait_for_upload(repo: &TestRepo) {

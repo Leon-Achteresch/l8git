@@ -438,7 +438,7 @@ mod tests {
 
     async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Result<Value, String> {
         let raw = crate::server::dispatch::dispatch(cmd, args, ctx).await?;
-        serde_json::from_str(raw.get()).map_err(|error| error.to_string())
+        serde_json::from_slice(&raw).map_err(|error| error.to_string())
     }
 
     struct Fixture {

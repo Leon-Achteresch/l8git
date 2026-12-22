@@ -187,7 +187,7 @@ async fn pin_diff_dispatch_requires_both_pins_and_a_shared_parent() {
     let response = dispatch::dispatch(command, args.clone(), &ctx)
         .await
         .unwrap();
-    let response: serde_json::Value = serde_json::from_str(response.get()).unwrap();
+    let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
     assert_eq!(response["status"], "diff");
     assert!(response["patch"].as_str().unwrap().contains("+from child"));
     let mut missing = args.clone();
@@ -881,7 +881,7 @@ async fn open_submodule_ipc_requires_an_explicit_path_and_a_shared_parent() {
         json!({ "path": host.s(), "submodulePath": "vendor/lib", "hideT3Checkpoints": false });
     state.ensure_command_allowed(command, &args).unwrap();
     let opened = dispatch::dispatch(command, args, &ctx).await.unwrap();
-    let opened: serde_json::Value = serde_json::from_str(opened.get()).unwrap();
+    let opened: serde_json::Value = serde_json::from_slice(&opened).unwrap();
     assert_eq!(
         opened["path"],
         child.path.canonicalize().unwrap().to_str().unwrap()

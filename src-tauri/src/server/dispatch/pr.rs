@@ -2,7 +2,7 @@ pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<Box<serde_json::value::RawValue>, String>> {
+) -> Option<Result<Vec<u8>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
@@ -236,13 +236,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(out.get(), "[]");
+        assert_eq!(out, b"[]");
 
         let out = super::dispatch("list_workflow_files", json!({ "path": missing_repo() }), &ctx)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(out.get(), "[]");
+        assert_eq!(out, b"[]");
 
         let err = super::dispatch(
             "read_workflow_file",

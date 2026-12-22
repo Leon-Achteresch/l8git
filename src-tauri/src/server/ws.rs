@@ -352,7 +352,7 @@ fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending
         let result = tokio::task::spawn_blocking(move || {
             let result = exec::run(dispatch::dispatch(&cmd, args, &ctx), canceled);
             if let (Some((cmd, args)), Ok(data)) = (&tracked, &result) {
-                let data = serde_json::from_str(data.get()).unwrap_or_default();
+                let data = serde_json::from_slice(data).unwrap_or_default();
                 ctx.conn.record_resource(&ctx.state, cmd, args, &data);
             }
             result

@@ -12,7 +12,6 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use serde_json::value::{to_raw_value, RawValue};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -24,7 +23,7 @@ pub const RAW_PAYLOAD_KEY: &str = "__raw__";
 #[cfg(test)]
 pub const TEST_SLEEP_COMMAND: &str = "__test_sleep";
 
-pub async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Result<Box<RawValue>, String> {
+pub async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     if cmd == TEST_SLEEP_COMMAND {
         let millis = args.get("millis").and_then(Value::as_u64).unwrap_or_default();
@@ -144,8 +143,8 @@ pub fn channel_arg<T>(args: &Value, ctx: &DispatchCtx, name: &str) -> Result<Cha
     }))
 }
 
-pub fn to_json<T: Serialize>(result: Result<T, String>) -> Result<Box<RawValue>, String> {
-    result.and_then(|value| to_raw_value(&value).map_err(|e| e.to_string()))
+pub fn to_json<T: Serialize>(result: Result<T, String>) -> Result<Vec<u8>, String> {
+    result.and_then(|value| serde_json::to_vec(&value).map_err(|e| e.to_string()))
 }
 
 #[macro_export]
@@ -208,7 +207,7 @@ mod tests {
     }
 
     async fn demo(cmd: &str, args: Value, ctx: &DispatchCtx) -> Option<Result<Value, String>> {
-        let reply: Option<Result<Box<RawValue>, String>> = crate::dispatch_table! {
+        let reply: Option<Result<Vec<u8>, String>> = crate::dispatch_table! {
             cmd, args, ctx;
 
             "echo_command" (repo_path: String, limit: Option<u32>) => {
@@ -237,7 +236,7 @@ mod tests {
                 Err::<Value, String>("__REMOTE_CANCELED__".into())
             }
         };
-        Some(reply?.map(|raw| serde_json::from_str(raw.get()).unwrap()))
+        Some(reply?.map(|raw| serde_json::from_slice(&raw).unwrap()))
     }
 
     #[test]

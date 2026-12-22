@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use serde::Serialize;
 use axum::body::Bytes;
-use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, Notify};
 
@@ -67,10 +66,7 @@ pub enum Outgoing<'a> {
     Res {
         id: i64,
         ok: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        data: Option<&'a RawValue>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error: Option<&'a str>,
+        error: &'a str,
     },
     Event {
         name: &'a str,
@@ -83,13 +79,7 @@ pub enum Outgoing<'a> {
 
 impl Outgoing<'_> {
     pub fn encode(&self) -> Bytes {
-        let data = match self {
-            Self::Res { data: Some(data), .. } => data.get().len(),
-            _ => 0,
-        };
-        let mut frame = Vec::with_capacity(data + 128);
-        serde_json::to_writer(&mut frame, self).expect("frames only hold JSON values");
-        frame.into()
+        serde_json::to_vec(self).expect("frames only hold JSON values").into()
     }
 }
 
@@ -325,12 +315,17 @@ impl ConnectionHandle {
         }
     }
 
-    pub fn send_response(&self, id: i64, result: Result<Box<RawValue>, String>) -> bool {
-        let (data, error) = match &result {
-            Ok(data) => (Some(&**data), None),
-            Err(error) => (None, Some(error.as_str())),
-        };
-        self.send(Outgoing::Res { id, ok: result.is_ok(), data, error }.encode())
+    pub fn send_response(&self, id: i64, result: Result<Vec<u8>, String>) -> bool {
+        self.send(match result {
+            Ok(data) => {
+                let mut frame = format!(r#"{{"type":"res","id":{id},"ok":true,"data":"#).into_bytes();
+                frame.reserve_exact(data.len() + 1);
+                frame.extend_from_slice(&data);
+                frame.push(b'}');
+                frame.into()
+            }
+            Err(error) => Outgoing::Res { id, ok: false, error: &error }.encode(),
+        })
     }
 
     pub fn send_pong(&self, t: &Value) -> bool {
