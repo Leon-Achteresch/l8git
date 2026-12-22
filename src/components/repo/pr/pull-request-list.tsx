@@ -2,7 +2,7 @@ import { SpinIcon } from "@/components/motion/kit";
 import { PanelEmptyHint } from "@/components/onboarding/panel-empty-hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useRecycledRows } from "@/lib/recycled-rows";
+import { useRecycledRows, useSteadyRange } from "@/lib/recycled-rows";
 import type { Branch, PullRequest } from "@/lib/repo-store";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { useVirtualPoolSlots } from "@/lib/virtual-pool";
@@ -357,8 +357,10 @@ function PrVirtualRows({
     return it.kind === "header" ? it.key : it.pr.number;
   }, [flatItems]);
   const scale = workspaceScale(useWorkspacePrefs((state) => state.uiScale));
+  const rangeExtractor = useSteadyRange();
   const virtualizer = useVirtualizer({
     count: flatItems.length,
+    rangeExtractor,
     getScrollElement: () => scroller,
     estimateSize: (i) => {
       const item = flatItems[i];

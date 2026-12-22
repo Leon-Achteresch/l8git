@@ -1,5 +1,6 @@
 import { historySectionTitleResolver } from "@/lib/commit-history-sections";
 import { useVirtualPoolSlots } from "@/lib/virtual-pool";
+import { useSteadyRange } from "@/lib/recycled-rows";
 import { readRepoScroll } from "@/lib/repo-view-state";
 import { useRememberedRepoScroll } from "@/lib/use-remembered-repo-scroll";
 import {
@@ -344,8 +345,10 @@ export function CommitList({
     () => JSON.stringify([viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale]),
     [viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale],
   );
+  const rangeExtractor = useSteadyRange();
   const virtualizer = useVirtualizer({
     count: flatItems.length,
+    rangeExtractor,
     initialOffset: () => readRepoScroll(path, "historyScroll", scrollContext),
     getScrollElement: () => scrollerRef.current,
     estimateSize: (index) => {
