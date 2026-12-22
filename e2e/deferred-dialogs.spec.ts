@@ -127,3 +127,18 @@ test('a branch switch before the deferred branch context has loaded still saves 
   release();
   await expect.poll(contexts).toEqual(['main']);
 });
+
+test('toasts stay available to assistive technology when the palette opens before the toaster has loaded', async ({ page }) => {
+  let release = () => {};
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/*sonner*', async route => { await released; await route.continue(); });
+  await page.goto('/?scene=palette');
+  await page.getByRole('button', { name: en.appSearch.triggerPlaceholder, exact: true }).click();
+  await expect(page.getByRole('combobox')).toBeFocused();
+  await expect(page.getByRole('main')).toHaveCount(0);
+  const toaster = page.locator('section[aria-live="polite"]');
+  await expect(toaster).toHaveCount(0);
+  release();
+  await expect(toaster).toHaveCount(1);
+  expect(await toaster.evaluate(element => !!element.closest('[aria-hidden="true"]'))).toBe(false);
+});

@@ -117,7 +117,9 @@ function RootLayout() {
             </div>
           </main>
         </AppShell>
-        <Toaster />
+        <div aria-live="off" className="contents">
+          <Toaster />
+        </div>
         {reflogViewPath && (
           <Suspense fallback={null}>
             <ReflogPage path={reflogViewPath} onClose={closeReflogView} />
