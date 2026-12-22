@@ -1,13 +1,22 @@
 import { create } from 'zustand';
 
-import type { ProviderOverviewInput, ThreadCost } from '@desktop/lib/agents/overview';
+import {
+  createOverviewConversationSelector,
+  type ProviderOverviewInput,
+  type ThreadCost,
+} from '@desktop/lib/agents/overview';
 
 import { useAgentBinding } from './binding';
 import {
   emptyHostSnapshot,
   type AgentHostSnapshot,
 } from './overview-aggregator';
-import { AGENT_PROVIDERS, tryChatStore, type NativeAgentProvider } from './stores';
+import {
+  AGENT_PROVIDERS,
+  tryChatStore,
+  type AgentChatStore,
+  type NativeAgentProvider,
+} from './stores';
 
 interface SnapshotState {
   byHost: Record<string, AgentHostSnapshot>;
@@ -53,9 +62,25 @@ function providerInput(provider: NativeAgentProvider): ProviderOverviewInput | n
   }
   return {
     threadsByPath: state.threadsByPath,
-    conversations: state.conversations,
+    conversations: createOverviewConversationSelector()(state),
     requestsByThread: state.requestsByThread,
   };
+}
+
+export function subscribeOverviewChanges(store: AgentChatStore, onChange: () => void): () => void {
+  const selectConversations = createOverviewConversationSelector();
+  let conversations = selectConversations(store.getState());
+  return store.subscribe((state, previous) => {
+    const next = selectConversations(state);
+    const changed =
+      next !== conversations ||
+      state.threadsByPath !== previous.threadsByPath ||
+      state.requestsByThread !== previous.requestsByThread;
+    conversations = next;
+    if (changed) {
+      onChange();
+    }
+  });
 }
 
 export interface CaptureOptions {

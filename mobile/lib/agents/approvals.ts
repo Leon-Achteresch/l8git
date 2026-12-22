@@ -1,11 +1,11 @@
 import * as React from 'react';
 
-import { overviewRepoName, type ProviderOverviewInput } from '@desktop/lib/agents/overview';
-import type {
-  AgentConversation,
-  AgentPendingRequest,
-  AgentThreadSummary,
-} from '@desktop/lib/agents/types';
+import {
+  createOverviewConversationSelector,
+  overviewRepoName,
+  type ProviderOverviewInput,
+} from '@desktop/lib/agents/overview';
+import type { AgentPendingRequest, AgentThreadSummary } from '@desktop/lib/agents/types';
 
 import { useHostMeta } from '~/lib/connections';
 
@@ -38,7 +38,7 @@ export interface StaleApprovalHost {
 }
 
 const EMPTY_THREADS: Record<string, AgentThreadSummary[]> = {};
-const EMPTY_CONVERSATIONS: Record<string, AgentConversation> = {};
+const EMPTY_CONVERSATIONS: ProviderOverviewInput['conversations'] = {};
 const EMPTY_REQUESTS: Record<string, AgentPendingRequest[]> = {};
 const EMPTY_APPROVALS: PendingApproval[] = [];
 
@@ -105,7 +105,8 @@ export function countSnapshotApprovals(providers: {
 
 function useProviderInput(provider: NativeAgentProvider): ProviderOverviewInput {
   const threadsByPath = useChatStore(provider, (state) => state.threadsByPath, EMPTY_THREADS);
-  const conversations = useChatStore(provider, (state) => state.conversations, EMPTY_CONVERSATIONS);
+  const selectConversations = React.useMemo(() => createOverviewConversationSelector(), [provider]);
+  const conversations = useChatStore(provider, selectConversations, EMPTY_CONVERSATIONS);
   const requestsByThread = useChatStore(
     provider,
     (state) => state.requestsByThread,
