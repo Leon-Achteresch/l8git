@@ -167,11 +167,14 @@ pub async fn git_open_mergetool(path: String, file: String) -> Result<(), String
 #[tauri::command]
 pub async fn git_external_tool_settings() -> Result<ExternalToolSettings, String> {
     spawn_git(|| {
-        Ok(ExternalToolSettings {
-            diff_tool: config_get(None, "diff.tool"),
-            merge_tool: config_get(None, "merge.tool"),
-            diff_tools: tool_help("difftool"),
-            merge_tools: tool_help("mergetool"),
+        std::thread::scope(|scope| {
+            let diff_tools = scope.spawn(|| tool_help("difftool"));
+            Ok(ExternalToolSettings {
+                diff_tool: config_get(None, "diff.tool"),
+                merge_tool: config_get(None, "merge.tool"),
+                merge_tools: tool_help("mergetool"),
+                diff_tools: diff_tools.join().map_err(|_| "git difftool --tool-help failed")?,
+            })
         })
     })
     .await
