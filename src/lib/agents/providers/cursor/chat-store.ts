@@ -56,6 +56,9 @@ interface CursorSessionSummary {
 }
 
 const clients = new Map<string, CursorClient>();
+const STREAM_FLUSH_MS = 100;
+const textDeltas = new Map<string, UnknownRecord[]>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
 const modelWarmups = new Set<string>();
 const SESSION_LIST_CACHE_MS = 10_000;
 const sessionListCache = new Map<string, { expiresAt: number; data: CursorSessionSummary[] }>();
@@ -295,7 +298,77 @@ function mergeText(previous: string, incoming: string): string {
   return `${previous}${incoming}`;
 }
 
+function isTextDelta(event: UnknownRecord): boolean {
+  return event.type === "assistant" || (event.type === "thinking" && event.subtype !== "completed");
+}
+
+function applyTextDelta(conversation: AgentConversation, event: UnknownRecord): AgentConversation {
+  if (event.type === "thinking") {
+    const text = stringValue(event.text);
+    if (!text) return conversation;
+    return applyToActiveTurn(conversation, (turn) => {
+      const open = turn.items.find((item) => item.__cursorOpenReasoning === true);
+      if (!open) {
+        return {
+          ...turn,
+          items: [
+            ...turn.items,
+            { id: id("reasoning"), type: "reasoning", summary: [], content: [text], __cursorOpenReasoning: true },
+          ],
+        };
+      }
+      return replaceItem(turn, {
+        ...open,
+        content: [`${arrayValue(open.content).join("")}${text}`],
+      });
+    });
+  }
+  const text = arrayValue(isRecord(event.message) ? event.message.content : undefined)
+    .filter(isRecord)
+    .filter((block) => block.type === "text")
+    .map((block) => stringValue(block.text))
+    .join("");
+  if (!text) return conversation;
+  return applyToActiveTurn(conversation, (turn) => {
+    const open = turn.items.find((item) => item.__cursorOpenMessage === true);
+    if (!open) {
+      return {
+        ...turn,
+        items: [
+          ...turn.items,
+          { id: id("message"), type: "agentMessage", text, __cursorOpenMessage: true },
+        ],
+      };
+    }
+    return replaceItem(turn, { ...open, text: mergeText(stringValue(open.text), text) });
+  });
+}
+
+function flushTextDeltas(): void {
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = null;
+  if (!textDeltas.size) return;
+  const batches = [...textDeltas];
+  textDeltas.clear();
+  cursorChatStore.setState((state) => {
+    const conversations = { ...state.conversations };
+    for (const [threadId, events] of batches) {
+      const conversation = conversations[threadId];
+      if (conversation) conversations[threadId] = events.reduce(applyTextDelta, conversation);
+    }
+    return { conversations };
+  });
+}
+
 function handleEvent(threadId: string, event: UnknownRecord) {
+  if (isTextDelta(event)) {
+    const queued = textDeltas.get(threadId);
+    if (queued) queued.push(event);
+    else textDeltas.set(threadId, [event]);
+    flushTimer ??= setTimeout(flushTextDeltas, STREAM_FLUSH_MS);
+    return;
+  }
+  flushTextDeltas();
   const type = stringValue(event.type);
   const subtype = stringValue(event.subtype);
 
@@ -308,61 +381,13 @@ function handleEvent(threadId: string, event: UnknownRecord) {
   }
 
   if (type === "thinking") {
-    if (subtype === "completed") {
-      updateConversation(threadId, (conversation) =>
-        applyToActiveTurn(conversation, (turn) => ({
-          ...turn,
-          items: turn.items.map((item) =>
-            item.__cursorOpenReasoning === true ? { ...item, __cursorOpenReasoning: false } : item,
-          ),
-        })),
-      );
-      return;
-    }
-    const text = stringValue(event.text);
-    if (!text) return;
     updateConversation(threadId, (conversation) =>
-      applyToActiveTurn(conversation, (turn) => {
-        const open = turn.items.find((item) => item.__cursorOpenReasoning === true);
-        if (!open) {
-          return {
-            ...turn,
-            items: [
-              ...turn.items,
-              { id: id("reasoning"), type: "reasoning", summary: [], content: [text], __cursorOpenReasoning: true },
-            ],
-          };
-        }
-        return replaceItem(turn, {
-          ...open,
-          content: [`${arrayValue(open.content).join("")}${text}`],
-        });
-      }),
-    );
-    return;
-  }
-
-  if (type === "assistant" && isRecord(event.message)) {
-    const text = arrayValue((event.message as UnknownRecord).content)
-      .filter(isRecord)
-      .filter((block) => block.type === "text")
-      .map((block) => stringValue(block.text))
-      .join("");
-    if (!text) return;
-    updateConversation(threadId, (conversation) =>
-      applyToActiveTurn(conversation, (turn) => {
-        const open = turn.items.find((item) => item.__cursorOpenMessage === true);
-        if (!open) {
-          return {
-            ...turn,
-            items: [
-              ...turn.items,
-              { id: id("message"), type: "agentMessage", text, __cursorOpenMessage: true },
-            ],
-          };
-        }
-        return replaceItem(turn, { ...open, text: mergeText(stringValue(open.text), text) });
-      }),
+      applyToActiveTurn(conversation, (turn) => ({
+        ...turn,
+        items: turn.items.map((item) =>
+          item.__cursorOpenReasoning === true ? { ...item, __cursorOpenReasoning: false } : item,
+        ),
+      })),
     );
     return;
   }
@@ -430,6 +455,7 @@ function clientFor(threadId: string): CursorClient {
     onDiagnostic: (line) =>
       cursorChatStore.setState((state) => ({ diagnostics: [...state.diagnostics.slice(-99), line] })),
     onExit: (code) => {
+      flushTextDeltas();
       cursorChatStore.setState((state) => ({
         sessionStatusByThread: { ...state.sessionStatusByThread, [threadId]: code === 0 ? "ready" : "error" },
       }));
@@ -770,6 +796,7 @@ export const cursorChatStore = createStore<AgentChatState>()((set, get) => ({
   },
   interrupt: async (threadId) => {
     await clients.get(threadId)?.interrupt();
+    flushTextDeltas();
     updateConversation(threadId, (conversation) => {
       const next = applyToActiveTurn(conversation, (turn) => ({ ...turn, status: "interrupted" }));
       if (next !== conversation) rememberTranscript(threadId, next.turns);

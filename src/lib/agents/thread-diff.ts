@@ -49,6 +49,16 @@ function countStructuredPatch(patch: unknown[]): ThreadDiff {
   return { additions, deletions };
 }
 
+const countedPatches = new WeakMap<unknown[], ThreadDiff>();
+
+function countOnce(patch: unknown[], count: (patch: unknown[]) => ThreadDiff): ThreadDiff {
+  const cached = countedPatches.get(patch);
+  if (cached) return cached;
+  const diff = count(patch);
+  countedPatches.set(patch, diff);
+  return diff;
+}
+
 export function diffFromItem(item: AgentItem): ThreadDiff {
   if (typeof item.linesAdded === "number" || typeof item.linesRemoved === "number") {
     return {
@@ -57,10 +67,13 @@ export function diffFromItem(item: AgentItem): ThreadDiff {
     };
   }
   if (Array.isArray(item.structuredPatch)) {
-    return countStructuredPatch(item.structuredPatch);
+    return countOnce(item.structuredPatch, countStructuredPatch);
   }
-  if (item.type !== "fileChange") return EMPTY;
-  const changes = Array.isArray(item.changes) ? item.changes : [];
+  if (item.type !== "fileChange" || !Array.isArray(item.changes)) return EMPTY;
+  return countOnce(item.changes, countChanges);
+}
+
+function countChanges(changes: unknown[]): ThreadDiff {
   let additions = 0;
   let deletions = 0;
   for (const change of changes) {

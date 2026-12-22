@@ -51,6 +51,7 @@ import {
   toolSubject,
   userContent,
 } from './item-utils';
+import { messageBlocks } from './message-blocks';
 import { TodoList, type TodoEntry } from './todo-list';
 import { ToolCard, ToolOutput } from './tool-card';
 
@@ -134,6 +135,7 @@ function UserMessage({ item }: { item: AgentItem }) {
 function AssistantMessage({ item, turn }: { item: AgentItem; turn: AgentTurn }) {
   const text = stringValue(item.text);
   const streaming = isStreaming(item, turn);
+  const [splitBlocks] = React.useState(streaming);
   const plain = text.length > MARKDOWN_LIMIT;
 
   if (!text && !streaming) {
@@ -145,7 +147,11 @@ function AssistantMessage({ item, turn }: { item: AgentItem; turn: AgentTurn }) 
       {plain ? (
         <Text className="text-foreground text-sm leading-5">{text}</Text>
       ) : (
-        <MarkdownView content={text} />
+        <View className="gap-2.5">
+          {(splitBlocks ? messageBlocks(text) : [text]).map((block, index) => (
+            <MarkdownView key={index} content={block} />
+          ))}
+        </View>
       )}
       {streaming ? <StreamingCaret /> : null}
     </View>

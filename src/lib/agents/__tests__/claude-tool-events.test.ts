@@ -178,3 +178,40 @@ describe("TASK-01 subagent linkage", () => {
     });
   });
 });
+
+describe("long threads", () => {
+  it("leaves turns without the tool untouched and caps the progress log", () => {
+    const id = "long-thread";
+    const old: AgentTurn = {
+      id: "old",
+      items: [{ id: "o1", type: "dynamicToolCall", tool: "Read", toolUseId: "tu-old", status: "completed" }],
+      status: "completed",
+    };
+    const live: AgentTurn = {
+      id: "live",
+      items: [{ id: "l1", type: "dynamicToolCall", tool: "Bash", toolUseId: "tu-live", status: "inProgress" }],
+      status: "inProgress",
+    };
+    seedConversation(id, live);
+    claudeChatStore.setState((state) => ({
+      conversations: { ...state.conversations, [id]: { ...state.conversations[id], turns: [old, live] } },
+    }));
+
+    for (let index = 0; index < 120; index += 1) {
+      handleClaudeMessage(id, "/repo", { type: "tool_progress", tool_use_id: "tu-live", message: `step ${index}` });
+    }
+    const progressed = claudeChatStore.getState().conversations[id].turns;
+    const progress = progressed[1].items[0].progress as string[];
+    expect(progressed[0]).toBe(old);
+    expect(progress).toHaveLength(100);
+    expect(progress[99]).toBe("step 119");
+
+    handleClaudeMessage(id, "/repo", {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "tu-live", content: "ok" }] },
+    });
+    const finished = claudeChatStore.getState().conversations[id].turns;
+    expect(finished[0]).toBe(old);
+    expect(finished[1].items[0].status).toBe("completed");
+  });
+});
