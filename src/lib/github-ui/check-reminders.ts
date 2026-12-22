@@ -5,7 +5,7 @@ import { checkReminderReady, type ReminderCheck } from "@/lib/github-expansion/e
 import { useGithubWorkspace, type CheckReminder } from "@/lib/github-expansion/store";
 import { hubRepoPath } from "@/lib/hub/paths";
 import type { HubAccount } from "@/lib/hub/types";
-import { notify } from "@/lib/notifications";
+import type { notify as notifyFn } from "@/lib/notifications";
 
 /** Raw `pr_checks` row; GitHub sets `head_sha` per check run / status. */
 export type PrCheckRow = { name: string; status: string; conclusion: string | null; head_sha?: string | null };
@@ -36,10 +36,11 @@ export function reminderTarget(subject: string, accounts: HubAccount[]): { accou
  * One poll pass. A reminder notifies only when `checkReminderReady` holds (pinned head, exact name, every
  * duplicate run completed) and `claimReminder` wins, so it fires at most once even across overlapping ticks.
  */
-export async function pollReminders(fetchChecks: (account: HubAccount, repo: string, number: number) => Promise<PrCheckRow[]>, accounts: HubAccount[], send: typeof notify = notify) {
+export async function pollReminders(fetchChecks: (account: HubAccount, repo: string, number: number) => Promise<PrCheckRow[]>, accounts: HubAccount[], send?: typeof notifyFn) {
   const pending = Object.entries(useGithubWorkspace.getState().reminders).filter(([, r]) => r.deliveredAt === null);
   const bySubject = new Map<string, [string, CheckReminder][]>();
   for (const e of pending) bySubject.set(e[1].subject, [...(bySubject.get(e[1].subject) ?? []), e]);
+  let resolvedSend = send;
   for (const [subject, list] of bySubject) {
     const target = reminderTarget(subject, accounts);
     if (!target) continue;
@@ -50,7 +51,10 @@ export async function pollReminders(fetchChecks: (account: HubAccount, repo: str
       if (!checkReminderReady(r, checks)) continue;
       if (!useGithubWorkspace.getState().claimReminder(id)) continue;
       const conclusion = checks.filter((c) => c.headSha === r.headSha && c.name === r.checkName).map((c) => c.conclusion ?? "completed");
-      void send({
+      if (!resolvedSend) {
+        resolvedSend = (await import("@/lib/notifications")).notify;
+      }
+      void resolvedSend({
         kind: "checkReminder",
         key: `check-reminder:${id}`,
         title: `#${target.number} ${r.checkName}`,

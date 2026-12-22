@@ -3,7 +3,6 @@ import { mapConcurrent } from "./async-cache";
 import { readPullRequests } from "./provider-reads";
 import { providerRetryAt, withProviderRead } from './provider-rate-limit';
 import { translateKnownError } from './error-toast';
-import { trackPullRequests, trackWorkflowRuns } from "./notifications";
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 
@@ -73,7 +72,7 @@ async function loadRepo(
   let error: InboxRepoError | null = null;
   try {
     prs = await readPullRequests(path);
-    trackPullRequests(path, prs);
+    void import("./notifications").then((m) => m.trackPullRequests(path, prs)).catch(() => {});
   } catch (e) {
     error = errorFor(e);
     if (error.retryAt) return { input: null, error };
@@ -91,7 +90,7 @@ async function loadRepo(
   if (caps.can_workflows) {
     try {
       runs = await withProviderRead(path, () => invoke<InboxWorkflowRun[]>("list_workflow_runs", { path }));
-      trackWorkflowRuns(path, runs);
+      void import("./notifications").then((m) => m.trackWorkflowRuns(path, runs)).catch(() => {});
     } catch (e) {
       error ??= errorFor(e);
       runs = [];

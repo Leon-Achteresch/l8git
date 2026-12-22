@@ -233,6 +233,32 @@ export function initialCollapsedIds(
   return collapsed;
 }
 
+export type DiffRowRun = {
+  kind: DiffRowKind;
+  startIndex: number;
+  rows: DiffRow[];
+};
+
+const MAX_RUN_LINES = 32;
+
+/** Groups consecutive rows of the same kind into bounded runs to cut React Native View/Text count. */
+export function groupDiffRows(
+  rows: readonly DiffRow[],
+  maxRunLines = MAX_RUN_LINES,
+): DiffRowRun[] {
+  const runs: DiffRowRun[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const last = runs[runs.length - 1];
+    if (last && last.kind === row.kind && last.rows.length < maxRunLines) {
+      last.rows.push(row);
+    } else {
+      runs.push({ kind: row.kind, startIndex: i, rows: [row] });
+    }
+  }
+  return runs;
+}
+
 export function diffTotals(files: readonly DiffFile[]): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
