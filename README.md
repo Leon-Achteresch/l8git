@@ -246,7 +246,7 @@ bun run tauri build
 bun run tauri:icon
 ```
 
-Reads from `public/icons/ios/AppIcon~ios-marketing.png`.
+Reads from `assets/icons/ios/AppIcon~ios-marketing.png`.
 
 ### Project Structure
 

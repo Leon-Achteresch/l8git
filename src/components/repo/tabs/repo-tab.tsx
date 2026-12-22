@@ -20,9 +20,8 @@ import { useRepoStore } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { formatForDisplay } from "@tanstack/react-hotkeys";
+import { useLazySortable } from "./repo-forest-dnd-context";
 import { useRouter } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -150,14 +149,11 @@ export const RepoTab = memo(function RepoTab({
   const isRail = variant === "rail";
   const isList = variant === "list";
 
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useSortable({
-      id: path,
-      animateLayoutChanges: () => false,
-    });
+  const { attributes, listeners, setNodeRef, transform, isDragging, binder } =
+    useLazySortable(path);
 
   const style = {
-    transform: CSS.Transform.toString(transform),
+    transform,
     WebkitAppRegion: "no-drag",
   } as CSSProperties;
 
@@ -473,6 +469,7 @@ export const RepoTab = memo(function RepoTab({
       ) : (
         menu
       )}
+      {binder}
       <RepoLanguageStats
         open={langOpen}
         path={path}

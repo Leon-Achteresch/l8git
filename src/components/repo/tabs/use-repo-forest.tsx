@@ -6,21 +6,28 @@ import {
 } from "@/lib/repo-groups-store";
 import { useRepoStore } from "@/lib/repo-store";
 import { useWorkspaceStore } from "@/lib/workspace-store";
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  horizontalListSortingStrategy,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
+
+type DndRuntimeComponent = ComponentType<{
+  sortableKeys: string[];
+  vertical?: boolean;
+  children: ReactNode;
+}>;
+
+let cachedDndRuntime: DndRuntimeComponent | null = null;
+let dndRuntimePromise: Promise<DndRuntimeComponent> | null = null;
+
+function loadDndRuntime(): Promise<DndRuntimeComponent> {
+  if (cachedDndRuntime) return Promise.resolve(cachedDndRuntime);
+  if (!dndRuntimePromise) {
+    dndRuntimePromise = import("./repo-forest-dnd-runtime").then((mod) => {
+      cachedDndRuntime = mod.RepoForestDndRuntime;
+      return mod.RepoForestDndRuntime;
+    });
+  }
+  return dndRuntimePromise;
+}
 
 /** Keeps workspaces and repo groups in sync with the open repos. Mount exactly once, independent of the shell layout. */
 export function useRepoWorkspaceSync() {
@@ -99,32 +106,40 @@ export function RepoForestDnd({
   vertical?: boolean;
   children: ReactNode;
 }) {
-  const moveNodeRelativeTo = useRepoGroupsStore((s) => s.moveNodeRelativeTo);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-  );
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const { active, over } = event;
-      if (!over || active.id === over.id) return;
-      moveNodeRelativeTo(String(active.id), String(over.id));
-    },
-    [moveNodeRelativeTo],
-  );
+  const [Runtime, setRuntime] = useState<DndRuntimeComponent | null>(() => cachedDndRuntime);
+  const needsDnd = sortableKeys.length > 1;
+
+  // Defer loading @dnd-kit (~45 KB) out of startup; only load after first paint
+  // idle once there are at least 2 tabs/groups that can actually be reordered.
+  useEffect(() => {
+    if (!needsDnd || Runtime) return;
+    let cancelled = false;
+    let idle: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      void loadDndRuntime().then((Comp) => {
+        if (!cancelled) setRuntime(() => Comp);
+      });
+    };
+    const frame = requestAnimationFrame(() => {
+      if (typeof requestIdleCallback === "function") {
+        idle = requestIdleCallback(start, { timeout: 2000 });
+      } else {
+        timer = setTimeout(start, 50);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [needsDnd, Runtime]);
+
+  if (!Runtime || !needsDnd) return <>{children}</>;
   return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={closestCenter}
-      onDragEnd={handleDragEnd}
-    >
-      <SortableContext
-        items={sortableKeys}
-        strategy={
-          vertical ? verticalListSortingStrategy : horizontalListSortingStrategy
-        }
-      >
-        {children}
-      </SortableContext>
-    </DndContext>
+    <Runtime sortableKeys={sortableKeys} vertical={vertical}>
+      {children}
+    </Runtime>
   );
 }

@@ -17,9 +17,8 @@ import {
   type GroupNode,
 } from "@/lib/repo-groups-store";
 import { cn } from "@/lib/utils";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { ChevronRight, FolderClosed, FolderOpen, FolderPlus, Pencil, Ungroup } from "lucide-react";
+import { useLazySortable } from "./repo-forest-dnd-context";
 import { AnimatePresence, m } from "motion/react";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -112,8 +111,8 @@ function RepoGroup({
   const [renameOpen, setRenameOpen] = useState(false);
   const [subgroupOpen, setSubgroupOpen] = useState(false);
 
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useSortable({ id: nodeKey(group), animateLayoutChanges: () => false });
+  const { attributes, listeners, setNodeRef, transform, isDragging, binder } =
+    useLazySortable(nodeKey(group));
 
   const count = countRepos(group);
   const hasActive = activePath ? groupContainsPath(group, activePath) : false;
@@ -175,10 +174,11 @@ function RepoGroup({
     const FolderIcon = collapsed ? FolderClosed : FolderOpen;
     return (
       <>
+        {binder}
         <div
           ref={setNodeRef}
           style={{
-            transform: CSS.Transform.toString(transform),
+            transform,
             backgroundColor: rail ? `hsl(${group.hue} 50% 50% / 0.08)` : undefined,
           }}
           className={cn(
@@ -258,7 +258,7 @@ function RepoGroup({
     );
   }
   const containerStyle = {
-    transform: CSS.Transform.toString(transform),
+    transform,
     borderColor: hasActive
       ? "transparent"
       : `hsl(${group.hue} 45% 50% / 0.28)`,
@@ -273,6 +273,7 @@ function RepoGroup({
 
   return (
     <>
+      {binder}
       <div
         ref={setNodeRef}
         style={containerStyle}

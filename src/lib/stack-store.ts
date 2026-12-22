@@ -1,7 +1,7 @@
 import { formatBackendError } from '@/lib/backend-error';
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { create } from "zustand";
 
 import { toastError } from "@/lib/error-toast";

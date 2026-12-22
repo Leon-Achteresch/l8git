@@ -7,7 +7,7 @@ import { useStackStore } from "@/lib/stack-store";
 import { Layers, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { StackChain } from "./stack-chain";
 
 const StackCreateBranchDialog = deferredDialog(() => import("./stack-create-branch-dialog").then(m => m.StackCreateBranchDialog));

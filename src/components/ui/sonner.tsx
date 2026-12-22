@@ -1,57 +1,42 @@
-import { useTheme } from "next-themes"
-import { Toaster as Sonner, type ToasterProps } from "sonner"
-import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
-import { SpinIcon } from "@/components/motion/kit";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { onToasterMountRequested, type ToasterProps } from "@/lib/toast";
 
+const SonnerToaster = lazy(() =>
+  import("./sonner-impl").then((m) => ({ default: m.SonnerToaster })),
+);
+
+/**
+ * Defers loading `sonner` (~34 KB) until either the first toast is queued or
+ * post-paint idle arrives, keeping toast UI out of the critical startup bundle.
+ */
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  const [mounted, setMounted] = useState(false);
 
-  return (
-    <Sonner
-      theme={theme as ToasterProps["theme"]}
-      className="toaster group"
-      position="bottom-right"
-      gap={8}
-      closeButton
-      richColors={false}
-      duration={4200}
-      expand={false}
-      visibleToasts={4}
-      icons={{
-        success: (
-          <CircleCheckIcon className="size-4" />
-        ),
-        info: (
-          <InfoIcon className="size-4" />
-        ),
-        warning: (
-          <TriangleAlertIcon className="size-4" />
-        ),
-        error: (
-          <OctagonXIcon className="size-4" />
-        ),
-        loading: (
-          <SpinIcon icon={Loader2Icon} className="size-4" />
-        ),
-      }}
-      style={
-        {
-          "--normal-bg": "var(--popover)",
-          "--normal-text": "var(--popover-foreground)",
-          "--normal-border": "var(--border)",
-          "--border-radius": "12px",
-        } as React.CSSProperties
+  useEffect(() => {
+    const off = onToasterMountRequested(() => setMounted(true));
+    let idle: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      if (typeof requestIdleCallback === "function") {
+        idle = requestIdleCallback(() => setMounted(true), { timeout: 3000 });
+      } else {
+        timer = setTimeout(() => setMounted(true), 200);
       }
-      toastOptions={{
-        classNames: {
-          toast: "cn-toast",
-          title: "font-medium text-[0.8125rem]",
-          description: "text-xs text-muted-foreground",
-        },
-      }}
-      {...props}
-    />
-  )
-}
+    });
+    return () => {
+      off();
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, []);
 
-export { Toaster }
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <SonnerToaster {...props} />
+    </Suspense>
+  );
+};
+
+export { Toaster };
