@@ -85,4 +85,17 @@ describe('highlightCode', () => {
   test('tokenizes a line', () => {
     expect(highlightCode('const a = 1;').length).toBeGreaterThan(1);
   });
+
+  test('joins neighbours of the same tone without losing text', () => {
+    const line = "const value = compute(input, 3); // 'done'";
+    const tokens = highlightCode(line);
+    expect(tokens.map((token) => token.text).join('')).toBe(line);
+    expect(tokens.map((token) => token.tone)).toEqual([
+      'keyword',
+      'plain',
+      'number',
+      'plain',
+      'comment',
+    ]);
+  });
 });
