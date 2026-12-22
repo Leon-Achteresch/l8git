@@ -136,6 +136,7 @@ mod tests {
         "diff --git a/notes.txt b/notes.txt\nindex 1..2 100644\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@ fn a\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n",
         "diff --git a/old.txt b/new name.txt\nsimilarity index 90%\nrename from old.txt\nrename to new name.txt\n--- a/old.txt\n+++ b/new name.txt\n@@ -2 +2 @@\n-e\n+f\n",
         "diff --git a/logo.png b/logo.png\nindex 1..2 100644\nBinary files a/logo.png and b/logo.png differ\n",
+        "diff --git \"a/we\\\"ird\\\\name.txt\" \"b/we\\\"ird\\\\name.txt\"\nindex 1..2 100644\n--- \"a/we\\\"ird\\\\name.txt\"\n+++ \"b/we\\\"ird\\\\name.txt\"\n@@ -3 +3 @@\n-g\n+h\n",
     );
 
     fn setup() -> (reqwest::Client, HttpsCredential) {
@@ -234,6 +235,7 @@ mod tests {
             ("Plan b/notes.txt", Some("@@ -1 +1 @@\n-x\n+y\n")),
             ("new name.txt", Some("@@ -2 +2 @@\n-e\n+f\n")),
             ("logo.png", Some("")),
+            ("we\"ird\\name.txt", Some("@@ -3 +3 @@\n-g\n+h\n")),
             ("missing.txt", None),
         ] {
             assert_eq!(gitea_file_patch(&client, &cred, "fixture", &pull_url, file, None).await.unwrap().as_deref(), patch, "{file}");
