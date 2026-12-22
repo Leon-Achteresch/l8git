@@ -11,10 +11,10 @@ import {
   type CiState,
   type WorkflowRun,
 } from '~/components/repo/ci/ci-types';
-import { middleTruncate, relativeTime, shortHash } from '~/components/shared/format';
+import { middleTruncate, shortHash } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
 import { StatusPill } from '~/components/shared/status-pill';
-import { useNow } from '~/components/shared/use-now';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { cn } from '~/lib/utils';
@@ -43,7 +43,7 @@ export const RunRow = React.memo(function RunRow({
 }) {
   const state = ciState(run.status, run.conclusion);
   const duration = runDuration(run);
-  const now = useNow();
+  const created = useRelativeTime(run.created_at);
   const handlePress = React.useCallback(() => onPress(run.id), [onPress, run.id]);
 
   return (
@@ -118,7 +118,7 @@ export const RunRow = React.memo(function RunRow({
           <Text
             style={{ fontVariant: ['tabular-nums'] }}
             className="text-muted-foreground text-2xs">
-            {relativeTime(run.created_at, now)}
+            {created}
           </Text>
         </View>
       </View>
