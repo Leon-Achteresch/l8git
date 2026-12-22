@@ -1,16 +1,15 @@
 import { formatBackendError } from '@/lib/backend-error';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 
+import { TranscriptChunks } from "@/components/agents/transcript/transcript-chunks";
 import { AgentsSidebar, type SidebarThread } from "@/components/agents/sidebar/agents-sidebar";
 import { AgentsEnter } from "@/components/agents/ui/agents-enter";
 import { Illustration } from "@/components/ui/illustration";
 import { AgentComposer, DEFAULT_PERMISSIONS, type ComposerModel } from "@/components/agents/composer";
 import { AgentContextUsage, CONTEXT_SEGMENT_COLORS } from "@/components/agents/ui/agent-context-usage";
-import { AgentStepsCard } from "@/components/agents/ui/agent-steps-card";
 import { AgentQuestionCard } from "@/components/agents/ui/agent-question-card";
 import { AgentStatusChip } from "@/components/agents/ui/agent-status-chip";
-import { AgentThinkingBlock } from "@/components/agents/ui/agent-thinking";
 import { Button } from "@/components/ui/button";
 import { useStore } from "zustand";
 
@@ -25,7 +24,6 @@ import {
   transcriptEntries,
   usageLimits,
   usageSegments,
-  type TranscriptEntry,
 } from "@/lib/agents/agents-page";
 import { createOverviewConversationSelector } from "@/lib/agents/overview";
 import { AGENT_PROVIDERS } from "@/lib/agents/provider-meta";
@@ -65,47 +63,15 @@ function useProviderModels(provider: NativeAgentProvider) {
   return useMemo(() => (live.length > 0 ? live : loadModelCatalog(provider)), [live, provider]);
 }
 
-const TranscriptRow = memo(function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
-  if (entry.kind === "user") {
-    return (
-      <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-2xl bg-muted px-3 py-2 text-sm">{entry.text}</p>
-      </div>
-    );
-  }
-  if (entry.kind === "agent") return <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{entry.text}</p>;
-  if (entry.kind === "reasoning") {
-    return <AgentThinkingBlock text={entry.text} redacted={entry.redacted} completed={entry.completed} />;
-  }
-  if (entry.kind === "plan") {
-    return (
-      <AgentStepsCard
-        steps={entry.steps.map(step => ({
-          id: step.id,
-          label: step.label,
-          status: step.status === "completed" ? "done" : step.status === "inProgress" ? "active" : "pending",
-        }))}
-      />
-    );
-  }
-  if (entry.kind === "error") {
-    return <p className="text-sm text-destructive" role="alert">{entry.text}</p>;
-  }
-  return (
-    <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-      <AgentStatusChip tone={entry.running ? "working" : "idle"}>{entry.label}</AgentStatusChip>
-      <span className="min-w-0 truncate font-mono text-xs">{entry.detail}</span>
-    </div>
-  );
-});
-
 const Transcript = memo(function Transcript({
   provider,
   threadId,
+  scroller,
   onGrow,
 }: {
   provider: NativeAgentProvider;
   threadId: string | null;
+  scroller: RefObject<HTMLElement | null>;
   onGrow: () => void;
 }) {
   const turns = useProviderChatStore(
@@ -116,13 +82,7 @@ const Transcript = memo(function Transcript({
 
   useEffect(onGrow, [entries.length, onGrow]);
 
-  return (
-    <div className="flex w-full min-w-0 max-w-5xl flex-col gap-3">
-      {entries.map(entry => (
-        <TranscriptRow key={entry.key} entry={entry} />
-      ))}
-    </div>
-  );
+  return <TranscriptChunks entries={entries} scroller={scroller} />;
 });
 
 function PendingRequestCard({
@@ -396,7 +356,7 @@ export function AgentsPage() {
               <h1 className="mt-1 text-lg font-medium">{conversation.title || "Untitled thread"}</h1>
             </AgentsEnter>
           )}
-          <Transcript provider={provider} threadId={threadId} onGrow={scrollToEnd} />
+          <Transcript key={`${provider}:${threadId}`} provider={provider} threadId={threadId} scroller={scroller} onGrow={scrollToEnd} />
           {conversation?.error && (
             <p className="w-full max-w-5xl break-words text-sm text-destructive" role="alert">{conversation.error}</p>
           )}
