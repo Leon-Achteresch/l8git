@@ -1,5 +1,5 @@
 import "@/lib/monaco-setup";
-import { DiffEditor } from "@monaco-editor/react";
+import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import { useEffect, useMemo, useState } from "react";
 import { parseUnifiedDiff, type DiffLine } from "@/lib/unified-diff";
@@ -148,6 +148,13 @@ const DIFF_EDITOR_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   contextmenu: false,
   automaticLayout: true,
   renderOverviewRuler: false,
+  codeLens: false,
+  colorDecorators: false,
+  hover: { enabled: "off" },
+  inlayHints: { enabled: "off" },
+  matchBrackets: "never",
+  occurrencesHighlight: "off",
+  renderWhitespace: "none",
   ignoreTrimWhitespace: false,
   diffAlgorithm: "advanced",
   // Collapse identical regions so only changed hunks are visible
@@ -156,6 +163,14 @@ const DIFF_EDITOR_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
     minimumLineCount: 3,
     contextLineCount: 3,
   },
+};
+
+const disposeModelsAfterEditor: DiffOnMount = (editor) => {
+  const model = editor.getModel();
+  editor.onDidDispose(() => {
+    model?.original.dispose();
+    model?.modified.dispose();
+  });
 };
 
 export function MonacoDiffViewer({ unifiedText, filename }: MonacoDiffViewerProps) {
@@ -190,6 +205,9 @@ export function MonacoDiffViewer({ unifiedText, filename }: MonacoDiffViewerProp
         modified={modified}
         theme={monacoTheme}
         options={DIFF_EDITOR_OPTIONS}
+        keepCurrentOriginalModel
+        keepCurrentModifiedModel
+        onMount={disposeModelsAfterEditor}
       />
     </div>
   );

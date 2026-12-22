@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { ChunkedList } from '@/components/ui/chunked-list';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toastError } from '@/lib/error-toast';
@@ -28,6 +29,7 @@ import { toast } from 'sonner';
 import { SpinIcon } from "@/components/motion/kit";
 
 const EMPTY_ENTRIES: ReflogEntry[] = [];
+const REFLOG_ROW_REM = 2.875;
 const CommitInspectDetail = lazy(() => import('@/components/repo/commit/commit-inspect-detail').then((module) => ({ default: module.CommitInspectDetail })));
 type SelectedEntry = { path: string; entry: ReflogEntry };
 
@@ -246,17 +248,19 @@ export function ReflogPage({
           ) : (
             <div className='mx-auto flex w-full max-w-5xl flex-col gap-1'>
               {visibleEntries.length === 0 && <p className='py-4 text-center text-sm text-muted-foreground'>{t('common.noResults')}</p>}
-              {visibleEntries.map((entry) => (
-                <ReflogRow
-                  key={entry.selector}
-                  entry={entry}
-                  onCopyHash={(hash) => void copyHash(hash)}
-                  onResetKeep={(e) => requestReset(e, 'keep')}
-                  onResetHard={(e) => requestReset(e, 'hard')}
-                  onInspect={(entry) => setInspect({ path, entry })}
-                  onCreateBranch={(entry) => setRescue({ path, entry })}
-                />
-              ))}
+              <ChunkedList as='div' className='' rowsClassName='flex flex-col gap-1' gap='0.25rem' rowRem={REFLOG_ROW_REM}>
+                {visibleEntries.map((entry) => (
+                  <ReflogRow
+                    key={entry.selector}
+                    entry={entry}
+                    onCopyHash={(hash) => void copyHash(hash)}
+                    onResetKeep={(e) => requestReset(e, 'keep')}
+                    onResetHard={(e) => requestReset(e, 'hard')}
+                    onInspect={(entry) => setInspect({ path, entry })}
+                    onCreateBranch={(entry) => setRescue({ path, entry })}
+                  />
+                ))}
+              </ChunkedList>
               {!exhausted && !moreError && !error && (
                 <Button
                   type='button'

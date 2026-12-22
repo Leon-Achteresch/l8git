@@ -7,10 +7,12 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { MountLater } from '@/components/ui/mount-later';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FileFilterInput } from '@/components/repo/file-filter-input';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
+import { useRowT } from '@/lib/i18n';
 import { useRepoStore } from '@/lib/repo-store';
 import { toastError } from '@/lib/error-toast';
 import {
@@ -52,6 +54,18 @@ function draftRefs(draft: CompareDraft): CommitCompareRefs {
   return { base: ref(draft.base), head: ref(draft.head), mode: draft.mode };
 }
 
+const REFS_PER_STEP = 100;
+
+function CompareRefItems({ suggestions, from }: { suggestions: CompareRefSuggestion[]; from: number }) {
+  const t = useRowT();
+  return suggestions.slice(from, from + REFS_PER_STEP).map(item => (
+    <DropdownMenuRadioItem key={item.ref} value={item.ref} textValue={item.name} title={item.ref} className="gap-2">
+      <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.name}</span>
+      <span className="shrink-0 text-[10px] text-muted-foreground">{t(`compare.${item.kind}`)}</span>
+    </DropdownMenuRadioItem>
+  ));
+}
+
 function CompareRefInput({ label, value, onChange, suggestions, list, invalid, placeholder }: {
   label: string; value: RefInput; onChange: (value: RefInput) => void;
   suggestions: CompareRefSuggestion[]; list: string; invalid: boolean; placeholder: string;
@@ -81,11 +95,10 @@ function CompareRefInput({ label, value, onChange, suggestions, list, invalid, p
                 const suggestion = suggestions.find(item => item.ref === ref);
                 if (suggestion) onChange(suggestion);
               }}>
-                {suggestions.map(item => (
-                  <DropdownMenuRadioItem key={item.ref} value={item.ref} textValue={item.name} title={item.ref} className="gap-2">
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.name}</span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground">{t(`compare.${item.kind}`)}</span>
-                  </DropdownMenuRadioItem>
+                {Array.from({ length: Math.ceil(suggestions.length / REFS_PER_STEP) }, (_, step) => (
+                  <MountLater key={step} steps={step}>
+                    <CompareRefItems suggestions={suggestions} from={step * REFS_PER_STEP} />
+                  </MountLater>
                 ))}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
