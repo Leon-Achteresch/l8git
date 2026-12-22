@@ -32,7 +32,7 @@ pub(super) async fn github_read_json(res: reqwest::Response, host: &str) -> Resu
     github_read(res, host).await
 }
 
-async fn github_read<T: serde::de::DeserializeOwned>(res: reqwest::Response, host: &str) -> Result<T, String> {
+pub(super) async fn github_read<T: serde::de::DeserializeOwned>(res: reqwest::Response, host: &str) -> Result<T, String> {
     let res = github_checked(res, host).await?;
     res.json::<T>().await.map_err(|e| format!("GitHub: {e}"))
 }
@@ -110,6 +110,16 @@ pub fn gh_map_pr(v: &Value) -> PullRequest {
         reviewers,
         provider: Provider::GitHub.as_str().to_string(),
         node_id: v["node_id"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(from = "Value")]
+pub(super) struct GhPullRequest(pub(super) PullRequest);
+
+impl From<Value> for GhPullRequest {
+    fn from(pr: Value) -> Self {
+        Self(gh_map_pr(&pr))
     }
 }
 
