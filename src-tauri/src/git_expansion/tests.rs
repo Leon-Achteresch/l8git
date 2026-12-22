@@ -408,6 +408,26 @@ fn sparse_checkout_changes_only_clean_pinned_worktree() {
     assert!(sparse_change(&fixture.root, Some(vec!["src".into()]), &head, true).is_err());
 }
 
+#[test]
+fn sparse_checkout_checks_every_selected_directory_at_head() {
+    let fixture = Fixture::new();
+    for file in ["src/deep/code.txt", "docs/guide.txt", "gr\u{fc}n/a b/leaf.txt", "[x]/y.txt"] {
+        fixture.write(file, "content\n");
+    }
+    let head = fixture.commit("directories");
+    let set = |directories: &[&str]| {
+        sparse_change(&fixture.root, Some(directories.iter().map(|name| name.to_string()).collect()), &head, true)
+    };
+    for unknown in ["missing", "src/deep/code.txt", "src/dee", "[xy]"] {
+        assert!(set(&["docs", unknown]).unwrap_err().ends_with(&format!("Not a directory at HEAD: {unknown}")));
+        assert!(fixture.root.join("src/deep/code.txt").exists());
+    }
+    set(&["src/deep", "gr\u{fc}n/a b"]).unwrap();
+    assert!(fixture.root.join("src/deep/code.txt").exists());
+    assert!(fixture.root.join("gr\u{fc}n/a b/leaf.txt").exists());
+    assert!(!fixture.root.join("docs/guide.txt").exists());
+}
+
 fn branches(fixture: &Fixture, conflict: bool) -> (String, String, String) {
     let base = pinned(&fixture.root, "HEAD").unwrap();
     git(&fixture.root, &["checkout", "-b", "left"]).unwrap();

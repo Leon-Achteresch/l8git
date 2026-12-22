@@ -1449,6 +1449,8 @@ fn sparse_change(
             if directories.is_empty() || directories.len() > 1000 {
                 return Err("Choose between 1 and 1000 repository directories".into());
             }
+            let tree = git(repo, &["ls-tree", "-r", "-d", "-z", "--name-only", "HEAD"])?;
+            let known = tree.split_terminator('\0').collect::<BTreeSet<_>>();
             for directory in &directories {
                 validated_file(repo, directory)?;
                 if directory.starts_with('-')
@@ -1457,19 +1459,7 @@ fn sparse_change(
                 {
                     return Err("Invalid sparse checkout directory".into());
                 }
-                let tree = git(
-                    repo,
-                    &[
-                        "--literal-pathspecs",
-                        "ls-tree",
-                        "-d",
-                        "--name-only",
-                        "HEAD",
-                        "--",
-                        directory,
-                    ],
-                )?;
-                if tree.trim_end_matches(['\r', '\n']) != directory {
+                if !known.contains(directory.as_str()) {
                     return Err(format!("Not a directory at HEAD: {directory}"));
                 }
             }
