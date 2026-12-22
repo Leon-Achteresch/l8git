@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -101,7 +101,7 @@ static SEARCH_CACHE: Lazy<Mutex<HashMap<String, (Instant, MarketSearchResult)>>>
     Lazy::new(|| Mutex::new(HashMap::new()));
 static DETAIL_CACHE: Lazy<Mutex<HashMap<String, (Instant, MarketDetail)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
-static TREE_CACHE: Lazy<Mutex<HashMap<String, (Instant, Vec<(String, String, u64)>)>>> =
+static TREE_CACHE: Lazy<Mutex<HashMap<String, (Instant, Arc<Vec<String>>)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static TOKEN_CACHE: Lazy<Mutex<Option<(Instant, Option<String>)>>> = Lazy::new(|| Mutex::new(None));
 
@@ -128,6 +128,11 @@ async fn github_token() -> Option<String> {
 }
 
 async fn github_get(url: &str, token: Option<&str>) -> Result<(u16, Value), String> {
+    let (status, body) = github_text(url, token).await?;
+    Ok((status, serde_json::from_str(&body).unwrap_or(Value::Null)))
+}
+
+async fn github_text(url: &str, token: Option<&str>) -> Result<(u16, String), String> {
     let client = crate::providers::http_client()?;
     let mut request = client
         .get(url)
@@ -142,9 +147,7 @@ async fn github_get(url: &str, token: Option<&str>) -> Result<(u16, Value), Stri
         .await
         .map_err(|error| format!("GitHub: {error}"))?;
     let status = response.status().as_u16();
-    let body = response.text().await.unwrap_or_default();
-    let value = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
-    Ok((status, value))
+    Ok((status, response.text().await.unwrap_or_default()))
 }
 
 async fn github_raw(full_name: &str, ref_name: &str, path: &str) -> Result<Vec<u8>, String> {
@@ -159,14 +162,33 @@ async fn github_raw(full_name: &str, ref_name: &str, path: &str) -> Result<Vec<u
     if !response.status().is_success() {
         return Err(coded!(MarketDownloadFailed, status = response.status()));
     }
-    let bytes = response
-        .bytes()
+    crate::providers::read_capped(response, MAX_FILE_BYTES)
         .await
-        .map_err(|error| format!("Download: {error}"))?;
-    if bytes.len() > MAX_FILE_BYTES {
-        return Err(coded!(MarketFileTooLarge, path = path));
+        .map_err(|error| format!("Download: {error}"))?
+        .ok_or_else(|| coded!(MarketFileTooLarge, path = path))
+}
+
+async fn github_raw_all<'a>(
+    full_name: &str,
+    ref_name: &str,
+    paths: impl Iterator<Item = &'a String>,
+) -> HashMap<&'a String, Result<Vec<u8>, String>> {
+    let downloads: Vec<_> = paths
+        .map(|path| {
+            let request = (full_name.to_owned(), ref_name.to_owned(), path.clone());
+            let download = tokio::spawn(async move {
+                let (full_name, ref_name, path) = request;
+                github_raw(&full_name, &ref_name, &path).await
+            });
+            (path, download)
+        })
+        .collect();
+    let mut results = HashMap::new();
+    for (path, download) in downloads {
+        let result = download.await.unwrap_or_else(|error| Err(error.to_string()));
+        results.insert(path, result);
     }
-    Ok(bytes.to_vec())
+    results
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -326,6 +348,7 @@ pub async fn agent_market_search(
     let mut rate_limited = false;
     let mut total_count = 0_u64;
 
+    let mut searches = Vec::new();
     for base in kind_queries(&kind) {
         let mut parts = vec![base.clone()];
         if !cleaned.is_empty() {
@@ -340,7 +363,17 @@ pub async fn agent_market_search(
             urlencode(&full_query)
         );
         queries.push(full_query);
-        let (status, value) = match github_get(&url, token.as_deref()).await {
+        let token = token.clone();
+        searches.push(tokio::spawn(async move {
+            github_get(&url, token.as_deref()).await
+        }));
+    }
+    for search in searches {
+        let (status, value) = match search
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|response| response)
+        {
             Ok(response) => response,
             Err(error) => {
                 notes.push(error);
@@ -453,59 +486,69 @@ fn safe_ref(ref_name: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-async fn repo_tree(full_name: &str, ref_name: &str) -> Result<(Vec<(String, String, u64)>, bool), String> {
+#[derive(Deserialize)]
+struct GitTree<'a> {
+    #[serde(default, borrow)]
+    tree: Vec<GitTreeEntry<'a>>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+#[derive(Deserialize)]
+struct GitTreeEntry<'a> {
+    #[serde(default)]
+    path: String,
+    #[serde(rename = "type", default, borrow)]
+    kind: std::borrow::Cow<'a, str>,
+}
+
+async fn repo_tree(full_name: &str, ref_name: &str) -> Result<(Arc<Vec<String>>, bool), String> {
     let key = format!("{full_name}@{ref_name}");
     if let Ok(cache) = TREE_CACHE.lock() {
-        if let Some((fetched, entries)) = cache.get(&key) {
+        if let Some((fetched, files)) = cache.get(&key) {
             if fetched.elapsed() < DETAIL_TTL {
-                return Ok((entries.clone(), false));
+                return Ok((files.clone(), false));
             }
         }
     }
     let token = github_token().await;
     let url = format!("https://api.github.com/repos/{full_name}/git/trees/{ref_name}?recursive=1");
-    let (status, value) = github_get(&url, token.as_deref()).await?;
+    let (status, body) = github_text(&url, token.as_deref()).await?;
     if status >= 400 {
+        let value = serde_json::from_str(&body).unwrap_or(Value::Null);
         return Err(coded!(MarketTreeFailed, status = status, message = text(&value, "message")));
     }
-    let truncated = value.get("truncated").and_then(Value::as_bool).unwrap_or(false);
-    let entries: Vec<(String, String, u64)> = value
-        .get("tree")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| {
-                    (
-                        text(item, "path"),
-                        text(item, "type"),
-                        number(item, "size"),
-                    )
-                })
-                .filter(|(path, _, _)| !path.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let (files, truncated) = tree_files(&body);
+    let files = Arc::new(files);
     if let Ok(mut cache) = TREE_CACHE.lock() {
         if cache.len() > 30 {
             cache.clear();
         }
-        cache.insert(key, (Instant::now(), entries.clone()));
+        cache.insert(key, (Instant::now(), files.clone()));
     }
-    Ok((entries, truncated))
+    Ok((files, truncated))
+}
+
+fn tree_files(body: &str) -> (Vec<String>, bool) {
+    let Ok(reply) = serde_json::from_str::<GitTree>(body) else {
+        return (Vec::new(), false);
+    };
+    let mut files: Vec<String> = reply
+        .tree
+        .into_iter()
+        .filter(|entry| entry.kind == "blob" && !entry.path.is_empty())
+        .map(|entry| entry.path)
+        .collect();
+    files.shrink_to_fit();
+    (files, reply.truncated)
 }
 
 fn segment_matches(path: &str, folder: &str) -> bool {
     path.split('/').any(|segment| segment == folder)
 }
 
-fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
+fn detect_assets(files: &[String]) -> Vec<MarketAsset> {
     let mut assets: Vec<MarketAsset> = Vec::new();
-    let files: Vec<&String> = entries
-        .iter()
-        .filter(|(_, kind, _)| kind == "blob")
-        .map(|(path, _, _)| path)
-        .collect();
 
     let push = |asset: MarketAsset, assets: &mut Vec<MarketAsset>| {
         if assets.iter().filter(|entry| entry.kind == asset.kind).count() >= MAX_ASSETS_PER_KIND {
@@ -520,7 +563,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
         assets.push(asset);
     };
 
-    for path in &files {
+    for path in files {
         let lower = path.to_lowercase();
         if path.ends_with("SKILL.md") {
             let directory = path.rsplit_once('/').map(|(head, _)| head).unwrap_or("");
@@ -528,9 +571,10 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
             if name.is_empty() {
                 continue;
             }
+            let prefix = format!("{directory}/");
             let file_count = files
                 .iter()
-                .filter(|candidate| candidate.starts_with(&format!("{directory}/")))
+                .filter(|candidate| candidate.starts_with(&prefix))
                 .count() as u32;
             push(
                 MarketAsset {
@@ -549,7 +593,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "command".into(),
                     name: file_stem(path),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "Slash-Command".into(),
                     file_count: 1,
                 },
@@ -562,7 +606,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "agent".into(),
                     name: file_stem(path),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "Subagent".into(),
                     file_count: 1,
                 },
@@ -577,7 +621,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "mcp".into(),
                     name: file_stem(path),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "MCP-Server-Definitionen".into(),
                     file_count: 1,
                 },
@@ -588,7 +632,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "hook".into(),
                     name: file_stem(path),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "Hook-Definitionen aus settings.json".into(),
                     file_count: 1,
                 },
@@ -604,7 +648,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "hookScript".into(),
                     name: path.rsplit('/').next().unwrap_or(path).to_string(),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "Hook-Skript".into(),
                     file_count: 1,
                 },
@@ -617,7 +661,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "pluginMarketplace".into(),
                     name: "Plugin-Marktplatz".into(),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "Als Plugin-Quelle in der CLI registrieren".into(),
                     file_count: 1,
                 },
@@ -628,7 +672,7 @@ fn detect_assets(entries: &[(String, String, u64)]) -> Vec<MarketAsset> {
                 MarketAsset {
                     kind: "pluginMarketplace".into(),
                     name: "Plugin".into(),
-                    path: (*path).clone(),
+                    path: path.clone(),
                     description: "Plugin-Repository als Quelle registrieren".into(),
                     file_count: 1,
                 },
@@ -707,15 +751,15 @@ pub async fn agent_market_inspect(
             }
         }
     };
-    let (entries, truncated) = repo_tree(&full_name, &reference).await?;
-    let assets = detect_assets(&entries);
+    let readme_url = format!("https://api.github.com/repos/{full_name}/readme?ref={reference}");
+    let (tree, readme) = tokio::join!(
+        repo_tree(&full_name, &reference),
+        github_get(&readme_url, token.as_deref()),
+    );
+    let (files, truncated) = tree?;
+    let assets = detect_assets(&files);
 
-    let readme = match github_get(
-        &format!("https://api.github.com/repos/{full_name}/readme?ref={reference}"),
-        token.as_deref(),
-    )
-    .await
-    {
+    let readme = match readme {
         Ok((status, value)) if status < 400 => {
             let encoded = text(&value, "content").replace(['\n', '\r'], "");
             base64::engine::general_purpose::STANDARD
@@ -728,10 +772,7 @@ pub async fn agent_market_inspect(
         _ => String::new(),
     };
 
-    let mcp_suggestion = if entries
-        .iter()
-        .any(|(path, kind, _)| path == "package.json" && kind == "blob")
-    {
+    let mcp_suggestion = if files.iter().any(|path| path == "package.json") {
         match github_raw(&full_name, &reference, "package.json").await {
             Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
                 .ok()
@@ -781,7 +822,10 @@ pub async fn agent_market_inspect(
 struct InstallBudget {
     files: usize,
     bytes: usize,
+    downloads: HashMap<String, Vec<u8>>,
 }
+
+const PARALLEL_DOWNLOADS: usize = 8;
 
 impl InstallBudget {
     fn charge(&mut self, size: usize) -> Result<(), String> {
@@ -832,10 +876,9 @@ async fn install_files(
     if asset.kind == "skill" {
         let (entries, _) = repo_tree(full_name, ref_name).await?;
         let prefix = format!("{}/", asset.path.trim_end_matches('/'));
-        let files: Vec<String> = entries
+        let files: Vec<&String> = entries
             .iter()
-            .filter(|(path, kind, _)| kind == "blob" && path.starts_with(&prefix))
-            .map(|(path, _, _)| path.clone())
+            .filter(|path| path.starts_with(&prefix))
             .collect();
         if files.is_empty() {
             return Err(coded!(MarketSkillFolderEmpty));
@@ -846,16 +889,25 @@ async fn install_files(
         }
         backup_existing(&root, &destination, &asset.name)?;
         let mut written = 0_u32;
-        for file in files {
-            let relative = file.trim_start_matches(&prefix).to_string();
-            let bytes = github_raw(full_name, ref_name, &file).await?;
-            budget.charge(bytes.len())?;
-            let path = destination.join(safe_relative(&relative)?);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        for chunk in files.chunks(PARALLEL_DOWNLOADS) {
+            let missing = chunk
+                .iter()
+                .copied()
+                .filter(|file| !budget.downloads.contains_key(*file));
+            let mut fetched = github_raw_all(full_name, ref_name, missing).await;
+            for file in chunk {
+                let relative = file.trim_start_matches(&prefix).to_string();
+                if let Some(bytes) = fetched.remove(file) {
+                    budget.downloads.insert(file.to_string(), bytes?);
+                }
+                budget.charge(budget.downloads[*file].len())?;
+                let path = destination.join(safe_relative(&relative)?);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::write(&path, &budget.downloads[*file]).map_err(|error| error.to_string())?;
+                written += 1;
             }
-            std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
-            written += 1;
         }
         return Ok((destination.to_string_lossy().into_owned(), written));
     }
@@ -1054,7 +1106,7 @@ pub async fn agent_market_install(
     let reference = safe_ref(&ref_name)?;
     let repo = repo_path(&path);
     let mut results = Vec::new();
-    let mut budget = InstallBudget { files: 0, bytes: 0 };
+    let mut budget = InstallBudget { files: 0, bytes: 0, downloads: HashMap::new() };
 
     for target in &targets {
         let target_label = label_of(&target.cli, &target.scope);
@@ -1187,11 +1239,19 @@ pub async fn agent_market_target_path(
 mod tests {
     use super::*;
 
-    fn tree(paths: &[&str]) -> Vec<(String, String, u64)> {
-        paths
-            .iter()
-            .map(|path| ((*path).to_string(), "blob".to_string(), 10))
-            .collect()
+    fn tree(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_string()).collect()
+    }
+
+    #[test]
+    fn git_tree_reply_keeps_only_named_blobs_and_tolerates_junk() {
+        let (files, truncated) = tree_files(
+            r#"{"sha":"x","tree":[{"path":"src","type":"tree"},{"path":"src/\u00e4.md","type":"blob","size":3},
+            {"path":"vendor","type":"commit"},{"path":"","type":"blob"},{"type":"blob"}],"truncated":true}"#,
+        );
+        assert_eq!(files, ["src/ä.md"]);
+        assert!(truncated);
+        assert_eq!(tree_files("<html>"), (Vec::new(), false));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// Filter before pagination so a branch never depends on the loaded all-refs window.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -59,7 +60,7 @@ fn parse_follow_log(raw: &str) -> Result<Vec<HistoryEntry>, String> {
 
 /// `--follow` cannot skip, so each page re-reads all earlier rows. Windows are cached per repo path
 /// and log arguments, valid while refs, Git configuration and history boundaries are unchanged.
-struct FollowWindow { state: String, max_count: usize, entries: Vec<HistoryEntry> }
+struct FollowWindow { state: FollowState, max_count: usize, entries: Vec<HistoryEntry> }
 
 // shortcut: pages beyond the bounded window use uncached reads; use a streaming cursor if deeper paging is common.
 const FOLLOW_CACHE_SLOTS: usize = 8;
@@ -77,7 +78,9 @@ pub(super) fn release_history_cache(repo: &str) {
     }
 }
 
-fn follow_state(repo: &PathBuf) -> Option<String> {
+type FollowState = [u8; 32];
+
+fn follow_state(repo: &PathBuf) -> Option<FollowState> {
     let refs = run_git(repo, &["show-ref", "--head"]).ok()?;
     let config = run_git(repo, &["config", "--null", "--list"]).ok()?;
     let mut state = format!("{refs}\0{config}");
@@ -91,7 +94,7 @@ fn follow_state(repo: &PathBuf) -> Option<String> {
         };
         state.push_str(&format!("\0{name}:{metadata:?}"));
     }
-    Some(state)
+    Some(Sha256::digest(state).into())
 }
 
 #[cfg(test)]

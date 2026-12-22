@@ -33,6 +33,17 @@ pub(crate) fn http_client_without_redirects() -> Result<reqwest::Client, String>
     shared_client(&SHARED, reqwest::redirect::Policy::none())
 }
 
+pub(crate) async fn read_capped(mut response: reqwest::Response, limit: usize) -> reqwest::Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > limit {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
+}
+
 fn shared_client(shared: &SharedClient, redirects: reqwest::redirect::Policy) -> Result<reqwest::Client, String> {
     let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
     if let Some((created, client)) = shared.as_ref() {
@@ -144,9 +155,9 @@ pub(crate) async fn bitbucket_collect_paginated_values(
         if let Some(error) = crate::provider_rate_limit::body_error(response_status, &body) { return Err(error); }
             return Err(format!("Bitbucket: {}", body.trim()));
         }
-        let root: Value = res.json().await.map_err(|e| format!("Bitbucket: {e}"))?;
-        if let Some(arr) = root["values"].as_array() {
-            out.extend(arr.iter().cloned());
+        let mut root: Value = res.json().await.map_err(|e| format!("Bitbucket: {e}"))?;
+        if let Some(Value::Array(values)) = root.get_mut("values").map(Value::take) {
+            out.extend(values);
         }
         if let Some(n) = root["next"].as_str() {
             if !n.is_empty() {

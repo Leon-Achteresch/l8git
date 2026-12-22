@@ -411,7 +411,7 @@ fn branch_refs(repo: &Path) -> HashMap<String, BranchRef> {
 
 const GIT_WORKERS: usize = 4;
 
-fn map_bounded<T: Sync, R: Send>(items: &[T], task: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn map_bounded<T: Sync, R: Send>(items: &[T], task: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();

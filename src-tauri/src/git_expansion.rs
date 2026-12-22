@@ -3,7 +3,9 @@ use crate::cmd::{cli_command, git_command, local_git_command};
 use crate::git::{
     repo_common_dir, repo_coordination_mutex, repo_mutation_mutex, resolve_git_commit, run_git, WorktreePathGuard,
 };
+use crate::stack::map_bounded;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -271,6 +273,44 @@ fn ensure_confirmed(confirmed: bool) -> Result<(), String> {
 fn pinned(repo: &PathBuf, revision: &str) -> Result<String, String> {
     resolve_git_commit(repo, revision)
 }
+fn pinned_batch(repo: &PathBuf, revisions: &[&str]) -> Option<Vec<String>> {
+    if revisions
+        .iter()
+        .any(|revision| revision.starts_with('-') || revision.chars().any(char::is_control))
+    {
+        return None;
+    }
+    let input: String = revisions
+        .iter()
+        .map(|revision| format!("{revision}^{{commit}}\n"))
+        .collect();
+    let output = git_input(
+        repo,
+        &["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        input.as_bytes(),
+    )
+    .ok()?;
+    let commits = output
+        .lines()
+        .map(|line| {
+            line.strip_suffix(" commit")
+                .filter(|oid| oid.len() >= 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(String::from)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (commits.len() == revisions.len()).then_some(commits)
+}
+fn pinned_all(repo: &PathBuf, revisions: &[&str]) -> Result<Vec<String>, String> {
+    if revisions.len() > 1 {
+        if let Some(commits) = pinned_batch(repo, revisions) {
+            return Ok(commits);
+        }
+    }
+    revisions
+        .iter()
+        .map(|revision| pinned(repo, revision))
+        .collect()
+}
 fn require_head(repo: &PathBuf, expected: &str) -> Result<String, String> {
     let head = pinned(repo, "HEAD")?;
     if head != expected {
@@ -407,11 +447,13 @@ fn execute(
         })
     });
     let mut timed_out = false;
+    let mut pause = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if started.elapsed() < Duration::from_secs(timeout.clamp(1, 300)) => {
-                std::thread::sleep(Duration::from_millis(15))
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(15));
             }
             Ok(None) => {
                 timed_out = true;
@@ -463,7 +505,33 @@ fn success(result: RunResult) -> Result<String, String> {
     }
     Ok(result.stdout)
 }
-fn safe_command(repo: &PathBuf) -> Result<Command, String> {
+fn converts_content(args: &[&str]) -> bool {
+    !matches!(
+        args,
+        ["rev-parse"
+            | "merge-base"
+            | "symbolic-ref"
+            | "update-ref"
+            | "check-ref-format"
+            | "cat-file"
+            | "write-tree"
+            | "commit-tree", ..]
+            | ["worktree", "list", ..]
+    )
+}
+fn safe_command(repo: &PathBuf, args: &[&str]) -> Result<Command, String> {
+    let drivers = if converts_content(args) {
+        disabled_drivers(repo)
+    } else {
+        Vec::new()
+    };
+    safe_command_with(repo, &drivers, args)
+}
+fn safe_command_with(
+    repo: &PathBuf,
+    drivers: &[String],
+    args: &[&str],
+) -> Result<Command, String> {
     let hooks = state_dir(repo, "empty-hooks")?;
     if fs::read_dir(&hooks)
         .map_err(|e| e.to_string())?
@@ -493,9 +561,16 @@ fn safe_command(repo: &PathBuf) -> Result<Command, String> {
         .arg(format!("core.hooksPath={}", hooks.display()))
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_LFS_SKIP_SMUDGE", "1");
+    for driver in drivers {
+        command.arg("-c").arg(driver);
+    }
+    command.args(args);
+    Ok(command)
+}
+fn disabled_drivers(repo: &PathBuf) -> Vec<String> {
     // A preview must not execute smudge filters or user-defined merge drivers.
     // Preserve built-in Git drivers; replace configured external drivers explicitly.
-    let config = run_git(
+    run_git(
         repo,
         &[
             "config",
@@ -504,50 +579,39 @@ fn safe_command(repo: &PathBuf) -> Result<Command, String> {
             "^(filter\\..*\\.(process|smudge|clean|required)|merge\\..*\\.driver)$",
         ],
     )
-    .unwrap_or_default();
-    for key in config.lines() {
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|key| {
         if key.starts_with("filter.") {
-            command.arg("-c").arg(format!(
-                "{key}={}",
-                if key.ends_with(".required") {
-                    "false"
-                } else {
-                    ""
-                }
-            ));
+            let value = if key.ends_with(".required") {
+                "false"
+            } else {
+                ""
+            };
+            Some(format!("{key}={value}"))
         } else if key.starts_with("merge.") && key.ends_with(".driver") {
-            command.arg("-c").arg(format!("{key}=false"));
+            Some(format!("{key}=false"))
+        } else {
+            None
         }
-    }
-    Ok(command)
+    })
+    .collect()
 }
 pub(crate) fn git(repo: &PathBuf, args: &[&str]) -> Result<String, String> {
     let span = crate::cmdlog::start(&repo.to_string_lossy(), args);
-    let result = execute(
-        {
-            let mut command = safe_command(repo)?;
-            command.args(args);
-            command
-        },
-        30,
-        None,
-    )
-    .and_then(success);
+    let result = execute(safe_command(repo, args)?, 30, None).and_then(success);
+    span.finish(result.is_ok());
+    result
+}
+fn git_with(repo: &PathBuf, drivers: &[String], args: &[&str]) -> Result<String, String> {
+    let span = crate::cmdlog::start(&repo.to_string_lossy(), args);
+    let result = execute(safe_command_with(repo, drivers, args)?, 30, None).and_then(success);
     span.finish(result.is_ok());
     result
 }
 pub(crate) fn git_input(repo: &PathBuf, args: &[&str], input: &[u8]) -> Result<String, String> {
     let span = crate::cmdlog::start(&repo.to_string_lossy(), args);
-    let result = execute(
-        {
-            let mut command = safe_command(repo)?;
-            command.args(args);
-            command
-        },
-        30,
-        Some(input.to_vec()),
-    )
-    .and_then(success);
+    let result = execute(safe_command(repo, args)?, 30, Some(input.to_vec())).and_then(success);
     span.finish(result.is_ok());
     result
 }
@@ -722,15 +786,14 @@ fn blame_ignore(repo: &PathBuf, file: &str, revision: &str) -> Result<Value, Str
         .map(text)
         .transpose()?
         .unwrap_or_default();
-    let mut ignored = Vec::new();
-    for line in raw.lines() {
-        let revision = line.split('#').next().unwrap_or("").trim();
-        if !revision.is_empty() {
-            if ignored.len() >= 2000 {
-                return Err("Too many blame ignore revisions".into());
-            }
-            ignored.push(pinned(repo, revision)?);
-        }
+    let revisions: Vec<&str> = raw
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|revision| !revision.is_empty())
+        .collect();
+    let ignored = pinned_all(repo, &revisions[..revisions.len().min(2000)])?;
+    if revisions.len() > 2000 {
+        return Err("Too many blame ignore revisions".into());
     }
     let mut args = vec![
         "--literal-pathspecs",
@@ -864,11 +927,11 @@ fn historical_bytes(repo: &PathBuf, revision: &str, file: &str) -> Result<Option
     let Some(oid) = crate::git::git_file_blob_oid(repo, Some(revision), file)? else {
         return Ok(None);
     };
-    let mut command = safe_command(repo)?;
-    command.args(["cat-file", "blob", &oid]);
-    let result = execute(command, 30, None)?;
-    success(result.clone())?;
-    Ok(Some(result.raw_stdout))
+    let command = safe_command(repo, &["cat-file", "blob", &oid])?;
+    let mut result = execute(command, 30, None)?;
+    let bytes = std::mem::take(&mut result.raw_stdout);
+    success(result)?;
+    Ok(Some(bytes))
 }
 fn restore_preview(
     repo: &PathBuf,
@@ -1020,7 +1083,7 @@ fn restore_apply(repo: &PathBuf, id: &str, fingerprint: &str) -> Result<Value, S
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Snapshot {
+struct Snapshot<C = BTreeMap<String, Option<String>>> {
     id: String,
     label: String,
     created_at: u64,
@@ -1028,9 +1091,9 @@ struct Snapshot {
     index_tree: String,
     branch: Option<String>,
     files: Vec<String>,
-    contents: BTreeMap<String, Option<String>>,
+    contents: C,
 }
-fn snapshot_summary(snapshot: &Snapshot) -> Value {
+fn snapshot_summary<C>(snapshot: &Snapshot<C>) -> Value {
     json!({"id":snapshot.id,"label":snapshot.label,"createdAt":snapshot.created_at,"head":snapshot.head,"indexTree":snapshot.index_tree,"branch":snapshot.branch,"files":snapshot.files})
 }
 fn capture(repo: &PathBuf, label: String, expected_head: &str) -> Result<Value, String> {
@@ -1132,7 +1195,7 @@ fn list_snapshots(repo: &PathBuf) -> Result<Value, String> {
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or("Invalid snapshot filename")?;
-        let snapshot: Snapshot = read_record(repo, "snapshots", id)?;
+        let snapshot: Snapshot<IgnoredAny> = read_record(repo, "snapshots", id)?;
         snapshots.push(snapshot_summary(&snapshot));
         if snapshots.len() > 1000 {
             return Err("Snapshot list exceeds 1000 entries; archive older snapshots".into());
@@ -1325,14 +1388,17 @@ fn housekeeping(repo: &PathBuf) -> Result<Value, String> {
     if entries.len() > 100 {
         return Err("Housekeeping supports at most 100 worktrees per request".into());
     }
-    let mut result = Vec::new();
-    for entry in entries {
+    let scanning = std::sync::Mutex::new(());
+    let result = map_bounded(&entries, |entry| {
         let root = PathBuf::from(&entry.path);
         let status = git(
             &root,
             &["status", "--porcelain=v1", "--untracked-files=all"],
         );
-        let stats = directory_stats(&root);
+        let stats = {
+            let _turn = scanning.lock();
+            directory_stats(&root)
+        };
         let error = status
             .as_ref()
             .err()
@@ -1341,8 +1407,8 @@ fn housekeeping(repo: &PathBuf) -> Result<Value, String> {
         let (size, truncated, last) = stats
             .map(|(s, t, l)| (Some(s), t, l))
             .unwrap_or((None, false, None));
-        result.push(json!({"path":entry.path,"head":pinned(&root,"HEAD").unwrap_or(entry.head),"branch":entry.branch,"isMain":entry.is_main,"locked":entry.is_locked,"prunable":entry.is_prunable,"status":status.ok(),"sizeBytes":size,"sizeTruncated":truncated,"lastModified":last,"error":error}));
-    }
+        json!({"path":entry.path,"head":pinned(&root,"HEAD").unwrap_or_else(|_| entry.head.clone()),"branch":entry.branch,"isMain":entry.is_main,"locked":entry.is_locked,"prunable":entry.is_prunable,"status":status.ok(),"sizeBytes":size,"sizeTruncated":truncated,"lastModified":last,"error":error})
+    });
     Ok(json!({"worktrees":result}))
 }
 fn sparse_status(repo: &PathBuf) -> Result<Value, String> {
@@ -1486,13 +1552,12 @@ impl Drop for IsolatedWorktree {
 }
 fn synthetic_commit(repo: &PathBuf, message: &str, parents: &[String]) -> Result<String, String> {
     let tree = index_tree(repo)?;
-    let mut command = safe_command(repo)?;
+    let mut command = safe_command(repo, &["commit-tree", &tree, "-m", message])?;
     command
         .env("GIT_AUTHOR_NAME", "l8git integration")
         .env("GIT_AUTHOR_EMAIL", "integration@l8git.local")
         .env("GIT_COMMITTER_NAME", "l8git integration")
         .env("GIT_COMMITTER_EMAIL", "integration@l8git.local");
-    command.args(["commit-tree", &tree, "-m", message]);
     for parent in parents {
         command.args(["-p", parent]);
     }
@@ -1587,11 +1652,13 @@ fn overlap(repo: &PathBuf, base: &str, heads: &[String]) -> Result<Value, String
     let base = pinned(repo, base)?;
     let mut branches = Vec::new();
     let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for revision in heads {
+    let drivers = disabled_drivers(repo);
+    let inspected = map_bounded(heads, |revision| -> Result<_, String> {
         let head = pinned(repo, revision)?;
         let ancestor = git(repo, &["merge-base", &base, &head])?;
-        let changed = git(
+        let changed = git_with(
             repo,
+            &drivers,
             &[
                 "diff",
                 "--no-ext-diff",
@@ -1604,6 +1671,10 @@ fn overlap(repo: &PathBuf, base: &str, heads: &[String]) -> Result<Value, String
                 "--",
             ],
         )?;
+        Ok((head, changed))
+    });
+    for (revision, inspected) in heads.iter().zip(inspected) {
+        let (head, changed) = inspected?;
         let changed = changed
             .split('\0')
             .filter(|s| !s.is_empty())
@@ -1636,62 +1707,70 @@ fn worktree_overlap(repo: &PathBuf, base: &str) -> Result<Value, String> {
     let mut worktrees = Vec::new();
     let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut errors = Vec::new();
-    for entry in entries {
-        if entry.is_prunable {
-            continue;
-        }
+    let entries: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| !entry.is_prunable)
+        .collect();
+    let inspected = map_bounded(&entries, |entry| -> Result<Value, String> {
         let root = PathBuf::from(&entry.path);
-        let evidence = (|| -> Result<Value, String> {
-            if repo_common_dir(repo)? != repo_common_dir(&root)? {
-                return Err("Worktree registration no longer matches repository".into());
-            }
-            let head = pinned(&root, "HEAD")?;
-            let ancestor = git(&root, &["merge-base", base, &head])?;
-            let committed = git(
-                &root,
-                &[
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--no-renames",
-                    "--name-only",
-                    "-z",
-                    ancestor.trim(),
-                    &head,
-                    "--",
-                ],
-            )?;
-            let pending = git(
-                &root,
-                &[
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--no-renames",
-                    "--name-only",
-                    "-z",
-                    &head,
-                    "--",
-                ],
-            )?;
-            let untracked = git(&root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-            require_head(&root, &head)?;
-            let pending: BTreeSet<String> = pending
-                .split('\0')
-                .chain(untracked.split('\0'))
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect();
-            let changed: BTreeSet<String> = committed
-                .split('\0')
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .chain(pending.iter().cloned())
-                .collect();
-            Ok(
-                json!({"path":entry.path,"head":head,"branch":entry.branch,"files":changed,"pendingFiles":pending}),
-            )
-        })();
+        if repo_common_dir(repo)? != repo_common_dir(&root)? {
+            return Err("Worktree registration no longer matches repository".into());
+        }
+        let head = pinned(&root, "HEAD")?;
+        let ancestor = git(&root, &["merge-base", base, &head])?;
+        let drivers = disabled_drivers(&root);
+        let committed = git_with(
+            &root,
+            &drivers,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                ancestor.trim(),
+                &head,
+                "--",
+            ],
+        )?;
+        let pending = git_with(
+            &root,
+            &drivers,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                &head,
+                "--",
+            ],
+        )?;
+        let untracked = git_with(
+            &root,
+            &drivers,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+        )?;
+        require_head(&root, &head)?;
+        let pending: BTreeSet<String> = pending
+            .split('\0')
+            .chain(untracked.split('\0'))
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        let changed: BTreeSet<String> = committed
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .chain(pending.iter().cloned())
+            .collect();
+        Ok(
+            json!({"path":entry.path,"head":head,"branch":entry.branch,"files":changed,"pendingFiles":pending}),
+        )
+    });
+    for (entry, evidence) in entries.iter().zip(inspected) {
         match evidence {
             Ok(evidence) => {
                 for file in evidence["files"]
@@ -2288,7 +2367,7 @@ fn execute_request(repo: &PathBuf, request: GitExpansionRequest) -> Result<Value
             snapshot_id,
             branch,
         } => {
-            let snapshot: Snapshot = read_record(repo, "snapshots", &snapshot_id)?;
+            let snapshot: Snapshot<IgnoredAny> = read_record(repo, "snapshots", &snapshot_id)?;
             let coordination = repo_coordination_mutex(repo)?;
             let _guard = coordination.lock().map_err(|e| e.to_string())?;
             create_branch(repo, &branch, &snapshot.head)

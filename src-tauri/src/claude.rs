@@ -916,9 +916,9 @@ fn fork_jsonl_contents(
     up_to_message_uuid: &str,
     new_session_id: &str,
     parent_session_id: &str,
-) -> Result<String, String> {
+) -> Result<Vec<u8>, String> {
     let file = File::open(source).map_err(|error| error.to_string())?;
-    let mut lines_out: Vec<String> = Vec::new();
+    let mut contents = Vec::new();
     let mut found = false;
     for line in BufReader::new(file).lines().map_while(Result::ok) {
         if line.trim().is_empty() {
@@ -928,9 +928,9 @@ fn fork_jsonl_contents(
         if let Some(object) = entry.as_object_mut() {
             object.insert("sessionId".into(), Value::String(new_session_id.to_string()));
         }
-        let uuid = entry.get("uuid").and_then(Value::as_str).map(str::to_string);
-        lines_out.push(serde_json::to_string(&entry).map_err(|error| error.to_string())?);
-        if uuid.as_deref() == Some(up_to_message_uuid) {
+        serde_json::to_writer(&mut contents, &entry).map_err(|error| error.to_string())?;
+        contents.push(b'\n');
+        if entry.get("uuid").and_then(Value::as_str) == Some(up_to_message_uuid) {
             found = true;
             break;
         }
@@ -944,9 +944,8 @@ fn fork_jsonl_contents(
         "forkedAtMessageUuid": up_to_message_uuid,
         "sessionId": new_session_id,
     });
-    lines_out.push(serde_json::to_string(&parent_record).map_err(|error| error.to_string())?);
-    let mut contents = lines_out.join("\n");
-    contents.push('\n');
+    serde_json::to_writer(&mut contents, &parent_record).map_err(|error| error.to_string())?;
+    contents.push(b'\n');
     Ok(contents)
 }
 
@@ -965,7 +964,7 @@ pub async fn claude_fork_session(
             .parent()
             .ok_or_else(|| coded!(ClaudeSessionPathInvalid))?
             .join(format!("{new_session_id}.jsonl"));
-        atomic_write(&target, contents.as_bytes())?;
+        atomic_write(&target, &contents)?;
         Ok(new_session_id)
     })
     .await
@@ -2264,7 +2263,7 @@ mod tests {
         .unwrap();
 
         let contents = fork_jsonl_contents(&source, "b", "new-session-id", "old-session-id").unwrap();
-        let lines: Vec<&str> = contents.lines().collect();
+        let lines: Vec<&str> = std::str::from_utf8(&contents).unwrap().lines().collect();
         assert_eq!(lines.len(), 3);
         let first: Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(first["sessionId"], "new-session-id");
