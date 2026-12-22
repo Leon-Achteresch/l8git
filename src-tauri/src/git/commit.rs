@@ -44,10 +44,15 @@ fn read_commit_identity(repo: &PathBuf) -> Result<CommitIdentity, String> {
     if active_operation(repo, &markers)?.is_some() {
         return Err("__COMMIT_IDENTITY_OPERATION__".into());
     }
+    let (author, committer) = std::thread::scope(|scope| {
+        let author = scope.spawn(|| read_ident(repo, "GIT_AUTHOR_IDENT"));
+        let committer = read_ident(repo, "GIT_COMMITTER_IDENT");
+        (author.join(), committer)
+    });
     Ok(CommitIdentity {
         git_dir,
-        author: read_ident(repo, "GIT_AUTHOR_IDENT")?,
-        committer: read_ident(repo, "GIT_COMMITTER_IDENT")?,
+        author: author.map_err(|_| "author identity thread panicked")??,
+        committer: committer?,
     })
 }
 
@@ -151,33 +156,39 @@ pub struct SigningInfo {
     pub global: SigningScope,
 }
 
-fn config_value(repo: &PathBuf, scope: Option<&str>, key: &str) -> Option<String> {
-    let mut args: Vec<&str> = vec!["config"];
-    if let Some(s) = scope {
-        args.push(s);
-    }
-    args.push("--get");
-    args.push(key);
-    let value = run_git(repo, &args).ok()?;
-    let value = value.trim().to_string();
-    (!value.is_empty()).then_some(value)
-}
+struct ConfigList(HashMap<String, String>);
 
-fn config_bool(repo: &PathBuf, scope: Option<&str>, key: &str) -> Option<bool> {
-    let raw = config_value(repo, scope, key)?;
-    match raw.to_ascii_lowercase().as_str() {
-        "true" | "yes" | "on" | "1" => Some(true),
-        "false" | "no" | "off" | "0" | "" => Some(false),
-        _ => None,
+impl ConfigList {
+    fn read(repo: &PathBuf, scope: &[&str]) -> Self {
+        let listed = run_git(repo, &[&["config", "-z", "--list"], scope].concat()).unwrap_or_default();
+        Self(
+            listed
+                .split_terminator('\0')
+                .map(|entry| entry.split_once('\n').unwrap_or((entry, "")))
+                .map(|(key, value)| (key.to_string(), value.trim().to_string()))
+                .collect(),
+        )
     }
-}
 
-fn signing_scope(repo: &PathBuf, scope: Option<&str>) -> SigningScope {
-    SigningScope {
-        commit_sign: config_bool(repo, scope, "commit.gpgsign"),
-        tag_sign: config_bool(repo, scope, "tag.gpgsign"),
-        format: config_value(repo, scope, "gpg.format"),
-        signing_key: config_value(repo, scope, "user.signingkey"),
+    fn value(&self, key: &str) -> Option<String> {
+        self.0.get(key).filter(|value| !value.is_empty()).cloned()
+    }
+
+    fn flag(&self, key: &str) -> Option<bool> {
+        match self.value(key)?.to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "1" => Some(true),
+            "false" | "no" | "off" | "0" => Some(false),
+            _ => None,
+        }
+    }
+
+    fn signing_scope(&self) -> SigningScope {
+        SigningScope {
+            commit_sign: self.flag("commit.gpgsign"),
+            tag_sign: self.flag("tag.gpgsign"),
+            format: self.value("gpg.format"),
+            signing_key: self.value("user.signingkey"),
+        }
     }
 }
 
@@ -229,18 +240,28 @@ pub fn signing_program(
 pub async fn commit_signing_info(path: String) -> Result<SigningInfo, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let local = signing_scope(&repo, Some("--local"));
-        let global = signing_scope(&repo, Some("--global"));
+        let (local, global, effective) = std::thread::scope(|scope| {
+            let local = scope.spawn(|| ConfigList::read(&repo, &["--local"]).signing_scope());
+            let global = scope.spawn(|| ConfigList::read(&repo, &["--global"]).signing_scope());
+            let effective = ConfigList::read(&repo, &[]);
+            Ok::<_, String>((
+                local.join().map_err(|_| "local config thread panicked")?,
+                global.join().map_err(|_| "global config thread panicked")?,
+                effective,
+            ))
+        })?;
 
-        let commit_sign = config_bool(&repo, None, "commit.gpgsign").unwrap_or(false);
-        let tag_sign = config_bool(&repo, None, "tag.gpgsign").unwrap_or(false);
-        let format = config_value(&repo, None, "gpg.format")
+        let commit_sign = effective.flag("commit.gpgsign").unwrap_or(false);
+        let tag_sign = effective.flag("tag.gpgsign").unwrap_or(false);
+        let format = effective
+            .value("gpg.format")
             .map(|f| f.to_ascii_lowercase())
             .unwrap_or_else(|| "openpgp".to_string());
-        let signing_key = config_value(&repo, None, "user.signingkey");
+        let signing_key = effective.value("user.signingkey");
 
-        let configured_program = config_value(&repo, None, &format!("gpg.{format}.program"))
-            .or_else(|| config_value(&repo, None, "gpg.program"));
+        let configured_program = effective
+            .value(&format!("gpg.{format}.program"))
+            .or_else(|| effective.value("gpg.program"));
         let (program, probe_args, read_version) = signing_program(&format, configured_program);
         let (tool_available, tool_version) = probe_tool(&program, &probe_args, read_version);
 
