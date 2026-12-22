@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::credentials::{https_credential, HttpsCredential};
@@ -137,12 +137,22 @@ pub(crate) async fn bitbucket_collect_paginated_values(
     start_url: &str,
     host: &str,
 ) -> Result<Vec<Value>, String> {
+    bitbucket_collect_pages(client, cred, start_url, host, Some).await
+}
+
+async fn bitbucket_collect_pages<T>(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    start_url: &str,
+    host: &str,
+    keep: impl Fn(Value) -> Option<T>,
+) -> Result<Vec<T>, String> {
     const MAX_PAGES: usize = 500;
     let expected_host = reqwest::Url::parse(start_url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
         .ok_or_else(|| coded!(BitbucketInvalidApiUrl))?;
-    let mut out: Vec<Value> = Vec::new();
+    let mut out = Vec::new();
     let mut next: Option<String> = Some(start_url.to_string());
     let mut pages = 0usize;
     while let Some(url) = next.take() {
@@ -169,7 +179,7 @@ pub(crate) async fn bitbucket_collect_paginated_values(
         }
         let mut root: Value = res.json().await.map_err(|e| format!("Bitbucket: {e}"))?;
         if let Some(Value::Array(values)) = root.get_mut("values").map(Value::take) {
-            out.extend(values);
+            out.extend(values.into_iter().filter_map(&keep));
         }
         if let Some(n) = root["next"].as_str() {
             if !n.is_empty() {
@@ -219,62 +229,113 @@ fn bitbucket_remote_repo_from_value(v: &Value) -> Option<RemoteRepo> {
     })
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct GithubRepoRow {
+    name: Value,
+    full_name: Value,
+    clone_url: Value,
+    description: Value,
+    private: Value,
+    default_branch: Value,
+}
+
+struct GithubRepoPage {
+    repos: Vec<RemoteRepo>,
+    more: bool,
+    last: u32,
+}
+
+fn last_page(links: &str) -> Option<u32> {
+    let link = links.split(',').find(|link| link.contains("rel=\"last\""))?;
+    let url = link.split_once('<')?.1.split_once('>')?.0;
+    let url = reqwest::Url::parse(url).ok()?;
+    let page = url.query_pairs().find(|(name, _)| name == "page")?.1.parse();
+    page.ok()
+}
+
+async fn github_page(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    host: &str,
+    page: u32,
+) -> Result<GithubRepoPage, String> {
+    let url = format!(
+        "{}/user/repos?per_page=100&limit=100&sort=updated&page={page}",
+        github_api_base(host)
+    );
+    let res = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "l8git")
+        .header("Authorization", format!("Bearer {}", cred.password))
+        .send()
+        .await
+        .map_err(|e| format!("GitHub: {e}"))?;
+    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(coded!(ProviderSignInRequired, provider = "GitHub", host = host));
+    }
+    if !res.status().is_success() {
+        if let Some(error) = crate::provider_rate_limit::response_error(&res) { return Err(error); }
+        let response_status = res.status();
+        let body = res.text().await.unwrap_or_default();
+        if let Some(error) = crate::provider_rate_limit::body_error(response_status, &body) { return Err(error); }
+        return Err(format!("GitHub: {}", body.trim()));
+    }
+    let linked = crate::pr::has_next_page(&res);
+    let last = res
+        .headers()
+        .get(reqwest::header::LINK)
+        .and_then(|links| last_page(links.to_str().ok()?))
+        .unwrap_or(page);
+    let rows: Vec<GithubRepoRow> = res.json().await.map_err(|e| format!("GitHub: {e}"))?;
+    let more = linked || rows.len() >= 100;
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    let repos = rows
+        .iter()
+        .filter_map(|row| {
+            Some(RemoteRepo {
+                clone_url: text(&row.clone_url).filter(|url| !url.is_empty())?,
+                name: text(&row.name).unwrap_or_default(),
+                full_name: text(&row.full_name).unwrap_or_default(),
+                description: text(&row.description),
+                private: row.private.as_bool().unwrap_or(false),
+                default_branch: text(&row.default_branch),
+            })
+        })
+        .collect();
+    Ok(GithubRepoPage { repos, more, last })
+}
+
 async fn github_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
     let cred = https_credential(host).await?;
     let client = http_client()?;
-    let mut out: Vec<RemoteRepo> = Vec::new();
     // Paginate: GitHub returns max 100 per page; large GHE installations can
     // have thousands of repos. We fetch up to 20 pages (2 000 repos) which
     // covers virtually all real-world cases.
     const MAX_PAGES: u32 = 20;
-    for page in 1..=MAX_PAGES {
-        let url = format!(
-            "{}/user/repos?per_page=100&limit=100&sort=updated&page={page}",
-            github_api_base(host)
-        );
-        let res = client
-            .get(&url)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "l8git")
-            .header("Authorization", format!("Bearer {}", cred.password))
-            .send()
-            .await
-            .map_err(|e| format!("GitHub: {e}"))?;
-        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(coded!(ProviderSignInRequired, provider = "GitHub", host = host));
-        }
-        if !res.status().is_success() {
-        if let Some(error) = crate::provider_rate_limit::response_error(&res) { return Err(error); }
-            let response_status = res.status();
-        let body = res.text().await.unwrap_or_default();
-        if let Some(error) = crate::provider_rate_limit::body_error(response_status, &body) { return Err(error); }
-            return Err(format!("GitHub: {}", body.trim()));
-        }
-        let linked = crate::pr::has_next_page(&res);
-        let arr: Vec<serde_json::Value> =
-            res.json().await.map_err(|e| format!("GitHub: {e}"))?;
-        let page_len = arr.len();
-        for v in arr {
-            let name = v["name"].as_str().unwrap_or("").to_string();
-            let full_name = v["full_name"].as_str().unwrap_or("").to_string();
-            let clone_url = v["clone_url"].as_str().unwrap_or("").to_string();
-            if clone_url.is_empty() {
-                continue;
+    let fetch = |page| github_page(&client, &cred, host, page);
+    let first = fetch(1).await?;
+    let last = first.last.min(MAX_PAGES);
+    let mut out = first.repos;
+    let mut more = first.more;
+    let mut next = 2;
+    while more && next <= MAX_PAGES {
+        let ahead = |page| async move {
+            match page <= last {
+                true => Some(fetch(page).await),
+                false => None,
             }
-            let description = v["description"].as_str().map(|s| s.to_string());
-            let private = v["private"].as_bool().unwrap_or(false);
-            let default_branch = v["default_branch"].as_str().map(|s| s.to_string());
-            out.push(RemoteRepo {
-                name,
-                full_name,
-                clone_url,
-                description,
-                private,
-                default_branch,
-            });
-        }
-        if !linked && page_len < 100 {
-            break;
+        };
+        let (a, b, c) = tokio::join!(fetch(next), ahead(next + 1), ahead(next + 2));
+        for page in [Some(a), b, c].into_iter().flatten() {
+            if !more {
+                break;
+            }
+            let page = page?;
+            out.extend(page.repos);
+            more = page.more;
+            next += 1;
         }
     }
     Ok(out)
@@ -352,17 +413,25 @@ async fn bitbucket_list(host: &str) -> Result<Vec<RemoteRepo>, String> {
     }
     workspace_slugs.sort();
     workspace_slugs.dedup();
-    let mut out: Vec<RemoteRepo> = Vec::new();
-    for ws in workspace_slugs {
-        let repos_start = format!(
-            "https://api.bitbucket.org/2.0/repositories/{ws}?pagelen=100"
-        );
-        let repo_values =
-            bitbucket_collect_paginated_values(&client, &cred, &repos_start, host).await?;
-        for v in repo_values {
-            if let Some(repo) = bitbucket_remote_repo_from_value(&v) {
-                out.push(repo);
+    let list = |workspace: Option<&String>| {
+        let url = workspace
+            .map(|slug| format!("https://api.bitbucket.org/2.0/repositories/{slug}?pagelen=100"));
+        let (client, cred) = (&client, &cred);
+        async move {
+            match url {
+                Some(url) => {
+                    let keep = |row: Value| bitbucket_remote_repo_from_value(&row);
+                    bitbucket_collect_pages(client, cred, &url, host, keep).await
+                }
+                None => Ok(Vec::new()),
             }
+        }
+    };
+    let mut out: Vec<RemoteRepo> = Vec::new();
+    for group in workspace_slugs.chunks(3) {
+        let (a, b, c) = tokio::join!(list(group.first()), list(group.get(1)), list(group.get(2)));
+        for repos in [a, b, c] {
+            out.extend(repos?);
         }
     }
     out.sort_by(|a, b| a.full_name.cmp(&b.full_name));
@@ -655,5 +724,19 @@ pub async fn list_remote_repos(host: String) -> Result<Vec<RemoteRepo>, String> 
             Ok(repos) => Ok(repos),
             Err(_) => gitlab_list(h).await,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_page;
+
+    #[test]
+    fn last_page_comes_from_the_link_header() {
+        let next = "<https://api.github.com/user/repos?per_page=100&page=2>; rel=\"next\"";
+        let last = "<https://api.github.com/user/repos?per_page=100&page=7>; rel=\"last\"";
+        assert_eq!(last_page(&format!("{next}, {last}")), Some(7));
+        assert_eq!(last_page(next), None);
+        assert_eq!(last_page(""), None);
     }
 }
