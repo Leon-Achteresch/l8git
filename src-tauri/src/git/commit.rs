@@ -29,26 +29,20 @@ fn read_ident(repo: &PathBuf, var: &str) -> Result<CommitIdent, String> {
 }
 
 fn read_commit_identity(repo: &PathBuf) -> Result<CommitIdentity, String> {
-    let raw = run_git(repo, &["rev-parse", "--absolute-git-dir"])?;
-    let git_dir = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw))
+    let git_dir = private_git_dir(repo)?
         .canonicalize()
         .map_err(|err| err.to_string())?;
     // These operations can supply an author independently of git var.
-    for marker in [
+    let markers = [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
         "rebase-merge",
         "rebase-apply",
         "sequencer",
-    ] {
-        if git_dir
-            .join(marker)
-            .try_exists()
-            .map_err(|err| err.to_string())?
-        {
-            return Err("__COMMIT_IDENTITY_OPERATION__".into());
-        }
+    ];
+    if active_operation(repo, &markers)?.is_some() {
+        return Err("__COMMIT_IDENTITY_OPERATION__".into());
     }
     Ok(CommitIdentity {
         git_dir,

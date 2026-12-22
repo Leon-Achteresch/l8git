@@ -1,7 +1,7 @@
 //! Pinned history inspection and isolated Git workflow experiments.
 use crate::cmd::{cli_command, git_command, local_git_command};
 use crate::git::{
-    repo_coordination_mutex, repo_mutation_mutex, resolve_git_commit, run_git, WorktreePathGuard,
+    repo_common_dir, repo_coordination_mutex, repo_mutation_mutex, resolve_git_commit, run_git, WorktreePathGuard,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::{Deserialize, Serialize};
@@ -278,17 +278,8 @@ fn require_head(repo: &PathBuf, expected: &str) -> Result<String, String> {
     }
     Ok(head)
 }
-fn common_dir(repo: &PathBuf) -> Result<PathBuf, String> {
-    let raw = run_git(
-        repo,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    PathBuf::from(raw.trim_end_matches(['\r', '\n']))
-        .canonicalize()
-        .map_err(|e| e.to_string())
-}
 fn state_dir(repo: &PathBuf, area: &str) -> Result<PathBuf, String> {
-    let root = common_dir(repo)?;
+    let root = repo_common_dir(repo)?;
     let state = root.join("l8git-expansion");
     for dir in [&state, &state.join(area)] {
         if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -793,7 +784,7 @@ fn rerere_status(repo: &PathBuf) -> Result<Value, String> {
     let autoupdate = config_bool(repo, "rerere.autoupdate")?;
     // Even Git's read-only rerere subcommands initialize a missing rr-cache
     // when enabled. Inspect existing data only, including when disabled.
-    let cache = crate::git::repo_common_dir(repo)?.join("rr-cache");
+    let cache = repo_common_dir(repo)?.join("rr-cache");
     let inspect = |verb| match fs::metadata(&cache) {
         Ok(metadata) if metadata.is_dir() => rerere_read(
             repo,
@@ -1218,7 +1209,7 @@ fn registered_target(repo: &PathBuf, target: &str) -> Result<PathBuf, String> {
     if !entries
         .iter()
         .any(|entry| PathBuf::from(&entry.path).canonicalize().ok().as_ref() == Some(&target))
-        || common_dir(repo)? != common_dir(&target)?
+        || repo_common_dir(repo)? != repo_common_dir(&target)?
     {
         return Err("Target must be a registered worktree of this repository".into());
     }
@@ -1651,7 +1642,7 @@ fn worktree_overlap(repo: &PathBuf, base: &str) -> Result<Value, String> {
         }
         let root = PathBuf::from(&entry.path);
         let evidence = (|| -> Result<Value, String> {
-            if common_dir(repo)? != common_dir(&root)? {
+            if repo_common_dir(repo)? != repo_common_dir(&root)? {
                 return Err("Worktree registration no longer matches repository".into());
             }
             let head = pinned(&root, "HEAD")?;
@@ -1819,8 +1810,8 @@ fn bisect_test(
     ensure_confirmed(confirmed)?;
     validate_spec(command)?;
     let head = require_head(repo, expected)?;
-    let log_path = git(repo, &["rev-parse", "--git-path", "BISECT_LOG"])?;
-    if !repo.join(log_path.trim_end_matches(['\r', '\n'])).is_file() {
+    let log_path = crate::git::private_git_dir(repo)?.join("BISECT_LOG");
+    if !log_path.is_file() {
         return Err("No active bisect session".into());
     }
     let worktree = IsolatedWorktree::create(repo, &head)?;
@@ -1842,7 +1833,7 @@ fn bisect_test(
             let mutex = repo_mutation_mutex(repo)?;
             let _guard = mutex.lock().map_err(|e| e.to_string())?;
             require_head(repo, &head)?;
-            if !repo.join(log_path.trim_end_matches(['\r', '\n'])).is_file() {
+            if !log_path.is_file() {
                 return Err("Bisect session ended during the test".into());
             }
             git(repo, &["bisect", verdict])?;

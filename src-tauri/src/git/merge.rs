@@ -233,17 +233,7 @@ pub async fn git_cherry_pick_abort(path: String) -> Result<String, String> {
 pub async fn cherry_pick_state(path: String) -> Result<CherryPickState, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let head_path_raw = run_git(&repo, &["rev-parse", "--git-path", "CHERRY_PICK_HEAD"])?;
-        let head_path = head_path_raw.strip_suffix('\n').unwrap_or(&head_path_raw);
-        let abs_head = if std::path::Path::new(head_path).is_absolute() {
-            PathBuf::from(head_path)
-        } else {
-            repo.join(head_path)
-        };
-        let head = std::fs::read_to_string(&abs_head)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let head = operation_head(&repo, "CHERRY_PICK_HEAD")?;
         let in_progress = head.is_some();
         let conflicted_paths = if in_progress {
             repo_conflicted_paths(&repo)?
@@ -270,17 +260,7 @@ pub struct MergeState {
 pub async fn merge_state(path: String) -> Result<MergeState, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let head_path_raw = run_git(&repo, &["rev-parse", "--git-path", "MERGE_HEAD"])?;
-        let head_path = head_path_raw.strip_suffix('\n').unwrap_or(&head_path_raw);
-        let abs_head = if std::path::Path::new(head_path).is_absolute() {
-            PathBuf::from(head_path)
-        } else {
-            repo.join(head_path)
-        };
-        let merge_head = std::fs::read_to_string(&abs_head)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let merge_head = operation_head(&repo, "MERGE_HEAD")?;
         let in_progress = merge_head.is_some();
         let conflicted_paths = if in_progress {
             repo_conflicted_paths(&repo)?
@@ -415,11 +395,16 @@ pub async fn git_get_conflict_versions(
 
         let current = std::fs::read_to_string(absolute).unwrap_or_default();
 
-        Ok(ConflictVersions {
-            base: stage("1"),
-            ours: stage("2"),
-            theirs: stage("3"),
-            current,
+        std::thread::scope(|scope| {
+            let base = scope.spawn(|| stage("1"));
+            let ours = scope.spawn(|| stage("2"));
+            let theirs = stage("3");
+            Ok(ConflictVersions {
+                base: base.join().map_err(|_| "conflict base thread panicked")?,
+                ours: ours.join().map_err(|_| "conflict ours thread panicked")?,
+                theirs,
+                current,
+            })
         })
     })
     .await

@@ -23,7 +23,7 @@ impl Action {
         }
     }
 
-    fn arguments(self, check: bool) -> Vec<&'static str> {
+    fn arguments(self) -> Vec<&'static str> {
         let mut arguments = Vec::new();
         // On Unix, core.filemode=false otherwise makes Git replace a live
         // executable file with the index's nonexecutable mode during discard.
@@ -37,9 +37,6 @@ impl Action {
         }
         if matches!(self, Self::Unstage) {
             arguments.push("--reverse");
-        }
-        if check {
-            arguments.push("--check");
         }
         arguments
     }
@@ -187,7 +184,7 @@ pub(super) fn validate_text_batch(patches: &[String], file: &str) -> Result<Stri
     Ok(patches.concat())
 }
 
-pub(super) fn git_input(
+pub(crate) fn git_input(
     repo: &PathBuf,
     arguments: &[&str],
     input: &str,
@@ -267,7 +264,7 @@ fn apply_reviewed_hunks(
     let guard = WorktreePathGuard::new(repo)?;
     guard.path(file)?;
     if expected_fingerprint.is_empty()
-        || file_snapshot::fingerprint(repo, file)? != expected_fingerprint
+        || file_snapshot::guarded_fingerprint(&guard, repo, file)? != expected_fingerprint
     {
         return Err(format!("__FILE_CHANGED__|{file}"));
     }
@@ -302,13 +299,12 @@ fn apply_reviewed_hunks(
     ] {
         validate_numstat(&git_input(repo, arguments, &patch)?, file)?;
     }
-    git_input(repo, &action.arguments(true), &patch)?;
-    if file_snapshot::fingerprint(repo, file)? != expected_fingerprint {
+    if file_snapshot::guarded_fingerprint(&guard, repo, file)? != expected_fingerprint {
         return Err(format!("__FILE_CHANGED__|{file}"));
     }
     // Without --reject/--3way, Git validates the complete input before writing.
     // One invocation also holds one index lock for the entire index update.
-    git_input(repo, &action.arguments(false), &patch)?;
+    git_input(repo, &action.arguments(), &patch)?;
     Ok(())
 }
 

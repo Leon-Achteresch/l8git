@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::cmd::git_command;
-use crate::git::run_git;
+use crate::git::{decode_git_text, git_input, run_git};
 
 const HELPER_DIR: &str = "l8git-rebase";
 const NOOP_EDITOR: &str = ":";
@@ -138,13 +139,7 @@ fn map_error(message: String) -> String {
 }
 
 fn absolute_git_dir(repo: &Path) -> Result<PathBuf, String> {
-    let raw = run_git(&repo.to_path_buf(), &["rev-parse", "--absolute-git-dir"])
-        .map_err(|e| map_error(e))?;
-    let value = raw.strip_suffix('\n').unwrap_or(&raw);
-    if value.is_empty() {
-        return Err("Not a git repository.".into());
-    }
-    Ok(PathBuf::from(value))
+    crate::git::private_git_dir(repo).map_err(map_error)
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {
@@ -172,12 +167,6 @@ fn commit_subject(repo: &Path, rev: &str) -> String {
         .unwrap_or_default()
 }
 
-fn commit_message(repo: &Path, rev: &str) -> String {
-    run_git(&repo.to_path_buf(), &["log", "-1", "--format=%B", rev])
-        .map(|s| s.trim_end().to_string())
-        .unwrap_or_default()
-}
-
 fn resolve_commit(repo: &Path, rev: &str) -> Option<String> {
     if rev.is_empty() || rev.starts_with('-') || rev.chars().any(char::is_control) {
         return None;
@@ -189,6 +178,74 @@ fn resolve_commit(repo: &Path, rev: &str) -> Option<String> {
     .ok()
     .map(|s| s.trim().to_string())
     .filter(|s| !s.is_empty())
+}
+
+struct CommitLabel {
+    short_hash: String,
+    subject: String,
+}
+
+type CommitLabels = HashMap<String, CommitLabel>;
+
+fn label_commits<'a>(repo: &Path, revs: impl Iterator<Item = &'a str>) -> CommitLabels {
+    let mut input = String::new();
+    for rev in revs {
+        if matches!(rev.len(), 40 | 64) && rev.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            input.push_str(rev);
+            input.push('\n');
+        }
+    }
+    if input.is_empty() {
+        return CommitLabels::new();
+    }
+    let args = [
+        "log",
+        "--no-walk=unsorted",
+        "--ignore-missing",
+        "--stdin",
+        "--no-show-signature",
+        "--format=%H%x1f%h%x1f%s",
+    ];
+    let log = git_input(&repo.to_path_buf(), &args, &input).unwrap_or_default();
+    decode_git_text(log)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\x1f');
+            let hash = fields.next()?.to_string();
+            Some((
+                hash,
+                CommitLabel {
+                    short_hash: fields.next()?.to_string(),
+                    subject: fields.next()?.trim().to_string(),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn todo_revs(todo: &str) -> impl Iterator<Item = &str> {
+    todo.lines().filter_map(|line| line.split_whitespace().nth(1))
+}
+
+fn labelled_short_hash(repo: &Path, labels: &CommitLabels, rev: &str) -> String {
+    labels
+        .get(rev)
+        .map(|label| label.short_hash.clone())
+        .unwrap_or_else(|| short_hash(repo, rev))
+}
+
+fn labelled_subject(repo: &Path, labels: &CommitLabels, rev: &str) -> String {
+    labels
+        .get(rev)
+        .map(|label| label.subject.clone())
+        .unwrap_or_else(|| commit_subject(repo, rev))
+}
+
+fn labelled_commit(repo: &Path, labels: &CommitLabels, rev: &str) -> Option<String> {
+    if labels.contains_key(rev) {
+        return Some(rev.to_string());
+    }
+    resolve_commit(repo, rev)
 }
 
 fn is_commit_action(action: &str) -> bool {
@@ -210,10 +267,7 @@ fn normalize_action(action: &str) -> Option<&'static str> {
     }
 }
 
-fn parse_todo_file(repo: &Path, path: &Path) -> Vec<RebaseTodoLine> {
-    let Ok(content) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
+fn parse_todo(repo: &Path, labels: &CommitLabels, content: &str) -> Vec<RebaseTodoLine> {
     let mut lines = Vec::new();
     for raw in content.lines() {
         let line = raw.trim();
@@ -247,12 +301,12 @@ fn parse_todo_file(repo: &Path, path: &Path) -> Vec<RebaseTodoLine> {
             .trim_start_matches('#')
             .trim()
             .to_string();
-        let full = resolve_commit(repo, &hash).unwrap_or_else(|| hash.clone());
+        let full = labelled_commit(repo, labels, &hash).unwrap_or_else(|| hash.clone());
         lines.push(RebaseTodoLine {
             action: normalize_action(action).unwrap_or("pick").to_string(),
-            short_hash: short_hash(repo, &full),
+            short_hash: labelled_short_hash(repo, labels, &full),
             subject: if subject.is_empty() {
-                commit_subject(repo, &full)
+                labelled_subject(repo, labels, &full)
             } else {
                 subject
             },
@@ -293,11 +347,11 @@ fn empty_status() -> RebaseStatus {
     }
 }
 
-fn stopped_info(repo: &Path, rev: &str) -> Option<RebaseStopped> {
-    let full = resolve_commit(repo, rev)?;
+fn stopped_info(repo: &Path, labels: &CommitLabels, rev: &str) -> Option<RebaseStopped> {
+    let full = labelled_commit(repo, labels, rev)?;
     Some(RebaseStopped {
-        short_hash: short_hash(repo, &full),
-        subject: commit_subject(repo, &full),
+        short_hash: labelled_short_hash(repo, labels, &full),
+        subject: labelled_subject(repo, labels, &full),
         hash: full,
     })
 }
@@ -314,14 +368,19 @@ fn build_status(repo: &Path) -> Result<RebaseStatus, String> {
         let head_name = read_trimmed(&dir.join("head-name"))
             .map(|s| s.trim_start_matches("refs/heads/").to_string());
         let onto = read_trimmed(&dir.join("onto"));
-        let onto_short = onto.as_ref().map(|o| short_hash(repo, o));
         let done = last_done_entry(&dir.join("done"));
         let current_action = done.as_ref().map(|(a, _)| {
             normalize_action(a).map(|s| s.to_string()).unwrap_or_else(|| a.clone())
         });
         let stopped_rev = read_trimmed(&dir.join("stopped-sha"))
             .or_else(|| done.and_then(|(_, h)| if h.is_empty() { None } else { Some(h) }));
-        let stopped = stopped_rev.and_then(|rev| stopped_info(repo, &rev));
+        let todo = fs::read_to_string(dir.join("git-rebase-todo")).unwrap_or_default();
+        let labels = label_commits(
+            repo,
+            todo_revs(&todo).chain(onto.as_deref()).chain(stopped_rev.as_deref()),
+        );
+        let onto_short = onto.as_ref().map(|o| labelled_short_hash(repo, &labels, o));
+        let stopped = stopped_rev.and_then(|rev| stopped_info(repo, &labels, &rev));
 
         return Ok(RebaseStatus {
             in_progress: true,
@@ -334,7 +393,7 @@ fn build_status(repo: &Path) -> Result<RebaseStatus, String> {
             current_action,
             stopped,
             conflicted_paths: crate::git::repo_conflicted_paths(&repo.to_path_buf())?,
-            todo: parse_todo_file(repo, &dir.join("git-rebase-todo")),
+            todo: parse_todo(repo, &labels, &todo),
         });
     }
 
@@ -344,9 +403,10 @@ fn build_status(repo: &Path) -> Result<RebaseStatus, String> {
         let head_name = read_trimmed(&dir.join("head-name"))
             .map(|s| s.trim_start_matches("refs/heads/").to_string());
         let onto = read_trimmed(&dir.join("onto"));
-        let onto_short = onto.as_ref().map(|o| short_hash(repo, o));
-        let stopped = read_trimmed(&dir.join("original-commit"))
-            .and_then(|rev| stopped_info(repo, &rev));
+        let stopped_rev = read_trimmed(&dir.join("original-commit"));
+        let labels = label_commits(repo, onto.as_deref().into_iter().chain(stopped_rev.as_deref()));
+        let onto_short = onto.as_ref().map(|o| labelled_short_hash(repo, &labels, o));
+        let stopped = stopped_rev.and_then(|rev| stopped_info(repo, &labels, &rev));
 
         return Ok(RebaseStatus {
             in_progress: true,
@@ -745,9 +805,9 @@ pub async fn rebase_interactive(
             return Err("The todo list must not be empty.".into());
         }
 
-        let allowed: Vec<String> = preview_commits(&repo, &base_hash)?
+        let allowed: HashMap<String, RebaseCommit> = preview_commits(&repo, &base_hash)?
             .into_iter()
-            .map(|c| c.hash)
+            .map(|commit| (commit.hash.clone(), commit))
             .collect();
         if allowed.is_empty() {
             return Err("There are no commits between the base commit and HEAD.".into());
@@ -760,15 +820,18 @@ pub async fn rebase_interactive(
                 return Err(format!("Unknown rebase action: {}", item.action.trim()));
             };
             let raw_hash = item.hash.trim();
-            let Some(hash) = resolve_commit(&repo, raw_hash) else {
-                return Err(format!("Unknown commit: {raw_hash}"));
+            let hash = if allowed.contains_key(raw_hash) {
+                raw_hash.to_string()
+            } else {
+                resolve_commit(&repo, raw_hash)
+                    .ok_or_else(|| format!("Unknown commit: {raw_hash}"))?
             };
-            if !allowed.contains(&hash) {
+            let Some(commit) = allowed.get(&hash) else {
                 return Err(format!(
                     "Commit {} is not part of the rebase range.",
                     short_hash(&repo, &hash)
                 ));
-            }
+            };
             if seen.contains(&hash) {
                 return Err(format!(
                     "Commit {} appears more than once in the todo list.",
@@ -778,8 +841,8 @@ pub async fn rebase_interactive(
             seen.push(hash.clone());
             resolved.push(ResolvedItem {
                 action: action.to_string(),
-                subject: commit_subject(&repo, &hash),
-                message: commit_message(&repo, &hash),
+                subject: commit.subject.trim().to_string(),
+                message: commit.message.trim_end().to_string(),
                 new_message: item
                     .new_message
                     .as_ref()
@@ -1548,6 +1611,45 @@ mod tests {
             "{win}"
         );
         assert!(win.ends_with("exit /b 0\n"), "{win}");
+    }
+
+    #[test]
+    fn a_batched_todo_reads_like_one_lookup_per_line() {
+        let (repo, hashes) = linear_repo();
+        let missing = "1234567890".repeat(4);
+        let blob = repo.git(&["rev-parse", "HEAD:f1.txt"]);
+        let todo = format!(
+            "# comment\npick {}\nexec make test && echo done\nlabel onto\nreword {} own subject\n\
+             merge -C {} topic # Merge topic\nfixup {}\nedit {missing}\nsquash main~1\n\
+             drop {blob} # not a commit\npick {}\nbreak\npick {}\npick\n",
+            hashes[4],
+            hashes[1],
+            hashes[2],
+            &hashes[0][..8],
+            hashes[3].to_uppercase(),
+            hashes[4],
+        );
+        let labels = label_commits(&repo.path, todo_revs(&todo));
+        assert_eq!(labels.len(), 3);
+        let shape = |labels: &CommitLabels| -> Vec<_> {
+            parse_todo(&repo.path, labels, &todo)
+                .into_iter()
+                .map(|line| (line.action, line.hash, line.short_hash, line.subject))
+                .collect()
+        };
+        let batched = shape(&labels);
+        assert_eq!(batched, shape(&CommitLabels::new()));
+        let actions: Vec<_> = batched.iter().map(|line| line.0.as_str()).collect();
+        assert_eq!(
+            actions,
+            [
+                "pick", "exec", "label", "reword", "merge", "fixup", "edit", "squash", "drop",
+                "pick", "break", "pick", "pick"
+            ]
+        );
+        assert_eq!((batched[0].1.as_str(), batched[0].3.as_str()), (hashes[4].as_str(), "c5"));
+        assert_eq!(batched[3].3, "own subject");
+        assert_eq!(batched[6].1, missing);
     }
 
     #[test]
