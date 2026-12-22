@@ -1075,12 +1075,67 @@ fn snapshot_list_reads_summaries_without_contents() {
     let fixture = Fixture::new();
     let head = pinned(&fixture.root, "HEAD").unwrap();
     fixture.write("new.bin", &"x".repeat(100_000));
-    let captured = capture(&fixture.root, "work".into(), &head).unwrap();
+    let label = r#"work,"contents":{},"files":[]"#;
+    let captured = capture(&fixture.root, label.into(), &head).unwrap();
     let listed = list_snapshots(&fixture.root).unwrap();
     assert_eq!(listed["snapshots"], json!([captured]));
     let path = record_path(&fixture.root, "snapshots", captured["id"].as_str().unwrap()).unwrap();
     let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    fs::write(&path, record.to_string()).unwrap();
+    assert_eq!(list_snapshots(&fixture.root).unwrap(), listed);
     record.as_object_mut().unwrap().remove("contents");
     fs::write(&path, record.to_string()).unwrap();
     assert!(list_snapshots(&fixture.root).unwrap_err().contains("contents"));
+}
+
+#[test]
+fn rehearsals_without_files_match_a_full_checkout() {
+    let fixture = Fixture::new();
+    fixture.write(".gitattributes", "*.log merge=union\n");
+    fixture.write("deep/dir/.gitattributes", "*.txt merge=union\nours.md merge=binary\n");
+    for file in ["deep/dir/list.txt", "deep/dir/ours.md", "deep/plain.txt", "deep/run.log", "top.txt"] {
+        fixture.write(file, "1\n2\n3\n4\n5\n");
+    }
+    let base = fixture.commit("base");
+    let side = |name: &str, edits: &[(&str, &str)]| {
+        git(&fixture.root, &["checkout", "-q", "-B", name, &base]).unwrap();
+        for (file, text) in edits {
+            fixture.write(file, text);
+        }
+        fixture.commit(name)
+    };
+    let end = |line: &str| format!("1\n2\n3\n4\n{line}\n");
+    let left = side("left", &[("deep/dir/list.txt", &end("left")), ("deep/run.log", &end("left")), ("deep/new/a.txt", "a\n")]);
+    let right = side("right", &[("deep/dir/list.txt", &end("right")), ("deep/run.log", &end("right")), ("top.txt", "0\n1\n2\n3\n4\n5\n")]);
+    let plain = side("plain", &[("deep/plain.txt", &end("plain")), ("deep/dir/ours.md", &end("plain"))]);
+    let clash = side("clash", &[("deep/plain.txt", &end("clash")), ("deep/dir/ours.md", "0\n1\n2\n3\n4\n5\n")]);
+    git(&fixture.root, &["checkout", "-q", "-B", "moved", &base]).unwrap();
+    git(&fixture.root, &["mv", "deep/plain.txt", "moved.txt"]).unwrap();
+    let moved = fixture.commit("moved");
+    git(&fixture.root, &["checkout", "-q", "main"]).unwrap();
+
+    let command = CommandSpec { program: "git".into(), args: vec!["--version".into()], timeout_seconds: 30 };
+    let step = |kind: &str, commit: &String| PlanStep { kind: kind.into(), commit: commit.clone() };
+    for (steps, succeeds) in [
+        (vec![step("merge", &left), step("merge", &right), step("revert", &left)], true),
+        (vec![step("cherry_pick", &left), step("cherry_pick", &right), step("merge", &plain)], true),
+        (vec![step("merge", &moved), step("cherry_pick", &plain)], true),
+        (vec![step("merge", &plain), step("merge", &clash)], false),
+        (vec![step("merge", &left), step("merge", &left)], true),
+    ] {
+        let mut results = [None, Some(&command)].map(|command| {
+            let mut result = rehearse(&fixture.root, &base, &steps, command).unwrap();
+            let head = result["resultHead"].as_str().unwrap().to_string();
+            result["resultHead"] = json!(git(&fixture.root, &["rev-parse", &format!("{head}^{{tree}}")]).unwrap());
+            result["run"] = Value::Null;
+            for step in result["steps"].as_array_mut().unwrap() {
+                let output = step["output"].as_str().unwrap().replace(&head, "");
+                step["output"] = json!(output);
+            }
+            result
+        });
+        assert_eq!(results[0]["conflicts"].as_array().unwrap().is_empty(), succeeds, "{}", results[0]);
+        let [sparse, full] = &mut results;
+        assert_eq!(sparse, full);
+    }
 }

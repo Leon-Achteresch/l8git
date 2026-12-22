@@ -299,6 +299,15 @@ impl<'a> FileTokens<'a> {
     }
 }
 
+pub(crate) fn fingerprints<'a>(
+    repo: &'a PathBuf,
+    files: &'a [String],
+) -> Result<impl Iterator<Item = Result<String, String>> + 'a, String> {
+    let guard = WorktreePathGuard::new(repo)?;
+    let tokens = FileTokens::read(repo, files);
+    Ok(files.iter().map(move |file| tokens.token(&guard, repo, file)))
+}
+
 /// Preserve the reviewed raw worktree across a sequence of commits. Unlike a
 /// file/finish snapshot, this token deliberately excludes HEAD and the index.
 /// Callers hold the worktree mutation mutex and separately pin those sources.

@@ -347,7 +347,7 @@ pub(crate) use file_reads::{
     commit_tree_blob_oid, file_path as literal_file_path, git_file_blob_oid, guarded_link_text,
     open_guarded_file, open_worktree_file,
 };
-pub(crate) use file_snapshot::fingerprint as worktree_file_fingerprint;
+pub(crate) use file_snapshot::{fingerprint as worktree_file_fingerprint, fingerprints as worktree_file_fingerprints};
 pub(crate) use file_snapshot::{guarded_fingerprint, review_content_fingerprint};
 
 mod languages;
