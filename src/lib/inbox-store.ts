@@ -91,21 +91,23 @@ async function loadRepo(
       : Promise.resolve({ ok: true as const, value: [] as InboxWorkflowRun[] }),
   ]);
 
-  if (!branchResult.ok && providerRetryAt(branchResult.err)) {
-    return {
-      input: { path, repoName, viewerLogin, prs, runs: [], defaultBranch: null },
-      error: errorFor(branchResult.err),
-    };
-  }
-  const defaultBranch = branchResult.ok ? branchResult.value : null;
-
   let runs: InboxWorkflowRun[] = [];
   if (runsResult.ok) {
     runs = runsResult.value;
     if (caps.can_workflows) {
       void import("./notifications").then((m) => m.trackWorkflowRuns(path, runs)).catch(() => {});
     }
-  } else {
+  }
+
+  if (!branchResult.ok && providerRetryAt(branchResult.err)) {
+    return {
+      input: { path, repoName, viewerLogin, prs, runs, defaultBranch: null },
+      error: errorFor(branchResult.err),
+    };
+  }
+  const defaultBranch = branchResult.ok ? branchResult.value : null;
+
+  if (!runsResult.ok) {
     error ??= errorFor(runsResult.err);
   }
 

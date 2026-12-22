@@ -1,7 +1,7 @@
 import "@/lib/monaco-setup";
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
-import type * as Monaco from "monaco-editor";
-import { useEffect, useMemo, useState } from "react";
+import { DiffEditor } from "@monaco-editor/react";
+import * as Monaco from "monaco-editor";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { parseUnifiedDiff, type DiffLine } from "@/lib/unified-diff";
 import { resolveTheme, getStoredTheme } from "@/lib/theme";
 
@@ -165,16 +165,28 @@ const DIFF_EDITOR_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   },
 };
 
-const disposeModelsAfterEditor: DiffOnMount = (editor) => {
-  const model = editor.getModel();
-  editor.onDidDispose(() => {
-    model?.original.dispose();
-    model?.modified.dispose();
-  });
-};
-
 export function MonacoDiffViewer({ unifiedText, filename }: MonacoDiffViewerProps) {
   const language = detectLanguage(filename ?? null);
+  const [modelPaths] = useState(() => {
+    const id = crypto.randomUUID();
+    return {
+      original: `inmemory://diff/${id}/original`,
+      modified: `inmemory://diff/${id}/modified`,
+    };
+  });
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queueMicrotask(() => {
+        if (mountedRef.current) return;
+        for (const path of Object.values(modelPaths)) {
+          Monaco.editor.getModel(Monaco.Uri.parse(path))?.dispose();
+        }
+      });
+    };
+  }, [modelPaths]);
 
   const [isDark, setIsDark] = useState<boolean>(
     () => resolveTheme(getStoredTheme()) === "dark",
@@ -203,11 +215,12 @@ export function MonacoDiffViewer({ unifiedText, filename }: MonacoDiffViewerProp
         language={language}
         original={original}
         modified={modified}
+        originalModelPath={modelPaths.original}
+        modifiedModelPath={modelPaths.modified}
         theme={monacoTheme}
         options={DIFF_EDITOR_OPTIONS}
         keepCurrentOriginalModel
         keepCurrentModifiedModel
-        onMount={disposeModelsAfterEditor}
       />
     </div>
   );

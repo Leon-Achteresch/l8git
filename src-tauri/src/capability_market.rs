@@ -887,8 +887,7 @@ async fn install_files(
         if destination.exists() && !overwrite {
             return Err(coded!(MarketSkillExists));
         }
-        backup_existing(&root, &destination, &asset.name)?;
-        let mut written = 0_u32;
+        let mut planned: Vec<(PathBuf, &String)> = Vec::with_capacity(files.len());
         for chunk in files.chunks(PARALLEL_DOWNLOADS) {
             let missing = chunk
                 .iter()
@@ -896,18 +895,23 @@ async fn install_files(
                 .filter(|file| !budget.downloads.contains_key(*file));
             let mut fetched = github_raw_all(full_name, ref_name, missing).await;
             for file in chunk {
-                let relative = file.trim_start_matches(&prefix).to_string();
+                let relative = file.strip_prefix(&prefix).unwrap_or(file.as_str());
+                let path = destination.join(safe_relative(relative)?);
                 if let Some(bytes) = fetched.remove(file) {
                     budget.downloads.insert(file.to_string(), bytes?);
                 }
                 budget.charge(budget.downloads[*file].len())?;
-                let path = destination.join(safe_relative(&relative)?);
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                }
-                std::fs::write(&path, &budget.downloads[*file]).map_err(|error| error.to_string())?;
-                written += 1;
+                planned.push((path, *file));
             }
+        }
+        backup_existing(&root, &destination, &asset.name)?;
+        let mut written = 0_u32;
+        for (path, file) in planned {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            std::fs::write(&path, &budget.downloads[file]).map_err(|error| error.to_string())?;
+            written += 1;
         }
         return Ok((destination.to_string_lossy().into_owned(), written));
     }

@@ -23,6 +23,13 @@ export function assignChunks(
 ): { chunks: { id: number; keys: Key[] }[]; membership: Map<Key, number> } {
   const chunks: { id: number; keys: Key[] }[] = [];
   const used = new Set<number>();
+  const added = keys.findIndex((key) => previous.has(key));
+  const headId = added > 0 ? previous.get(keys[added]) : undefined;
+  let headCount = 0;
+  if (headId !== undefined) {
+    for (const id of previous.values()) if (id === headId) headCount++;
+  }
+  const headFits = headId !== undefined && headCount + added <= CHUNK_ROWS;
   for (const key of keys) {
     const prev = previous.get(key);
     const last = chunks[chunks.length - 1];
@@ -30,7 +37,12 @@ export function assignChunks(
       last.keys.push(key);
       continue;
     }
-    const id = prev !== undefined && !used.has(prev) ? prev : newId();
+    const id =
+      prev !== undefined && !used.has(prev)
+        ? prev
+        : headFits && chunks.length === 0
+          ? headId
+          : newId();
     used.add(id);
     chunks.push({ id, keys: [key] });
   }
