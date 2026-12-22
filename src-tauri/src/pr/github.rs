@@ -643,8 +643,12 @@ pub(super) async fn gh_checks(
     head_sha: &str,
 ) -> Result<Vec<PrCheck>, String> {
     let url = github_repo_api_url(h, &format!("commits/{head_sha}/check-runs"));
-    let mut out = gh_list(client, cred, &h.host, &url, Some("check_runs"), MAX_CHECK_PAGES, |c| gh_map_check_run(&c)).await?;
-    out.extend(gh_legacy_commit_statuses(client, cred, h, head_sha).await.unwrap_or_default());
+    let (runs, legacy) = tokio::join!(
+        gh_list(client, cred, &h.host, &url, Some("check_runs"), MAX_CHECK_PAGES, |c| gh_map_check_run(&c)),
+        gh_legacy_commit_statuses(client, cred, h, head_sha),
+    );
+    let mut out = runs?;
+    out.extend(legacy.unwrap_or_default());
     Ok(out)
 }
 

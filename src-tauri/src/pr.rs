@@ -1361,14 +1361,16 @@ pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let h = parse_origin_url(&repo_path(&path))?;
     let cred = credential(&h).await?;
     let client = http_client()?;
-    let mut out = Vec::new();
-    let mut page = 1;
-    loop {
-        let result = list_page(&client, &cred, &h, page, false).await?;
-        out.extend(result.items);
-        match result.next_page { Some(next) => page = next, None => break }
-    }
-    let recent = list_page(&client, &cred, &h, 1, true).await?;
+    let open = async {
+        let mut out = Vec::new();
+        let mut page = 1;
+        loop {
+            let result = list_page(&client, &cred, &h, page, false).await?;
+            out.extend(result.items);
+            match result.next_page { Some(next) => page = next, None => return Ok::<_, String>(out) }
+        }
+    };
+    let (mut out, recent) = tokio::try_join!(open, list_page(&client, &cred, &h, 1, true))?;
     let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
     out.extend(recent.items.into_iter().filter(|pr| seen.insert(pr.number)));
     Ok(out)
