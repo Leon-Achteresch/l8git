@@ -50,3 +50,25 @@ test('repository tab and header dialogs load on first use', async ({ page }) => 
   await page.getByRole('dialog', { name: en.audit.activity }).getByRole('button', { name: en.undo.buttonLabel }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
 });
+
+test('remote progress appears for a running fetch, follows its events and disappears at the end', async ({ page }) => {
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = (command, args) => command === 'git_fetch'
+      ? new Promise(resolve => { Object.assign(window, { __fetch: { args, finish: () => resolve('') } }); })
+      : invoke(command, args);
+  });
+  await page.keyboard.press('ControlOrMeta+K');
+  await page.getByRole('combobox').fill('>fetch');
+  await page.getByRole('option', { name: en.appSearch.actionFetch }).first().click();
+
+  const card = page.getByRole('status', { name: new RegExp(en.remoteProgress.op_fetch) });
+  await expect(card).toContainText(en.remoteProgress.starting);
+  await page.evaluate(() => {
+    const { opId, path } = (window as unknown as { __fetch: { args: { opId: string; path: string } } }).__fetch.args;
+    window.dispatchEvent(new CustomEvent('l8git-test:git-progress', { detail: { opId, repoPath: path, op: 'fetch', phase: 'Receiving objects', percent: 42, detail: '' } }));
+  });
+  await expect(card).toContainText('42%');
+  await page.evaluate(() => (window as unknown as { __fetch: { finish: () => void } }).__fetch.finish());
+  await expect(card).toHaveCount(0);
+});
