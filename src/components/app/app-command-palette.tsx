@@ -85,7 +85,7 @@ import { useEverTrue } from "@/lib/use-ever-true";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { focusCommitMessage } from "@/lib/commit-focus";
 import i18n from "@/lib/i18n";
-import { useRepoStore, type StatusEntry } from "@/lib/repo-store";
+import { useRepoStore, type Branch, type Commit, type StatusEntry, type TagRef } from "@/lib/repo-store";
 import { canStageWholeFile } from "@/lib/commit-actions";
 import { useRecentRepos } from "@/lib/recent-repos";
 import { useRepoToolsStore } from "@/lib/repo-tools-store";
@@ -211,16 +211,59 @@ async function applyBulkStaging(path: string, action: "stage" | "unstage") {
   else await store.unstageFiles(path, paths);
 }
 
-/** The first `limit` items matching `test`; stops early so a keystroke does not scan thousands of commits. */
-function firstMatches<T>(items: readonly T[], limit: number, test: (item: T) => boolean): T[] {
-  const out: T[] = [];
-  for (const item of items) {
-    if (!test(item)) continue;
-    out.push(item);
-    if (out.length === limit) break;
+// Lazy per-snapshot lowercase caches so typing in the palette never re-lowercases
+// 10,000 commits / 1,600 branches / 400 tags on every keystroke.
+const branchLowerCache = new WeakMap<readonly Branch[], (string | undefined)[]>();
+const tagLowerCache = new WeakMap<readonly TagRef[], (string | undefined)[]>();
+const commitLowerCache = new WeakMap<
+  readonly Commit[],
+  { subject: (string | undefined)[]; author: (string | undefined)[] }
+>();
+
+function lowerBranchName(branches: readonly Branch[], i: number): string {
+  let arr = branchLowerCache.get(branches);
+  if (!arr) {
+    arr = new Array(branches.length);
+    branchLowerCache.set(branches, arr);
   }
-  return out;
+  let v = arr[i];
+  if (v === undefined) {
+    v = branches[i].name.toLowerCase();
+    arr[i] = v;
+  }
+  return v;
 }
+
+function lowerTagName(tags: readonly TagRef[], i: number): string {
+  let arr = tagLowerCache.get(tags);
+  if (!arr) {
+    arr = new Array(tags.length);
+    tagLowerCache.set(tags, arr);
+  }
+  let v = arr[i];
+  if (v === undefined) {
+    v = tags[i].name.toLowerCase();
+    arr[i] = v;
+  }
+  return v;
+}
+
+function getCommitLower(commits: readonly Commit[]) {
+  let entry = commitLowerCache.get(commits);
+  if (!entry) {
+    entry = { subject: new Array(commits.length), author: new Array(commits.length) };
+    commitLowerCache.set(commits, entry);
+  }
+  return entry;
+}
+
+const EMPTY_BRANCHES_LIST: Branch[] = [];
+const EMPTY_TAGS_LIST: TagRef[] = [];
+const EMPTY_COMMITS_LIST: Commit[] = [];
+const EMPTY_ACTIONS: ActionItem[] = [];
+const EMPTY_FLOW_ENTRIES: GitFlowEntry[] = [];
+const EMPTY_RANKED: RankedAction[] = [];
+const EMPTY_INLINE: InlineArgMatch[] = [];
 
 export function AppCommandPalette({ open, setOpen, request }: {
   open: boolean;
@@ -334,33 +377,68 @@ export function AppCommandPalette({ open, setOpen, request }: {
     }
   }, [open, activePath, loadTools, reloadStashes]);
 
-  const branches = useMemo(() => repo?.branches ?? [], [repo]);
-  const tags = useMemo(() => repo?.tags ?? [], [repo]);
+  const branches = useMemo(() => repo?.branches ?? EMPTY_BRANCHES_LIST, [repo]);
+  const tags = useMemo(() => repo?.tags ?? EMPTY_TAGS_LIST, [repo]);
 
   const filteredBranches = useMemo(() => {
+    if (!open || commandsOnly || flowState) return EMPTY_BRANCHES_LIST;
     const q = query.trim().toLowerCase();
-    return firstMatches(branches, 8, (b) => !q || b.name.toLowerCase().includes(q));
-  }, [branches, query]);
+    if (!q) return branches.slice(0, 8);
+    const out: Branch[] = [];
+    for (let i = 0; i < branches.length; i++) {
+      if (lowerBranchName(branches, i).includes(q)) {
+        out.push(branches[i]);
+        if (out.length === 8) break;
+      }
+    }
+    return out;
+  }, [open, commandsOnly, flowState, branches, query]);
 
   const filteredTags = useMemo(() => {
+    if (!open || commandsOnly || flowState) return EMPTY_TAGS_LIST;
     const q = query.trim().toLowerCase();
-    return firstMatches(tags, 5, (tag) => !q || tag.name.toLowerCase().includes(q));
-  }, [tags, query]);
+    if (!q) return tags.slice(0, 5);
+    const out: TagRef[] = [];
+    for (let i = 0; i < tags.length; i++) {
+      if (lowerTagName(tags, i).includes(q)) {
+        out.push(tags[i]);
+        if (out.length === 5) break;
+      }
+    }
+    return out;
+  }, [open, commandsOnly, flowState, tags, query]);
 
   const filteredCommits = useMemo(() => {
-    if (!repo) return [];
+    if (!open || commandsOnly || flowState || !repo) return EMPTY_COMMITS_LIST;
+    const commits = repo.commits;
     const q = query.trim().toLowerCase();
-    if (!q) return repo.commits.slice(0, 10);
-    return firstMatches(
-      repo.commits,
-      15,
-      (c) =>
-        c.subject.toLowerCase().includes(q) ||
-        c.short_hash.toLowerCase().startsWith(q) ||
-        c.hash.toLowerCase().startsWith(q) ||
-        c.author.toLowerCase().includes(q),
-    );
-  }, [repo, query]);
+    if (!q) return commits.slice(0, 10);
+    const cache = getCommitLower(commits);
+    const out: Commit[] = [];
+    for (let i = 0; i < commits.length; i++) {
+      const c = commits[i];
+      let subj = cache.subject[i];
+      if (subj === undefined) {
+        subj = c.subject.toLowerCase();
+        cache.subject[i] = subj;
+      }
+      if (subj.includes(q) || c.short_hash.startsWith(q) || c.hash.startsWith(q)) {
+        out.push(c);
+        if (out.length === 15) break;
+        continue;
+      }
+      let auth = cache.author[i];
+      if (auth === undefined) {
+        auth = c.author.toLowerCase();
+        cache.author[i] = auth;
+      }
+      if (auth.includes(q)) {
+        out.push(c);
+        if (out.length === 15) break;
+      }
+    }
+    return out;
+  }, [open, commandsOnly, flowState, repo, query]);
 
   const otherRepoPaths = useMemo(() => openPaths.filter((p) => p !== activePath), [openPaths, activePath]);
   const otherRepoCommits = useCrossRepoCommitSearch(otherRepoPaths, flowState || commandsOnly ? "" : query, open);
@@ -378,6 +456,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
   }, [repo]);
   const currentBranch = repo?.branch ?? "";
   const { stagedCount, unstagedCount } = useMemo(() => {
+    if (!open) return { stagedCount: 0, unstagedCount: 0 };
     let stagedCount = 0;
     let unstagedCount = 0;
     for (const entry of statusEntries ?? []) {
@@ -386,10 +465,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
       if (entry.unstaged || entry.untracked) unstagedCount++;
     }
     return { stagedCount, unstagedCount };
-  }, [statusEntries]);
+  }, [open, statusEntries]);
   const stashCount = stashes?.length ?? 0;
 
   const allActions = useMemo((): ActionItem[] => {
+    if (!open) return EMPTY_ACTIONS;
     const tabActions: {
       id: SidebarTab;
       group: ActionGroupId;
@@ -897,6 +977,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
     activePath,
     addRepo,
     checkoutBranch,
+    open,
     currentBranch,
     ideLaunchCommand,
     openBlameEditor,
@@ -922,7 +1003,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
     translation.language,
   ]);
 
-  const flowEntries = useMemo((): GitFlowEntry[] => buildGitFlows({
+  const flowEntries = useMemo((): GitFlowEntry[] => {
+    if (!open) return EMPTY_FLOW_ENTRIES;
+    return buildGitFlows({
     t,
     activePath,
     branches,
@@ -976,8 +1059,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
       tag: (hash, shortHash) => setTagTarget({ hash, shortHash }),
       stash: () => setStashCreateOpen(true),
     },
-  }), [
-    t, activePath, branches, tags, repo, stashes, remotes, currentBranch, headCommit, selectedCommit, stagedCount,
+  });
+  }, [
+    open, t, activePath, branches, tags, repo, stashes, remotes, currentBranch, headCommit, selectedCommit, stagedCount,
     statusEntries, mergeState, rebaseState, cherryPickState, openPaths, recentPaths, setActiveRepo, addRepo,
     focusCommitFromBranchTip, requestCommitHistoryFocus, setRepoSidebarTab, router, openTerminalTab, setOpen,
   ]);
@@ -1088,6 +1172,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
     [allCommands],
   );
   const rankedActions = useMemo((): RankedAction[] => {
+    if (!open || flowState) return EMPTY_RANKED;
     const q = normalizeHelpSearch(searchQuery);
     const pool = allCommands
       .map((item, index) => ({ item, index }))
@@ -1109,7 +1194,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
       });
     }
     return ranked.sort((a, b) => b.score - a.score);
-  }, [allCommands, actionHaystacks, commandsOnly, recentCommands, searchQuery]);
+  }, [open, flowState, allCommands, actionHaystacks, commandsOnly, recentCommands, searchQuery]);
   const filteredActions = useMemo(() => rankedActions.map((r) => r.item), [rankedActions]);
   const positionsById = useMemo(() => new Map(rankedActions.map((r) => [r.item.id, r.positions])), [rankedActions]);
 
@@ -1120,10 +1205,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
   }, [commandsOnly, filteredActions, recentCommands, searchQuery]);
 
   const inlineMatches = useMemo((): InlineArgMatch[] => {
-    if (flowState) return [];
+    if (!open || flowState) return EMPTY_INLINE;
     const usable = flowEntries.filter((entry) => !entry.hidden && !entry.disabled).map((entry) => entry.flow);
     return inlineArgMatches(searchQuery, usable);
-  }, [flowEntries, flowState, searchQuery]);
+  }, [open, flowEntries, flowState, searchQuery]);
 
   const actionGroups = useMemo(() => {
     const order: ActionGroupId[] = ["repos", "git", "views", "repo", "prci", "help"];

@@ -63,7 +63,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ToolbarButton } from './toolbar-button';
@@ -89,7 +89,9 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const reloadStatus = useRepoStore(s => s.reloadStatus);
   const pullCount = useRepoStore(s => s.upstreamSync[path]?.behind ?? 0);
   const pushCount = useRepoStore(s => s.upstreamSync[path]?.ahead ?? 0);
-  const lackUpstream = useRepoStore(s => s.hasUpstream[path] === false);
+  const hasUpstream = useRepoStore(s => s.hasUpstream[path]);
+  const lackUpstream = hasUpstream === false;
+  const lastLoadedRef = useRef<{ path: string; hasUpstream: boolean | undefined } | null>(null);
   const branch = useRepoStore(s => s.repos[path]?.branch ?? '');
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
   const searchCommits = useRepoStore(s => s.searchCommits);
@@ -153,6 +155,18 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   }, [path, clearCommitSearch]);
 
   useEffect(() => {
+    const prev = lastLoadedRef.current;
+    // Initial hydration transitions hasUpstream from undefined -> true/false;
+    // avoid firing a duplicate list_git_remotes + branch_push_remote immediately.
+    if (
+      prev &&
+      prev.path === path &&
+      (prev.hasUpstream === hasUpstream || prev.hasUpstream === undefined)
+    ) {
+      lastLoadedRef.current = { path, hasUpstream };
+      return;
+    }
+    lastLoadedRef.current = { path, hasUpstream };
     let alive = true;
     setRemotes([]);
     setPushRemote(null);
@@ -177,7 +191,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
     return () => {
       alive = false;
     };
-  }, [path, lackUpstream]);
+  }, [path, hasUpstream]);
 
   useEffect(() => {
     const q = draftQuery.trim();

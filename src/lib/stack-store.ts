@@ -38,6 +38,7 @@ type StackStoreState = {
 };
 
 const resumeInFlight = new Set<string>();
+const loadInFlight = new Map<string, Promise<void>>();
 
 async function refreshRepo(path: string) {
   const repo = useRepoStore.getState();
@@ -53,21 +54,28 @@ export const useStackStore = create<StackStoreState>((set, get) => ({
 
   load: async (path) => {
     if (!path || !isTauri()) return;
-    set((s) => ({ loading: { ...s.loading, [path]: true } }));
-    try {
-      const list = await invoke<StackList>("stack_list", { path });
-      set((s) => ({
-        lists: { ...s.lists, [path]: list },
-        error: { ...s.error, [path]: null },
-      }));
-    } catch (e) {
-      set((s) => ({
-        lists: { ...s.lists, [path]: s.lists[path] ?? EMPTY_STACK_LIST },
-        error: { ...s.error, [path]: formatBackendError(e) },
-      }));
-    } finally {
-      set((s) => ({ loading: { ...s.loading, [path]: false } }));
-    }
+    const existing = loadInFlight.get(path);
+    if (existing) return existing;
+    const promise = (async () => {
+      set((s) => ({ loading: { ...s.loading, [path]: true } }));
+      try {
+        const list = await invoke<StackList>("stack_list", { path });
+        set((s) => ({
+          lists: { ...s.lists, [path]: list },
+          error: { ...s.error, [path]: null },
+        }));
+      } catch (e) {
+        set((s) => ({
+          lists: { ...s.lists, [path]: s.lists[path] ?? EMPTY_STACK_LIST },
+          error: { ...s.error, [path]: formatBackendError(e) },
+        }));
+      } finally {
+        loadInFlight.delete(path);
+        set((s) => ({ loading: { ...s.loading, [path]: false } }));
+      }
+    })();
+    loadInFlight.set(path, promise);
+    return promise;
   },
 
   createBranch: async (path, name, parent) => {
@@ -231,3 +239,13 @@ export function useStackRestackWatcher(path: string) {
       .catch((e) => toastError(String(e)));
   }, [path, state, busy, rebaseInProgress, resume]);
 }
+
+useRepoStore.subscribe((next, previous) => {
+  if (previous.paths === next.paths) return;
+  for (const oldPath of previous.paths) {
+    if (!next.paths.includes(oldPath)) {
+      loadInFlight.delete(oldPath);
+      useStackStore.getState().clear(oldPath);
+    }
+  }
+});

@@ -13,7 +13,6 @@ import type {
 } from "@/lib/agents/agent-code-types";
 import {
   AGENT_CODE_DARK_THEME,
-  AGENT_CODE_LANGS,
   AGENT_CODE_LIGHT_THEME,
 } from "@/lib/agents/agent-code-types";
 import type {
@@ -26,7 +25,7 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
-const WORKER_IDLE_MS = 120_000;
+export const AGENT_CODE_WORKER_IDLE_MS = 30_000;
 
 let worker: Worker | null = null;
 let workerUnavailable = false;
@@ -41,7 +40,7 @@ function stopWorkerWhenIdle(): void {
     if (pending.size > 0) return;
     worker?.terminate();
     worker = null;
-  }, WORKER_IDLE_MS);
+  }, AGENT_CODE_WORKER_IDLE_MS);
 }
 
 function getWorker(): Worker | null {
@@ -92,7 +91,7 @@ function getInlineHighlighter(): Promise<Highlighter> {
     inlineHighlighter = import("shiki").then(({ createHighlighter }) =>
       createHighlighter({
         themes: [AGENT_CODE_LIGHT_THEME, AGENT_CODE_DARK_THEME],
-        langs: [...AGENT_CODE_LANGS],
+        langs: [],
       }),
     );
   }
@@ -134,6 +133,10 @@ export function tokenizeAgentCode(
   const instance = getWorker();
   if (!instance) return tokenizeInline(code, language);
 
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
   const id = nextRequestId++;
   const request: AgentCodeWorkerRequest = { id, code, language };
   return new Promise<AgentCodeTokenLines>((resolve, reject) => {

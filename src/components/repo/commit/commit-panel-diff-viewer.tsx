@@ -17,8 +17,6 @@ import type { CommitDiffViewMode } from "@/lib/commit-prefs";
 import { looksLikeLfsPointerText } from "@/lib/media";
 import { useLfsPointer } from "@/lib/use-media-file";
 import type { ParsedDiff } from "@/lib/unified-diff";
-import { MediaDiffPanel } from "@/components/repo/media/media-diff-panel";
-import { SubmodulePinDiffDialog } from "@/components/repo/submodules/submodule-pin-diff-dialog";
 import { submodulePins } from "@/lib/submodule-pin-diff";
 
 import { previousPathForRow, type ChangeRow, type FileDiffResponse } from "./commit-panel-types";
@@ -29,6 +27,12 @@ import { DiffOptionToggles, useDiffPreview } from "./commit-diff-viewer";
 const loadStagingDiff = () => import("./monaco-staging-diff");
 const MonacoStagingDiff = lazy(() =>
   loadStagingDiff().then((m) => ({ default: m.MonacoStagingDiff })),
+);
+const MediaDiffPanel = lazy(() =>
+  import("@/components/repo/media/media-diff-panel").then((m) => ({ default: m.MediaDiffPanel })),
+);
+const SubmodulePinDiffDialog = lazy(() =>
+  import("@/components/repo/submodules/submodule-pin-diff-dialog").then((m) => ({ default: m.SubmodulePinDiffDialog })),
 );
 
 // Memoized: the commit panel re-renders on every keystroke in the message field.
@@ -164,12 +168,14 @@ export const DiffViewer = memo(function DiffViewer({
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {pins && (
-            <SubmodulePinDiffDialog
-              key={JSON.stringify([repoPath, selectedRow.id, pins.before, pins.after])}
-              path={repoPath}
-              submodulePath={selectedRow.path}
-              pins={pins}
-            />
+            <Suspense fallback={null}>
+              <SubmodulePinDiffDialog
+                key={JSON.stringify([repoPath, selectedRow.id, pins.before, pins.after])}
+                path={repoPath}
+                submodulePath={selectedRow.path}
+                pins={pins}
+              />
+            </Suspense>
           )}
           <Button
             variant="ghost"
@@ -242,16 +248,18 @@ export const DiffViewer = memo(function DiffViewer({
           </div>
         )}
         {showMedia ? (
-          <MediaDiffPanel
-            key={selectedRow.id}
-            repoPath={repoPath}
-            filePath={selectedRow.path}
-            beforeTreeish="HEAD"
-            afterTreeish={null}
-            beforeLabel={t("media.sideHead")}
-            afterLabel={t("media.sideWorkingTree")}
-            checkLfs={isLfs}
-          />
+          <Suspense fallback={<Skeleton className="h-full w-full" />}>
+            <MediaDiffPanel
+              key={selectedRow.id}
+              repoPath={repoPath}
+              filePath={selectedRow.path}
+              beforeTreeish="HEAD"
+              afterTreeish={null}
+              beforeLabel={t("media.sideHead")}
+              afterLabel={t("media.sideWorkingTree")}
+              checkLfs={isLfs}
+            />
+          </Suspense>
         ) : viewMode === "stage" && transformed ? (
           <div className="flex h-full flex-col">
             <p role="status" className="shrink-0 border-b border-border bg-muted/30 px-4 py-1 text-[11px] text-muted-foreground">

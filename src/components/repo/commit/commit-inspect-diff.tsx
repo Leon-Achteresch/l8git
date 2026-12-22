@@ -1,10 +1,16 @@
-import { MediaDiffPanel } from "@/components/repo/media/media-diff-panel";
 import { looksLikeLfsPointerText } from "@/lib/media";
 import { FileCode2, Loader2 } from "lucide-react";
+import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { SpinIcon } from "@/components/motion/kit";
 
 import { CommitDiffViewer } from "./commit-diff-viewer";
+
+const MediaDiffPanel = lazy(() =>
+  import("@/components/repo/media/media-diff-panel").then((m) => ({
+    default: m.MediaDiffPanel,
+  })),
+);
 
 export type FileDiffPayload = { diff: string | null; is_binary: boolean };
 
@@ -61,17 +67,25 @@ export function CommitInspectDiff({
           </div>
         ) : showMedia && commitHash ? (
           <div className="h-full min-h-0 min-w-0 overflow-hidden">
-            <MediaDiffPanel
-              key={`${commitHash}:${selectedFile}`}
-              repoPath={repoPath}
-              filePath={selectedFile}
-              beforeFilePath={previousFile}
-              beforeTreeish={stashSource === "untracked" ? [] : `${commitHash}~1`}
-              afterTreeish={stashSource === "untracked" ? `${commitHash}^3` : commitHash}
-              beforeLabel={t("media.sideParentCommit")}
-              afterLabel={t(stashSource ? "media.sideStash" : "media.sideThisCommit")}
-              checkLfs={isLfs}
-            />
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center">
+                  <SpinIcon icon={Loader2} className="h-6 w-6 text-primary/50" />
+                </div>
+              }
+            >
+              <MediaDiffPanel
+                key={`${commitHash}:${selectedFile}`}
+                repoPath={repoPath}
+                filePath={selectedFile}
+                beforeFilePath={previousFile}
+                beforeTreeish={stashSource === "untracked" ? [] : `${commitHash}~1`}
+                afterTreeish={stashSource === "untracked" ? `${commitHash}^3` : commitHash}
+                beforeLabel={t("media.sideParentCommit")}
+                afterLabel={t(stashSource ? "media.sideStash" : "media.sideThisCommit")}
+                checkLfs={isLfs}
+              />
+            </Suspense>
           </div>
         ) : fileDiff?.diff ? (
           <div className="h-full min-h-0 min-w-0 overflow-hidden">

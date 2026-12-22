@@ -47,8 +47,26 @@ function fnv1a32(s: string): number {
 
 // ── Normalise git object IDs ──────────────────────────────────────────────
 export function normalizeGitOid(oid: string | null | undefined): string {
-  return (oid ?? '').trim().toLowerCase();
+  if (!oid) return '';
+  const len = oid.length;
+  // Fast path: already trimmed lowercase ASCII (the 99.9% case for git SHA-1/SHA-256).
+  if (oid.charCodeAt(0) > 32 && oid.charCodeAt(len - 1) > 32) {
+    let needsLower = false;
+    for (let i = 0; i < len; i++) {
+      const c = oid.charCodeAt(i);
+      if (c >= 65 && c <= 90) {
+        needsLower = true;
+        break;
+      }
+    }
+    if (!needsLower) return oid;
+    return oid.toLowerCase();
+  }
+  return oid.trim().toLowerCase();
 }
+
+const EMPTY_NUMBERS: number[] = [];
+const EMPTY_STRINGS: (string | null)[] = [];
 
 // ── Sidebar / badge colour (deterministic, name-based) ───────────────────
 // Used outside the graph build (branch sidebar, tag rows, commit badges).
@@ -94,7 +112,7 @@ export function buildGraph(
 } {
   const lanes: (string | null)[] = [];
   const origins: (string | null)[] = [];
-  const rows: GraphRow[] = [];
+  const rows: GraphRow[] = new Array(commits.length);
   let maxLanes = 0;
 
   // origin-key → palette index (assigned greedily; no active-lane collision)
@@ -106,19 +124,22 @@ export function buildGraph(
    * assignment so the same key always gets the same colour.
    */
   function assignColor(originKey: string): string {
-    if (originPaletteIdx.has(originKey)) {
-      return PALETTE[originPaletteIdx.get(originKey)!];
+    const existing = originPaletteIdx.get(originKey);
+    if (existing !== undefined) {
+      return PALETTE[existing];
     }
-    // Collect indices currently in use by non-null lanes
-    const usedIdx = new Set<number>();
-    for (const o of origins) {
-      if (o && originPaletteIdx.has(o)) {
-        usedIdx.add(originPaletteIdx.get(o)!);
+    // Bitmask of palette indices (16 colours fit in a 32-bit int) currently active.
+    let usedMask = 0;
+    for (let i = 0; i < origins.length; i++) {
+      const o = origins[i];
+      if (o) {
+        const pi = originPaletteIdx.get(o);
+        if (pi !== undefined) usedMask |= 1 << pi;
       }
     }
     // First free palette index
     let idx = 0;
-    while (idx < PALETTE.length && usedIdx.has(idx)) idx++;
+    while (idx < PALETTE.length && (usedMask & (1 << idx)) !== 0) idx++;
     if (idx >= PALETTE.length) {
       // All 16 colours are active – wrap around using total assignment count
       idx = originPaletteIdx.size % PALETTE.length;
@@ -166,25 +187,36 @@ export function buildGraph(
     }
   }
 
-  const findEmpty = () => lanes.findIndex((h) => h === null);
+  // Snapshot the pre-seeded initial state once; subsequent rows share the
+  // previous row's immutable lanesAfter / laneOriginsAfter arrays directly.
+  let prevLanesAfter: (string | null)[] = lanes.length === 0 ? EMPTY_STRINGS : lanes.slice();
+  let prevOriginsAfter: (string | null)[] = origins.length === 0 ? EMPTY_STRINGS : origins.slice();
 
   // ── Main loop ───────────────────────────────────────────────────────────
-  for (const c of commits) {
-    const lanesBefore = [...lanes];
-    const laneOriginsBefore = [...origins];
+  for (let rowIdx = 0; rowIdx < commits.length; rowIdx++) {
+    const c = commits[rowIdx];
+    const hash = c.hash;
+    const lanesBefore = prevLanesAfter;
+    const laneOriginsBefore = prevOriginsAfter;
 
-    const matching: number[] = [];
-    lanes.forEach((h, i) => {
-      if (h === c.hash) matching.push(i);
-    });
+    let myLane = -1;
+    let mergedLanes: number[] = EMPTY_NUMBERS;
+    for (let i = 0; i < lanes.length; i++) {
+      if (lanes[i] === hash) {
+        if (myLane === -1) {
+          myLane = i;
+        } else {
+          if (mergedLanes === EMPTY_NUMBERS) mergedLanes = [i];
+          else mergedLanes.push(i);
+        }
+      }
+    }
 
-    let myLane: number;
     let myOrigin: string;
-    if (matching.length > 0) {
-      myLane = matching[0];
-      myOrigin = origins[myLane] ?? c.hash;
+    if (myLane !== -1) {
+      myOrigin = origins[myLane] ?? hash;
     } else {
-      const empty = findEmpty();
+      const empty = lanes.indexOf(null);
       if (empty === -1) {
         myLane = lanes.length;
         lanes.push(null);
@@ -192,15 +224,14 @@ export function buildGraph(
       } else {
         myLane = empty;
       }
-      myOrigin = c.hash;
+      myOrigin = hash;
     }
 
     // Collapse duplicate-matching lanes
-    for (const i of matching) {
-      if (i !== myLane) {
-        lanes[i] = null;
-        origins[i] = null;
-      }
+    for (let m = 0; m < mergedLanes.length; m++) {
+      const idx = mergedLanes[m];
+      lanes[idx] = null;
+      origins[idx] = null;
     }
 
     const parents = c.parents;
@@ -215,9 +246,8 @@ export function buildGraph(
     // Open new lanes for additional parents (merge commits)
     for (let p = 1; p < parents.length; p++) {
       const parent = parents[p];
-      const existing = lanes.findIndex((h) => h === parent);
-      if (existing !== -1) continue;
-      let idx = findEmpty();
+      if (lanes.indexOf(parent) !== -1) continue;
+      let idx = lanes.indexOf(null);
       if (idx === -1) {
         idx = lanes.length;
         lanes.push(parent);
@@ -234,30 +264,31 @@ export function buildGraph(
       origins.pop();
     }
 
-    const lanesAfter = [...lanes];
-    const laneOriginsAfter = [...origins];
+    const lanesAfter = lanes.length === 0 ? EMPTY_STRINGS : lanes.slice();
+    const laneOriginsAfter = origins.length === 0 ? EMPTY_STRINGS : origins.slice();
+    prevLanesAfter = lanesAfter;
+    prevOriginsAfter = laneOriginsAfter;
 
-    maxLanes = Math.max(maxLanes, lanesBefore.length, lanesAfter.length);
+    if (lanesBefore.length > maxLanes) maxLanes = lanesBefore.length;
+    if (lanesAfter.length > maxLanes) maxLanes = lanesAfter.length;
 
-    rows.push({
+    rows[rowIdx] = {
       commit: c,
       lane: myLane,
       color: assignColor(myOrigin),
       lanesBefore,
       lanesAfter,
-      mergedLanes: matching.filter((i) => i !== myLane),
+      mergedLanes,
       laneOriginsBefore,
       laneOriginsAfter,
-    });
+    };
   }
 
   // Build a plain Map<origin, colour> for the renderers
-  const originColors = new Map<string, string>(
-    Array.from(originPaletteIdx.entries()).map(([key, idx]) => [
-      key,
-      PALETTE[idx],
-    ]),
-  );
+  const originColors = new Map<string, string>();
+  for (const [key, idx] of originPaletteIdx) {
+    originColors.set(key, PALETTE[idx]);
+  }
 
   return { rows, maxLanes, originColors };
 }
@@ -286,17 +317,25 @@ export function computeReachableHashes(
   commits: Commit[],
   startHashes: string[],
 ): Set<string> {
-  const commitMap = new Map(commits.map((c) => [normalizeGitOid(c.hash), c]));
+  const commitMap = new Map<string, Commit>();
+  for (let i = 0; i < commits.length; i++) {
+    const c = commits[i];
+    commitMap.set(normalizeGitOid(c.hash), c);
+  }
   const visited = new Set<string>();
-  const queue = startHashes.map((h) => normalizeGitOid(h));
+  const queue: string[] = new Array(startHashes.length);
+  for (let i = 0; i < startHashes.length; i++) {
+    queue[i] = normalizeGitOid(startHashes[i]);
+  }
   while (queue.length > 0) {
     const hash = queue.pop()!;
     if (visited.has(hash)) continue;
     visited.add(hash);
     const commit = commitMap.get(hash);
     if (commit) {
-      for (const parent of commit.parents) {
-        const p = normalizeGitOid(parent);
+      const parents = commit.parents;
+      for (let i = 0; i < parents.length; i++) {
+        const p = normalizeGitOid(parents[i]);
         if (!visited.has(p)) queue.push(p);
       }
     }

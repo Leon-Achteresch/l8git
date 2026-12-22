@@ -1,6 +1,28 @@
 @import "tailwindcss";
 @source not "../mobile";
 @source "../src";
+/* Exclude unreferenced UI primitives and dither-kit so Tailwind does not emit unused startup CSS. */
+@source not "../src/components/dither-kit";
+@source not "../src/components/ui/aspect-ratio.tsx";
+@source not "../src/components/ui/breadcrumb.tsx";
+@source not "../src/components/ui/bubble.tsx";
+@source not "../src/components/ui/button-group.tsx";
+@source not "../src/components/ui/calendar.tsx";
+@source not "../src/components/ui/carousel.tsx";
+@source not "../src/components/ui/chart.tsx";
+@source not "../src/components/ui/collapsible.tsx";
+@source not "../src/components/ui/combobox.tsx";
+@source not "../src/components/ui/direction.tsx";
+@source not "../src/components/ui/drawer.tsx";
+@source not "../src/components/ui/field.tsx";
+@source not "../src/components/ui/input-otp.tsx";
+@source not "../src/components/ui/item.tsx";
+@source not "../src/components/ui/menubar.tsx";
+@source not "../src/components/ui/navigation-menu.tsx";
+@source not "../src/components/ui/pagination.tsx";
+@source not "../src/components/ui/sidebar.tsx";
+@source not "../src/components/ui/spinner.tsx";
+@source not "../src/components/ui/status-indicator.tsx";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";

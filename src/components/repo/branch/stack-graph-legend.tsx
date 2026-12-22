@@ -5,7 +5,7 @@ import { useStackStore } from "@/lib/stack-store";
 import { useUiStore } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 import { Layers } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 export function StackGraphLegend({ path }: { path: string }) {
@@ -23,8 +23,14 @@ export function StackGraphLegend({ path }: { path: string }) {
     [branches],
   );
 
+  const lastBranchKeyRef = useRef<{ path: string; branchKey: string } | null>(null);
+
   useEffect(() => {
     if (!path) return;
+    const prev = lastBranchKeyRef.current;
+    lastBranchKeyRef.current = { path, branchKey };
+    // Avoid duplicating stack_list on initial mount when StackSection already loaded this path.
+    if (!prev && path in useStackStore.getState().lists) return;
     void load(path);
   }, [path, branchKey, load]);
 

@@ -40,6 +40,7 @@ import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { seedPreviewRepo } from "@/lib/preview-repo";
 import { useState } from "react";
 import { scheduleStartupServices } from "@/lib/startup-services";
+import { useAppUpdateDialogRequested } from "@/lib/app-update-signal";
 
 export const Route = createRootRoute({
   component: RootLayout,
@@ -71,6 +72,7 @@ function RootLayout() {
   const closeReflogView = useUiStore((s) => s.closeReflogView);
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const closeCommandLog = useUiStore((s) => s.closeCommandLog);
+  const updateDialogRequested = useAppUpdateDialogRequested();
 
   useEffect(() => {
     document.documentElement.dataset.density = uiDensity;
@@ -130,9 +132,11 @@ function RootLayout() {
         )}
         <RemoteProgressDock />
         <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
-        <Suspense fallback={null}>
-          <AppUpdateDialog />
-        </Suspense>
+        {updateDialogRequested && (
+          <Suspense fallback={null}>
+            <AppUpdateDialog />
+          </Suspense>
+        )}
       </div>
     </MotionProvider>
   );

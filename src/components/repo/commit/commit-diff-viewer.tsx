@@ -9,12 +9,17 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DiffLayoutToggle } from "./diff-layout-toggle";
-import { IssueFromDiffButton } from "../github/issue-from-diff";
-import { SemanticDiffView, semanticKind } from "../github/semantic-diff";
+import { semanticKind } from "../github/semantic-kind";
 import { UnifiedDiffBody } from "./unified-diff-body";
 
 const MonacoDiffViewer = lazy(() =>
   import("./monaco-diff-viewer").then((m) => ({ default: m.MonacoDiffViewer })),
+);
+const SemanticDiffView = lazy(() =>
+  import("../github/semantic-diff").then((m) => ({ default: m.SemanticDiffView })),
+);
+const IssueFromDiffButton = lazy(() =>
+  import("../github/issue-from-diff").then((m) => ({ default: m.IssueFromDiffButton })),
 );
 
 export type DiffPreviewSource = {
@@ -143,7 +148,11 @@ export function CommitDiffViewer({
             </select>
           )}
           {preview && view === "patch" && <DiffOptionToggles p={p} />}
-          {preview?.request.head && filename && <IssueFromDiffButton path={preview.path} file={filename} sha={preview.request.head} />}
+          {preview?.request.head && filename && (
+            <Suspense fallback={null}>
+              <IssueFromDiffButton path={preview.path} file={filename} sha={preview.request.head} />
+            </Suspense>
+          )}
           <DiffLayoutToggle className="shrink-0" />
         </span>
       </div>
@@ -154,7 +163,15 @@ export function CommitDiffViewer({
       )}
       <div className="min-h-0 flex-1">
         {view === "semantic" && semantic && preview?.revisions && filename ? (
-          <SemanticDiffView path={preview.path} file={filename} previousFile={preview.request.previousFile} base={preview.revisions.base} head={preview.revisions.head} kind={semantic} />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <SpinIcon icon={Loader2} className="h-6 w-6 text-primary/50" />
+              </div>
+            }
+          >
+            <SemanticDiffView path={preview.path} file={filename} previousFile={preview.request.previousFile} base={preview.revisions.base} head={preview.revisions.head} kind={semantic} />
+          </Suspense>
         ) : p.active && p.loading && !p.res ? (
           <div className="flex h-full items-center justify-center">
             <SpinIcon icon={Loader2} className="h-6 w-6 text-primary/50" />

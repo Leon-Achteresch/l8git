@@ -29,17 +29,180 @@ const localStatusInFlight = new Map<string, Promise<void>>();
 const localStatusPending = new Map<string, number>();
 const stashesInFlight = new Map<string, Promise<void>>();
 const stashesPending = new Map<string, number>();
+const rebaseInFlight = new Map<string, Promise<RebaseStatus>>();
 const loadMoreInFlight = new Map<string, boolean>();
 const loadMoreSearchInFlight = new Map<string, boolean>();
 const RELOAD_COALESCE_MS = 150;
 export const COMMIT_SEARCH_MIN_CHARS = 2;
 export const COMMIT_SEARCH_DEBOUNCE_MS = 300;
 
-function sameByJson(a: unknown, b: unknown): boolean {
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
-  if (a === undefined || b === undefined) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
+
+function sameCommit(a: Commit, b: Commit): boolean {
+  if (a === b) return true;
+  return (
+    a.hash === b.hash &&
+    a.short_hash === b.short_hash &&
+    a.author === b.author &&
+    a.email === b.email &&
+    a.date === b.date &&
+    a.subject === b.subject &&
+    a.body === b.body &&
+    a.author_avatar === b.author_avatar &&
+    a.path === b.path &&
+    a.previous_path === b.previous_path &&
+    sameStringArray(a.parents, b.parents) &&
+    sameStringArray(a.tags, b.tags)
+  );
+}
+
+function sameBranches(a: readonly Branch[], b: readonly Branch[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.name !== y.name ||
+      x.is_current !== y.is_current ||
+      x.is_remote !== y.is_remote ||
+      x.tip !== y.tip ||
+      x.behind !== y.behind ||
+      x.upstream_status !== y.upstream_status
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameTags(a: readonly TagRef[], b: readonly TagRef[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.name !== y.name ||
+      x.commit !== y.commit ||
+      x.kind !== y.kind ||
+      x.message !== y.message ||
+      x.tagger !== y.tagger
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameRepoInfo(a: RepoInfo | undefined, b: RepoInfo | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.path !== b.path ||
+    a.branch !== b.branch ||
+    a.is_bare !== b.is_bare ||
+    a.is_shallow !== b.is_shallow ||
+    a.is_unborn !== b.is_unborn ||
+    a.commits.length !== b.commits.length
+  ) {
+    return false;
+  }
+  if (!sameBranches(a.branches, b.branches) || !sameTags(a.tags, b.tags)) {
+    return false;
+  }
+  for (let i = 0; i < a.commits.length; i++) {
+    if (!sameCommit(a.commits[i], b.commits[i])) return false;
+  }
+  return true;
+}
+
+function sameUpstreamSync(
+  a: UpstreamSyncCounts | undefined,
+  b: UpstreamSyncCounts | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.ahead === b.ahead && a.behind === b.behind;
+}
+
+function sameRebaseStatus(
+  a: RebaseStatus | undefined,
+  b: RebaseStatus | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.in_progress !== b.in_progress ||
+    a.kind !== b.kind ||
+    a.step !== b.step ||
+    a.total !== b.total ||
+    a.head_name !== b.head_name ||
+    a.onto !== b.onto ||
+    a.onto_short !== b.onto_short ||
+    a.current_action !== b.current_action ||
+    !sameStringArray(a.conflicted_paths, b.conflicted_paths) ||
+    a.todo.length !== b.todo.length
+  ) {
+    return false;
+  }
+  if (a.stopped !== b.stopped) {
+    if (
+      !a.stopped ||
+      !b.stopped ||
+      a.stopped.hash !== b.stopped.hash ||
+      a.stopped.short_hash !== b.stopped.short_hash ||
+      a.stopped.subject !== b.stopped.subject
+    ) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.todo.length; i++) {
+    const x = a.todo[i];
+    const y = b.todo[i];
+    if (
+      x.action !== y.action ||
+      x.hash !== y.hash ||
+      x.short_hash !== y.short_hash ||
+      x.subject !== y.subject
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameStashes(
+  a: readonly StashEntry[] | undefined,
+  b: readonly StashEntry[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.index !== y.index ||
+      x.refname !== y.refname ||
+      x.branch !== y.branch ||
+      x.subject !== y.subject ||
+      x.date !== y.date ||
+      x.hash !== y.hash ||
+      x.message !== y.message
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const INITIAL_COMMIT_CAP = 80;
 
 function trimRepoCommits(
@@ -881,6 +1044,28 @@ export const useRepoStore = create<RepoState>()(
 
       removeRepo(path) {
         reloadInFlight.delete(path);
+        worktreeRequests.delete(path);
+        statusInFlight.delete(path);
+        const sp = statusPending.get(path);
+        if (sp !== undefined) {
+          window.clearTimeout(sp);
+          statusPending.delete(path);
+        }
+        localStatusInFlight.delete(path);
+        const lsp = localStatusPending.get(path);
+        if (lsp !== undefined) {
+          window.clearTimeout(lsp);
+          localStatusPending.delete(path);
+        }
+        stashesInFlight.delete(path);
+        const stp = stashesPending.get(path);
+        if (stp !== undefined) {
+          window.clearTimeout(stp);
+          stashesPending.delete(path);
+        }
+        rebaseInFlight.delete(path);
+        loadMoreInFlight.delete(path);
+        loadMoreSearchInFlight.delete(path);
         forgetRepoViewState(path);
         const wasActive = get().activePath === path;
         nextCommitAvatarGeneration(path);
@@ -895,9 +1080,24 @@ export const useRepoStore = create<RepoState>()(
           const { [path]: _l, ...loading } = s.loading;
           const { [path]: _f, ...favicons } = s.favicons;
           const { [path]: _cf, ...customFavicons } = s.customFavicons;
+          const { [path]: _s, ...status } = s.status;
+          const { [path]: _us, ...upstreamSync } = s.upstreamSync;
+          const { [path]: _hu, ...hasUpstream } = s.hasUpstream;
           const { [path]: _st, ...stashes } = s.stashes;
           const { [path]: _stl, ...stashesLoading } = s.stashesLoading;
-          const { [path]: _hu, ...hasUpstream } = s.hasUpstream;
+          const { [path]: _pr, ...prs } = s.prs;
+          const { [path]: _prl, ...prsLoading } = s.prsLoading;
+          const { [path]: _cp, ...cherryPickState } = s.cherryPickState;
+          const { [path]: _ms, ...mergeState } = s.mergeState;
+          const { [path]: _rs, ...rebaseState } = s.rebaseState;
+          const { [path]: _sm, ...submodules } = s.submodules;
+          const { [path]: _sml, ...submodulesLoading } = s.submodulesLoading;
+          const { [path]: _wt, ...worktrees } = s.worktrees;
+          const { [path]: _wtl, ...worktreesLoading } = s.worktreesLoading;
+          const { [path]: _wtc, ...worktreeChecks } = s.worktreeChecks;
+          const { [path]: _gh, ...gitHooks } = s.gitHooks;
+          const { [path]: _ghl, ...gitHooksLoading } = s.gitHooksLoading;
+          const { [path]: _bi, ...bisect } = s.bisect;
           const { [path]: _cs, ...commitSearchByPath } = s.commitSearchByPath;
           const activePath = s.activePath === path ? null : s.activePath;
           return {
@@ -906,10 +1106,25 @@ export const useRepoStore = create<RepoState>()(
             favicons,
             customFavicons,
             loading,
+            status,
+            upstreamSync,
+            hasUpstream,
             activePath,
             stashes,
             stashesLoading,
-            hasUpstream,
+            prs,
+            prsLoading,
+            cherryPickState,
+            mergeState,
+            rebaseState,
+            submodules,
+            submodulesLoading,
+            worktrees,
+            worktreesLoading,
+            worktreeChecks,
+            gitHooks,
+            gitHooksLoading,
+            bisect,
             commitSearchByPath,
           };
         });
@@ -1003,17 +1218,54 @@ export const useRepoStore = create<RepoState>()(
               set(s => {
                 const { [path]: __, ...restLoad } = s.loading;
                 const prev = s.repos[path];
-                const known = new Map(prev?.commits.map(c => [c.hash, c.author_avatar]));
-                const next = {
+                const known = new Map<string, string | null | undefined>();
+                if (prev) {
+                  for (let i = 0; i < prev.commits.length; i++) {
+                    const c = prev.commits[i];
+                    if (c.author_avatar != null) known.set(c.hash, c.author_avatar);
+                  }
+                }
+                let commits = opened.commits.map(c =>
+                  c.author_avatar == null && known.has(c.hash)
+                    ? { ...c, author_avatar: known.get(c.hash) }
+                    : c
+                );
+                // Preserve paged history beyond the initial 80-commit window when
+                // the new head window overlaps previously loaded commits.
+                if (
+                  prev &&
+                  prev.commits.length > commits.length &&
+                  commits.length >= INITIAL_COMMIT_CAP
+                ) {
+                  let prefixMatches = true;
+                  for (let i = 0; i < commits.length; i++) {
+                    if (!sameCommit(prev.commits[i], commits[i])) {
+                      prefixMatches = false;
+                      break;
+                    }
+                  }
+                  if (prefixMatches) {
+                    commits = prev.commits;
+                  } else {
+                    const lastHash = commits[commits.length - 1].hash;
+                    const overlapIdx = prev.commits.findIndex(c => c.hash === lastHash);
+                    if (overlapIdx !== -1 && overlapIdx + 1 < prev.commits.length) {
+                      const seen = new Set(commits.map(c => c.hash));
+                      const tail = prev.commits
+                        .slice(overlapIdx + 1)
+                        .filter(c => !seen.has(c.hash));
+                      if (tail.length > 0) {
+                        commits = [...commits, ...tail];
+                      }
+                    }
+                  }
+                }
+                const next: RepoInfo = {
                   ...opened,
-                  commits: opened.commits.map(c =>
-                    c.author_avatar == null && known.get(c.hash) != null
-                      ? { ...c, author_avatar: known.get(c.hash) }
-                      : c
-                  ),
+                  commits,
                 };
                 return {
-                  repos: sameByJson(prev, next) ? s.repos : { ...s.repos, [path]: next },
+                  repos: sameRepoInfo(prev, next) ? s.repos : { ...s.repos, [path]: next },
                   loading: restLoad,
                 };
               });
@@ -1101,7 +1353,7 @@ export const useRepoStore = create<RepoState>()(
               }>('repo_full_status', { path });
               set(s => {
                 const statusSame = sameStatusEntries(s.status[path], full.entries);
-                const syncSame = sameByJson(
+                const syncSame = sameUpstreamSync(
                   s.upstreamSync[path],
                   full.upstream_sync,
                 );
@@ -1370,18 +1622,26 @@ export const useRepoStore = create<RepoState>()(
       },
 
       async reloadRebaseState(path) {
+        const existing = rebaseInFlight.get(path);
+        if (existing) return existing;
         const apply = (next: RebaseStatus): RebaseStatus => {
           const cur = get().rebaseState[path];
-          if (cur && sameByJson(cur, next)) return cur;
+          if (cur && sameRebaseStatus(cur, next)) return cur;
           set(s => ({ rebaseState: { ...s.rebaseState, [path]: next } }));
           return next;
         };
-        try {
-          const next = await invoke<RebaseStatus>('rebase_status', { path });
-          return apply(next);
-        } catch {
-          return apply(EMPTY_REBASE_STATUS);
-        }
+        const promise = (async () => {
+          try {
+            const next = await invoke<RebaseStatus>('rebase_status', { path });
+            return apply(next);
+          } catch {
+            return apply(EMPTY_REBASE_STATUS);
+          } finally {
+            rebaseInFlight.delete(path);
+          }
+        })();
+        rebaseInFlight.set(path, promise);
+        return promise;
       },
 
       async rebaseStart(path, upstream, opts) {
@@ -1553,7 +1813,7 @@ export const useRepoStore = create<RepoState>()(
                 path,
               });
               set(s => ({
-                stashes: sameByJson(s.stashes[path], list)
+                stashes: sameStashes(s.stashes[path], list)
                   ? s.stashes
                   : { ...s.stashes, [path]: list },
                 stashesLoading: { ...s.stashesLoading, [path]: false },

@@ -82,10 +82,18 @@ export function useLanguage(): string {
   return useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage);
 }
 
-/** `t` for list rows, re-rendering on language changes without useTranslation's per-mount cost. */
+const fixedTCache = new Map<string, typeof i18n.t>();
+
+/** `t` for list rows, re-rendering on language changes without useTranslation's per-mount cost.
+ * Returns a per-language function identity so memoized / compiled rows invalidate when the locale switches. */
 export function useRowT() {
-  useLanguage();
-  return i18n.t;
+  const lng = useLanguage();
+  let fixed = fixedTCache.get(lng);
+  if (!fixed) {
+    fixed = i18n.getFixedT(lng);
+    fixedTCache.set(lng, fixed);
+  }
+  return fixed;
 }
 
 export default i18n;

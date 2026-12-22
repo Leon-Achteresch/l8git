@@ -63,3 +63,62 @@ it("keeps the repository object and known avatars but re-reads remotes when a re
   expect(useRepoStore.getState().repos).toBe(before);
   expect(invoke.mock.calls.filter(([cmd]) => cmd === "list_git_remotes")).toHaveLength(2);
 });
+
+it("preserves paged commits across reloads when the head window overlaps", async () => {
+  const mk = (i: number) => ({
+    hash: `h${String(i).padStart(4, "0")}`,
+    short_hash: `h${i}`,
+    subject: `commit ${i}`,
+    author: "dev",
+    email: "d@x",
+    date: "2026-01-01",
+    body: "",
+    parents: i < 159 ? [`h${String(i + 1).padStart(4, "0")}`] : [],
+    tags: [],
+  });
+  const paged = Array.from({ length: 160 }, (_, i) => mk(i));
+  const headWindow = paged.slice(0, 80);
+  const repo = { path: "/r", branch: "main", commits: paged, branches: [], tags: [] };
+  invoke.mockImplementation(async (cmd: string) => {
+    if (cmd === "open_repo") return { path: "/r", branch: "main", commits: structuredClone(headWindow), branches: [], tags: [] };
+    return [];
+  });
+  useRepoStore.setState({
+    repos: { "/r": repo },
+    favicons: { "/r": null },
+    stashes: { "/r": [] },
+  });
+  const beforeRepos = useRepoStore.getState().repos;
+  const p = useRepoStore.getState().reload("/r");
+  await vi.advanceTimersByTimeAsync(400);
+  await p;
+  expect(useRepoStore.getState().repos["/r"].commits).toHaveLength(160);
+  expect(useRepoStore.getState().repos).toBe(beforeRepos);
+});
+
+it("removes all per-path slices when a repository is closed", () => {
+  invoke.mockImplementation(async () => []);
+  useRepoStore.setState({
+    paths: ["/r"],
+    activePath: "/r",
+    repos: { "/r": { path: "/r", branch: "main", commits: [], branches: [], tags: [] } },
+    status: { "/r": [] },
+    upstreamSync: { "/r": { ahead: 1, behind: 0 } },
+    hasUpstream: { "/r": true },
+    prs: { "/r": [] },
+    prsLoading: { "/r": false },
+    worktrees: { "/r": [] },
+    gitHooks: { "/r": [] },
+    submodules: { "/r": [] },
+    rebaseState: { "/r": { in_progress: false, kind: "none", step: 0, total: 0, head_name: null, onto: null, onto_short: null, current_action: null, stopped: null, conflicted_paths: [], todo: [] } },
+  });
+  useRepoStore.getState().removeRepo("/r");
+  const s = useRepoStore.getState();
+  expect(s.status["/r"]).toBeUndefined();
+  expect(s.upstreamSync["/r"]).toBeUndefined();
+  expect(s.prs["/r"]).toBeUndefined();
+  expect(s.worktrees["/r"]).toBeUndefined();
+  expect(s.gitHooks["/r"]).toBeUndefined();
+  expect(s.submodules["/r"]).toBeUndefined();
+  expect(s.rebaseState["/r"]).toBeUndefined();
+});
