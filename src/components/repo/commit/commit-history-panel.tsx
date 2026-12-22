@@ -37,6 +37,7 @@ import { BisectStatusBanner } from '../bisect/bisect-status-banner';
 import { AmStatusBanner } from './am-status-banner';
 import { CherryPickStatusBanner } from './cherry-pick-status-banner';
 import { loadablePanel } from '@/components/ui/loadable-panel';
+import { MountLater } from '@/components/ui/mount-later';
 import { PanelLoading } from '@/components/ui/panel-loading';
 import { CommitList } from './commit-list';
 import { MergeStatusBanner } from '../merge/merge-status-banner';
@@ -461,7 +462,7 @@ export function CommitHistoryPanel({
           maxSize={selectedHash ? '78%' : '100%'}
           className='min-h-0 flex flex-col'
         >
-          {list}
+          <MountLater>{list}</MountLater>
         </ResizablePanel>
         {selectedHash && (
           <>
