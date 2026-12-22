@@ -24,7 +24,7 @@ import { toastError } from '@/lib/error-toast';
 import { normalizeGitOid } from '@/lib/graph';
 import type { Branch, Commit } from '@/lib/repo-store';
 import { useRepoStore } from '@/lib/repo-store';
-import { readRepoViewState, saveRepoViewState } from '@/lib/repo-view-state';
+import { hasRepoViewState, readRepoViewState, saveRepoViewState } from '@/lib/repo-view-state';
 import { useHistoryHotkeys } from '@/lib/use-history-hotkeys';
 import { useUiStore } from '@/lib/ui-store';
 import { writeLocalStorageDebounced } from '@/lib/utils';
@@ -73,6 +73,7 @@ export function CommitHistoryPanel({
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
   const selectedBranchNames =
     useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_SET;
+  const [listSteps] = useState(() => (hasRepoViewState(path) ? 1 : 0));
   const [savedSelection] = useState(() => readRepoViewState(path).historySelection);
   const [selectedHash, setSelectedHash] = useState<string | null>(savedSelection?.selectedHash ?? null);
   const [selectedHashes, setSelectedHashes] =
@@ -462,7 +463,7 @@ export function CommitHistoryPanel({
           maxSize={selectedHash ? '78%' : '100%'}
           className='min-h-0 flex flex-col'
         >
-          <MountLater>{list}</MountLater>
+          <MountLater steps={listSteps}>{list}</MountLater>
         </ResizablePanel>
         {selectedHash && (
           <>
