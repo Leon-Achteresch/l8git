@@ -65,13 +65,11 @@ fn first_prompt(directory: &Path) -> String {
     let Ok(value) = serde_json::from_str::<Value>(&contents) else {
         return String::new();
     };
-    let entries = value
+    value
         .as_array()
-        .cloned()
-        .or_else(|| value.get("prompts").and_then(Value::as_array).cloned())
-        .unwrap_or_default();
-    entries
-        .iter()
+        .or_else(|| value.get("prompts").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
         .find_map(|entry| match entry {
             Value::String(text) => Some(text.clone()),
             Value::Object(_) => entry
