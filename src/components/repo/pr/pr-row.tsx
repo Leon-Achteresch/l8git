@@ -90,8 +90,8 @@ export const PrRow = memo(function PrRow({
             <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold leading-tight text-foreground group-hover:text-primary transition-colors">
               {pr.title}
             </span>
-            {pr.labels.slice(0, 2).map((l) => (
-              <PrLabelChip key={l} label={l} />
+            {pr.labels.slice(0, 2).map((l, i) => (
+              <PrLabelChip key={i} label={l} />
             ))}
             {pr.labels.length > 2 && (
               <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">

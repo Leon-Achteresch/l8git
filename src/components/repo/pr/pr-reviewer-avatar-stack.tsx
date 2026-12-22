@@ -8,7 +8,7 @@ export function PrReviewerAvatarStack({ reviewers }: { reviewers: PrReviewer[] }
     <span className="flex items-center">
       {shown.map((r, i) => (
         <span
-          key={r.login}
+          key={i}
           className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-background bg-muted text-[0.5625rem] font-bold text-muted-foreground shadow-2xs"
           style={{
             marginLeft: i === 0 ? 0 : "-6px",

@@ -95,6 +95,25 @@ test('recycled pull request rows open the request they show and drop stale focus
     .toEqual([Number(number)]);
 });
 
+test('recycled pull request rows show the reviewers and labels of their own request', async ({ page }) => {
+  const rows = await openPrs(page);
+  const shown = () => rows.evaluateAll(nodes => Object.fromEntries(nodes.map(node => [
+    node.getAttribute('data-pr-number'),
+    [node.className, ...[...node.querySelectorAll('*')].flatMap(element => [
+      element.nodeName, element.getAttribute('class'), element.getAttribute('title'), element.children.length ? '' : element.textContent,
+    ])].join('|'),
+  ])));
+  const before = await shown();
+  await scrollBy(rows.first(), 78 * 60);
+  const far = await shown();
+  expect(Object.keys(far).filter(number => number in before)).toEqual([]);
+  for (let step = 0; step < 20; step++) await scrollBy(rows.first(), -78 * 3);
+  const after = await shown();
+  const both = Object.keys(before).filter(number => number in after);
+  expect(both.length).toBeGreaterThan(8);
+  for (const number of both) expect(after[number]).toBe(before[number]);
+});
+
 test('pull request rows fill their computed height at every text scale', async ({ page }) => {
   for (const scale of [0.85, 1, 1.25]) {
     await page.addInitScript(uiScale => localStorage.setItem('l8git-workspace-prefs', JSON.stringify({ state: { uiScale }, version: 0 })), scale);
