@@ -5,7 +5,6 @@ use super::{
 };
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use std::{collections::HashMap, path::PathBuf};
@@ -195,27 +194,12 @@ pub(super) fn release_search_cache(repo: &str) {
     results.retain(|key, _| !key.starts_with(&prefix));
 }
 
-fn release_caches_when_idle() {
-    static RUNNING: AtomicBool = AtomicBool::new(false);
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let spawned = std::thread::Builder::new()
-        .name("l8git-search-cache".into())
-        .spawn(|| loop {
-            std::thread::sleep(SCAN_TTL);
-            let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
-            let mut results = results().lock().unwrap_or_else(|e| e.into_inner());
-            prune_scans(&mut scans);
-            prune_results(&mut results);
-            if scans.is_empty() && results.is_empty() {
-                RUNNING.store(false, Ordering::SeqCst);
-                return;
-            }
-        });
-    if spawned.is_err() {
-        RUNNING.store(false, Ordering::SeqCst);
-    }
+pub(crate) fn sweep_search_cache() -> bool {
+    let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+    let mut results = results().lock().unwrap_or_else(|e| e.into_inner());
+    prune_scans(&mut scans);
+    prune_results(&mut results);
+    !(scans.is_empty() && results.is_empty())
 }
 
 fn repo_state(git: &dyn Fn(&[&str]) -> Result<String, String>, hide_t3: bool) -> u64 {
@@ -274,7 +258,7 @@ fn cached_scan(
         scans.insert(key.to_string(), (now, now, out.clone()));
         prune_scans(&mut scans);
         drop(scans);
-        release_caches_when_idle();
+        crate::cache_sweep::schedule();
     }
     Ok(out)
 }
@@ -384,7 +368,7 @@ pub async fn repo_search_commits(
                 cache.insert(cache_key, (Instant::now(), Arc::new(hits)));
                 prune_results(&mut cache);
             }
-            release_caches_when_idle();
+            crate::cache_sweep::schedule();
         }
         Ok(page)
     })

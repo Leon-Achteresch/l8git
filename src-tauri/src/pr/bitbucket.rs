@@ -244,6 +244,7 @@ const DIFF_CACHE_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Default)]
 struct DiffCache {
     diffs: Vec<(String, Arc<String>)>,
+    used: Option<Instant>,
 }
 
 impl DiffCache {
@@ -260,12 +261,24 @@ impl DiffCache {
         while self.diffs.iter().map(|(_, diff)| diff.len()).sum::<usize>() > DIFF_CACHE_BYTES {
             self.diffs.remove(0);
         }
+        crate::cache_sweep::schedule();
     }
 }
 
+static DIFF_CACHE: Mutex<DiffCache> = Mutex::new(DiffCache { diffs: Vec::new(), used: None });
+
 fn diff_cache() -> std::sync::MutexGuard<'static, DiffCache> {
-    static CACHE: Mutex<DiffCache> = Mutex::new(DiffCache { diffs: Vec::new() });
-    CACHE.lock().unwrap_or_else(|error| error.into_inner())
+    let mut cache = DIFF_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    cache.used = Some(Instant::now());
+    cache
+}
+
+pub(super) fn sweep_diff_cache() -> bool {
+    let mut cache = DIFF_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.used.is_some_and(|used| used.elapsed() >= crate::cache_sweep::UNUSED_FOR) {
+        *cache = DiffCache::default();
+    }
+    !cache.diffs.is_empty()
 }
 
 fn pinned_diff_url(diff_url: &str, response: &reqwest::Response) -> Option<String> {

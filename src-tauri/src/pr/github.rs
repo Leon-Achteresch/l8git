@@ -246,6 +246,7 @@ impl FilePage {
 pub(super) struct FileCache {
     pages: Vec<(String, usize, FilePage)>,
     bytes: usize,
+    used: Option<Instant>,
 }
 
 impl FileCache {
@@ -280,12 +281,24 @@ impl FileCache {
         }
         self.bytes += bytes;
         self.pages.push((files_url.to_string(), bytes, page));
+        crate::cache_sweep::schedule();
     }
 }
 
+static FILE_CACHE: Mutex<FileCache> = Mutex::new(FileCache { pages: Vec::new(), bytes: 0, used: None });
+
 pub(super) fn file_cache() -> std::sync::MutexGuard<'static, FileCache> {
-    static CACHE: Mutex<FileCache> = Mutex::new(FileCache { pages: Vec::new(), bytes: 0 });
-    CACHE.lock().unwrap_or_else(|error| error.into_inner())
+    let mut cache = FILE_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    cache.used = Some(Instant::now());
+    cache
+}
+
+pub(super) fn sweep_file_cache() -> bool {
+    let mut cache = FILE_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.used.is_some_and(|used| used.elapsed() >= crate::cache_sweep::UNUSED_FOR) {
+        *cache = FileCache::default();
+    }
+    !cache.pages.is_empty()
 }
 
 async fn gh_file_page(

@@ -2,6 +2,7 @@ mod exports;
 mod agent_addons;
 mod agent_review;
 mod avatar;
+mod cache_sweep;
 pub mod agent_transport;
 mod capability_market;
 mod capability_sync;
