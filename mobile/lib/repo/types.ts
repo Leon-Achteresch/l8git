@@ -1,3 +1,5 @@
+import { stableRow } from '~/lib/stable-row';
+
 export type StatusEntry = {
   path: string;
   index_status: string;
@@ -102,9 +104,16 @@ function code(value: string, fallback: string): string {
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
+const itemCache: Record<ChangeSector, WeakMap<StatusEntry, ChangeItem>> = {
+  conflict: new WeakMap(),
+  staged: new WeakMap(),
+  unstaged: new WeakMap(),
+  untracked: new WeakMap(),
+};
+
 function itemFor(entry: StatusEntry, sector: ChangeSector): ChangeItem {
   const staged = sector === 'staged';
-  return {
+  return stableRow(itemCache[sector], entry, {
     key: `${sector}:${entry.path}`,
     path: entry.path,
     sector,
@@ -119,7 +128,7 @@ function itemFor(entry: StatusEntry, sector: ChangeSector): ChangeItem {
     additions: staged ? entry.additions_staged : entry.additions_unstaged,
     deletions: staged ? entry.deletions_staged : entry.deletions_unstaged,
     entry,
-  };
+  });
 }
 
 export function buildSections(entries: readonly StatusEntry[] | undefined): ChangeSections {

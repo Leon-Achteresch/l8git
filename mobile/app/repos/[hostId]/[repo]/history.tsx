@@ -27,13 +27,18 @@ import { StatusPill } from '~/components/shared/status-pill';
 import { SkeletonList } from '~/components/skeleton-list';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
+import { stableRow } from '~/lib/stable-row';
 import { palette } from '~/lib/theme';
 import { cn } from '~/lib/utils';
 
 type Entry = {
   commit: Commit;
   matchedPaths: readonly string[];
+  last: boolean;
 };
+
+const NO_PATHS: readonly string[] = [];
+const entryCache = new WeakMap<Commit, Entry>();
 
 export default function RepoHistoryScreen() {
   const router = useRouter();
@@ -51,12 +56,16 @@ export default function RepoHistoryScreen() {
   const [target, setTarget] = React.useState<CommitTarget | null>(null);
 
   const entries = React.useMemo<Entry[]>(() => {
-    if (searching) {
-      return (search.data?.pages ?? [])
-        .flat()
-        .map((hit) => ({ commit: hit.commit, matchedPaths: hit.matched_paths ?? [] }));
-    }
-    return (log.data?.pages ?? []).flat().map((commit) => ({ commit, matchedPaths: [] }));
+    const hits = searching
+      ? (search.data?.pages ?? []).flat()
+      : (log.data?.pages ?? []).flat().map((commit) => ({ commit, matched_paths: NO_PATHS }));
+    return hits.map((hit, index) =>
+      stableRow(entryCache, hit.commit, {
+        commit: hit.commit,
+        matchedPaths: hit.matched_paths ?? NO_PATHS,
+        last: index === hits.length - 1,
+      })
+    );
   }, [log.data, search.data, searching]);
 
   const active = searching ? search : log;
@@ -74,7 +83,7 @@ export default function RepoHistoryScreen() {
 
   const renderItem = React.useCallback(
     ({ item, index }: { item: Entry; index: number }) => {
-      const isLast = index === entries.length - 1;
+      const isLast = item.last;
       const paths = item.matchedPaths;
       const open = () =>
         setTarget({
@@ -133,7 +142,7 @@ export default function RepoHistoryScreen() {
         </View>
       );
     },
-    [entries.length, openCommit]
+    [openCommit]
   );
 
   if (!scope.online) {
@@ -193,6 +202,7 @@ export default function RepoHistoryScreen() {
       ) : (
         <FlatList
           data={entries}
+          windowSize={9}
           keyExtractor={(item) => item.commit.hash}
           renderItem={renderItem}
           contentContainerClassName="px-5 pb-24"
