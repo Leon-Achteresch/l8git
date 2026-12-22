@@ -190,7 +190,7 @@ export function overviewRows(groups: readonly AgentRepoGroup[]): AgentOverviewRo
     group.entries.forEach((entry, index) => {
       rows.push({
         type: 'thread',
-        key: `thread:${entry.key}`,
+        key: `thread:${group.key}:${entry.key}`,
         entry,
         first: index === 0,
         last: index === group.entries.length - 1,

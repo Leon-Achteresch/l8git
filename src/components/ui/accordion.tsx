@@ -12,9 +12,8 @@ const AccordionOpenSetContext = React.createContext<ReadonlySet<string> | null>(
 const AccordionItemOpenContext = React.createContext(false)
 const EMPTY_OPEN_SET: ReadonlySet<string> = new Set()
 
-function toOpenSet(value: string | string[] | undefined): ReadonlySet<string> {
-  if (Array.isArray(value)) return value.length > 0 ? new Set(value) : EMPTY_OPEN_SET
-  return value ? new Set([value]) : EMPTY_OPEN_SET
+function toOpenSet(openKey: string): ReadonlySet<string> {
+  return openKey ? new Set(openKey.split("\0")) : EMPTY_OPEN_SET
 }
 
 function Accordion({
@@ -27,11 +26,7 @@ function Accordion({
   )
   const currentValue = isControlled ? props.value : uncontrolledValue
   const openKey = Array.isArray(currentValue) ? currentValue.join("\0") : (currentValue ?? "")
-  const openSet = React.useMemo(
-    () => toOpenSet(currentValue),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- openKey captures value equality across inline arrays
-    [openKey],
-  )
+  const openSet = React.useMemo(() => toOpenSet(openKey), [openKey])
   const onValueChange = props.onValueChange as ((value: string | string[]) => void) | undefined
 
   const handleValueChange = React.useCallback(
