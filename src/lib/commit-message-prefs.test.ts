@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const memory = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/lib/platform/kv", () => ({
@@ -8,7 +8,8 @@ vi.mock("@/lib/platform/kv", () => ({
     removeItem: (key: string) => memory.delete(key),
   },
 }));
-import { readableCommitDraftJson, sanitizeCommitDrafts, useCommitMessagePrefs } from "./commit-message-prefs";
+import { notifyAppSuspend } from "@/lib/platform/lifecycle";
+import { DRAFT_SAVE_DELAY_MS, flushCommitDrafts, readableCommitDraftJson, sanitizeCommitDrafts, useCommitMessagePrefs } from "./commit-message-prefs";
 
 beforeEach(() => {
   memory.clear();
@@ -129,5 +130,75 @@ describe("repository commit drafts", () => {
     expect(readableCommitDraftJson("broken")).toBeNull();
     expect(readableCommitDraftJson(null)).toBeNull();
     expect(readableCommitDraftJson('{"state":{}}')).toBe('{"state":{}}');
+  });
+});
+
+describe("debounced draft writes", () => {
+  const KEY = "l8git-commit-message-prefs";
+  const saved = (path: string) => JSON.parse(memory.get(KEY) ?? "{}").state?.drafts?.[path]?.message;
+  const type = (path: string, text: string) => {
+    for (let end = 1; end <= text.length; end += 1) {
+      useCommitMessagePrefs.getState().setMessage(path, text.slice(0, end));
+    }
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    flushCommitDrafts();
+    vi.useRealTimers();
+  });
+
+  it("writes once after typing pauses", () => {
+    const write = vi.spyOn(memory, "set");
+    type("/one", "feat: add login");
+    expect(write).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(saved("/one")).toBe("feat: add login");
+    write.mockRestore();
+  });
+
+  it("saves at least every second while typing never pauses", () => {
+    for (let index = 0; index < 12; index += 1) {
+      useCommitMessagePrefs.getState().setMessage("/one", `draft ${index}`);
+      vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS / 2);
+    }
+    expect(saved("/one")).toMatch(/^draft \d+$/);
+  });
+
+  it("flushes pending text on blur, commit and repository switch", () => {
+    type("/one", "unsaved");
+    flushCommitDrafts();
+    expect(saved("/one")).toBe("unsaved");
+    vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS);
+    expect(saved("/one")).toBe("unsaved");
+  });
+
+  it("flushes pending text when the app is hidden or closed", () => {
+    type("/one", "unsaved");
+    notifyAppSuspend();
+    expect(saved("/one")).toBe("unsaved");
+  });
+
+  it("writes amend, seed and completed commits immediately together with pending text", () => {
+    const store = useCommitMessagePrefs.getState();
+    type("/one", "typed");
+    store.seedDraft("/two", "template");
+    expect(saved("/one")).toBe("typed");
+    expect(saved("/two")).toBe("template");
+    type("/one", "typed more");
+    store.completeCommit("/one", "");
+    expect(saved("/one")).toBe("");
+    vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS * 2);
+    expect(saved("/one")).toBe("");
+  });
+
+  it("does not lose pending text on rehydration", async () => {
+    type("/one", "unsaved");
+    await useCommitMessagePrefs.persist.rehydrate();
+    expect(useCommitMessagePrefs.getState().drafts["/one"].message).toBe("unsaved");
   });
 });
