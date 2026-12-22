@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::credentials::HttpsCredential;
 use crate::pr::{detect_provider, Provider, RemoteHandle};
-use crate::providers::http_client;
+use crate::providers::{http_client, http_client_without_redirects, shared_client, SharedClient};
 use crate::secrets::{delete_secret, get_secret, set_secret};
 
 #[derive(Serialize, Clone)]
@@ -270,7 +270,11 @@ async fn store_account(
     secret: StoredSecret,
 ) -> Result<HubAccount, String> {
     let account = viewer(host, provider, &secret).await?;
-    let key = secret_key(host, &account.login);
+    save_account(account, secret).await
+}
+
+async fn save_account(account: HubAccount, secret: StoredSecret) -> Result<HubAccount, String> {
+    let key = secret_key(&account.host, &account.login);
     let raw = serde_json::to_string(&secret).map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || set_secret(&key, &raw))
         .await
@@ -387,9 +391,14 @@ pub async fn hub_connect(
         }
         other => return Err(coded!(HubUnknownSignInMethod, method = other)),
     };
+    let viewers = secrets.into_iter().map(|secret| {
+        let host = host.clone();
+        tokio::spawn(async move { viewer(&host, provider, &secret).await.map(|account| (account, secret)) })
+    });
     let mut out = Vec::new();
-    for secret in secrets {
-        out.push(store_account(&host, provider, secret).await?);
+    for viewer in viewers.collect::<Vec<_>>() {
+        let (account, secret) = viewer.await.map_err(|e| e.to_string())??;
+        out.push(save_account(account, secret).await?);
     }
     Ok(out)
 }
@@ -491,7 +500,7 @@ fn download_path(full_name: &str, kind: &str, id: u64) -> Result<(String, String
 }
 
 /// Bounded local-only download. Authenticate only the API request; signed storage
-/// redirects are fetched with a fresh unauthenticated client and HTTPS only.
+/// redirects are fetched with a separate unauthenticated client and HTTPS only.
 #[tauri::command]
 pub async fn hub_download(
     host: String,
@@ -555,6 +564,7 @@ pub async fn hub_job_log(
 const MAX_DOWNLOAD_MIB: usize = 64;
 const MAX_LOG_TEXT_BYTES: usize = 16 * 1024 * 1024;
 const QUEUED_CHUNKS: usize = 8;
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 fn download_too_large(limit_mib: usize) -> String {
     format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it")
@@ -655,7 +665,6 @@ async fn download_github_bytes(
 }
 
 async fn open_github_download(host: String, login: String, url: String) -> Result<reqwest::Response, String> {
-    use std::time::Duration;
     let (h, l) = (host.clone(), login);
     let secret = tokio::task::spawn_blocking(move || load_secret(&h, &l))
         .await
@@ -664,12 +673,9 @@ async fn open_github_download(host: String, login: String, url: String) -> Resul
     if provider != Provider::GitHub {
         return Err("Downloads are only supported on GitHub".into());
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(90))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http_client_without_redirects()?;
     let mut response = authed(client.get(&url), provider, &secret)
+        .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .await
         .map_err(|_| "GitHub download request failed".to_string())?;
@@ -689,9 +695,10 @@ async fn open_github_download(host: String, login: String, url: String) -> Resul
         {
             return Err("Download redirect must use HTTPS without credentials".into());
         }
-        let unsigned = reqwest::Client::builder()
-            .timeout(Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+        static UNSIGNED: SharedClient = SharedClient::new(None);
+        let unsigned = shared_client(
+            &UNSIGNED,
+            reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5
                     || attempt.url().scheme() != "https"
                     || !attempt.url().username().is_empty()
@@ -701,11 +708,11 @@ async fn open_github_download(host: String, login: String, url: String) -> Resul
                 } else {
                     attempt.follow()
                 }
-            }))
-            .build()
-            .map_err(|e| e.to_string())?;
+            }),
+        )?;
         response = unsigned
             .get(target)
+            .timeout(DOWNLOAD_TIMEOUT)
             .send()
             .await
             .map_err(|_| "Artifact storage download failed".to_string())?;
