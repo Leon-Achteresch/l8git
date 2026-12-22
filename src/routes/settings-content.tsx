@@ -490,7 +490,7 @@ export function Settings() {
               {renderHeader(PanelLeft, t("settings.sidebarSectionTitle"), t("settings.sidebarSectionSubtitle"))}
               <ShellLayoutCard />
               <LayoutPrefsCard />
-              <MountLater>
+              <MountLater steps={isSearching ? 0 : 1}>
                 <SidebarCustomizeSection />
               </MountLater>
             </section>

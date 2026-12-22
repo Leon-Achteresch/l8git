@@ -49,11 +49,11 @@ export async function pollReminders(fetchChecks: (account: HubAccount, repo: str
     const checks = toReminderChecks(rows);
     for (const [id, r] of list) {
       if (!checkReminderReady(r, checks)) continue;
-      if (!useGithubWorkspace.getState().claimReminder(id)) continue;
-      const conclusion = checks.filter((c) => c.headSha === r.headSha && c.name === r.checkName).map((c) => c.conclusion ?? "completed");
       if (!resolvedSend) {
         resolvedSend = (await import("@/lib/notifications")).notify;
       }
+      if (!useGithubWorkspace.getState().claimReminder(id)) continue;
+      const conclusion = checks.filter((c) => c.headSha === r.headSha && c.name === r.checkName).map((c) => c.conclusion ?? "completed");
       void resolvedSend({
         kind: "checkReminder",
         key: `check-reminder:${id}`,

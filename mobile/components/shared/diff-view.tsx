@@ -103,18 +103,19 @@ const GutterRun = React.memo(function GutterRun({
   width: number;
 }) {
   const half = (width - 10) / 2;
-  const height = ROW_HEIGHT * run.rows.length;
   const oldLines = run.rows.map((r) => (r.oldNo != null ? String(r.oldNo) : ' ')).join('\n');
   const newLines = run.rows.map((r) => (r.newNo != null ? String(r.newNo) : ' ')).join('\n');
   return (
-    <View style={{ height, width }} className={GUTTER_SURFACE_CLASS[run.kind]}>
+    <View style={{ width }} className={GUTTER_SURFACE_CLASS[run.kind]}>
       <Text
-        style={{ ...MONO_RUN_TEXT, width: half, height }}
+        allowFontScaling={false}
+        style={{ ...MONO_RUN_TEXT, width: half }}
         className="text-muted-foreground/45 text-right font-mono">
         {oldLines}
       </Text>
       <Text
-        style={{ ...MONO_RUN_TEXT, width: half, height }}
+        allowFontScaling={false}
+        style={{ ...MONO_RUN_TEXT, width: half }}
         className="text-muted-foreground/45 text-right font-mono">
         {newLines}
       </Text>
@@ -123,19 +124,19 @@ const GutterRun = React.memo(function GutterRun({
 });
 
 const CodeRun = React.memo(function CodeRun({ run }: { run: DiffRowRun }) {
-  const height = ROW_HEIGHT * run.rows.length;
   const prefix = PREFIX[run.kind];
   const content = run.rows
     .map((r) => {
-      const line = `${prefix}${expandTabs(r.text)}`;
+      const safe = expandTabs(r.text).replace(/[\r\f\v\u0085\u2028\u2029]/g, '\uFFFD');
+      const line = `${prefix}${safe}`;
       return line.length > 0 ? line : ' ';
     })
     .join('\n');
   return (
     <View
-      style={{ height, borderLeftWidth: 2, borderLeftColor: ROW_BORDER[run.kind] }}
+      style={{ borderLeftWidth: 2, borderLeftColor: ROW_BORDER[run.kind] }}
       className={CODE_SURFACE_CLASS[run.kind]}>
-      <Text style={{ ...MONO_RUN_TEXT, height }} className={CODE_TEXT_CLASS[run.kind]}>
+      <Text allowFontScaling={false} style={MONO_RUN_TEXT} className={CODE_TEXT_CLASS[run.kind]}>
         {content}
       </Text>
     </View>

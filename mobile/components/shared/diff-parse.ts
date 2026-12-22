@@ -241,7 +241,6 @@ export type DiffRowRun = {
 
 const MAX_RUN_LINES = 32;
 
-/** Groups consecutive rows of the same kind into bounded runs to cut React Native View/Text count. */
 export function groupDiffRows(
   rows: readonly DiffRow[],
   maxRunLines = MAX_RUN_LINES,
