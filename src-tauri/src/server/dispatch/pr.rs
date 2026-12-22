@@ -2,7 +2,7 @@ pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Option<Result<Vec<u8>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
@@ -200,11 +200,11 @@ pub async fn dispatch(
 #[cfg(test)]
 mod tests {
     use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
-    fn ctx() -> (DispatchCtx, mpsc::Receiver<Value>) {
+    fn ctx() -> (DispatchCtx, mpsc::Receiver<axum::body::Bytes>) {
         let state = ServerState::new("host".into(), [7u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(crate::server::state::OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
@@ -236,13 +236,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(out, json!([]));
+        assert_eq!(out, b"[]");
 
         let out = super::dispatch("list_workflow_files", json!({ "path": missing_repo() }), &ctx)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(out, json!([]));
+        assert_eq!(out, b"[]");
 
         let err = super::dispatch(
             "read_workflow_file",
@@ -251,7 +251,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(err, Err(crate::coded!(WorkflowExtension)));
+        assert_eq!(err.err(), Some(crate::coded!(WorkflowExtension)));
     }
 
     #[tokio::test]
@@ -260,7 +260,7 @@ mod tests {
         let err = super::dispatch("pr_set_auto_merge", json!({ "path": "." }), &ctx)
             .await
             .unwrap();
-        assert_eq!(err, Err(crate::coded!(ServerMissingArgument, name = "prNodeId")));
+        assert_eq!(err.err(), Some(crate::coded!(ServerMissingArgument, name = "prNodeId")));
 
         let err = super::dispatch(
             "get_workflow_jobs",

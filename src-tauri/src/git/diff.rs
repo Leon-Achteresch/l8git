@@ -312,65 +312,73 @@ fn run_local_git(repo: &PathBuf, args: &[&str]) -> Result<String, String> {
     run_git_command(crate::cmd::local_git_command(), repo, args)
 }
 
-fn first_parent(repo: &PathBuf, commit: &str) -> Result<Option<String>, String> {
-    let line = run_local_git(repo, &["rev-list", "--parents", "-n", "1", commit])?;
-    Ok(line.split_whitespace().nth(1).map(str::to_owned))
+fn is_full_hash(revision: &str) -> bool {
+    matches!(revision.len(), 40 | 64) && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn commit_with_parent(repo: &PathBuf, revision: &str) -> Result<(String, Option<String>), String> {
-    if matches!(revision.len(), 40 | 64) && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        let revision = format!("{revision}^{{commit}}");
-        if let Ok(line) = run_local_git(repo, &["rev-list", "--parents", "-n", "1", &revision, "--"]) {
-            let mut hashes = line.split_whitespace().map(str::to_owned);
-            if let Some(commit) = hashes.next() {
-                return Ok((commit, hashes.next()));
-            }
+pub(crate) fn commit_with_parent(repo: &PathBuf, revision: &str) -> Result<(String, Option<String>), String> {
+    let parents = |revision: &str| {
+        let line = run_local_git(repo, &["rev-list", "--parents", "-n", "1", revision, "--"])?;
+        let mut hashes = line.split_whitespace().map(str::to_owned);
+        Ok::<_, String>((hashes.next(), hashes.next()))
+    };
+    if is_full_hash(revision) {
+        if let Ok((Some(commit), parent)) = parents(&format!("{revision}^{{commit}}")) {
+            return Ok((commit, parent));
         }
     }
     let commit = file_reads::commit_revision_with(crate::cmd::local_git_command(), repo, revision)?;
-    let parent = first_parent(repo, &commit)?;
+    let (_, parent) = parents(&commit)?;
     Ok((commit, parent))
 }
 
-fn commit_changed_files(
-    repo: &PathBuf,
-    commit: &str,
-    parent: Option<&str>,
-) -> Result<(Vec<CommitChangedFile>, bool), String> {
-    let revisions = parent.map_or_else(|| vec!["--root", commit], |parent| vec![parent, commit]);
+fn show_commit(repo: &PathBuf, commit: &str, stats: &[&str]) -> Result<String, String> {
     let mut args = vec![
-        "diff-tree",
-        "-r",
-        "--no-commit-id",
+        "-c",
+        "log.showRoot=true",
+        "-c",
+        "diff.algorithm=default",
+        "-c",
+        "diff.relative=false",
+        "-c",
+        "diff.ignoreSubmodules=none",
+        "show",
+        "--no-color",
+        "--no-notes",
         "--no-ext-diff",
         "--no-textconv",
-        "-z",
+        COMMIT_TEXT_ENCODING,
+        "--format=fuller",
     ];
-    let options_start = args.len();
-    args.extend(["--numstat", "-M"]);
-    args.extend(&revisions);
-    let (map, stats_unavailable) = match run_local_git(repo, &args) {
-        Ok(numstat) => (parse_numstat(&numstat), false),
-        Err(stat_error) => {
-            // The trees can still name changes when Git cannot read their contents.
-            // Skip similarity detection: it would need the same unavailable blobs.
-            args.truncate(options_start);
-            args.extend(["--name-only", "--no-renames"]);
-            args.extend(revisions);
-            let paths = run_local_git(repo, &args).map_err(|_| stat_error)?;
-            let map = paths
-                .split_terminator('\0')
-                .map(|path| (path.to_string(), NumStat::default()))
-                .collect();
-            (map, true)
+    args.extend(stats);
+    args.extend([commit, "--"]);
+    run_local_git(repo, &args)
+}
+
+fn numstat_path(record: &str) -> Option<&str> {
+    fn after_count(text: &str) -> Option<&str> {
+        let digits = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = if digits.len() < text.len() { digits } else { text.strip_prefix('-')? };
+        rest.strip_prefix('\t')
+    }
+    after_count(after_count(record)?)
+}
+
+fn split_numstat(raw: &str) -> Option<(String, &str)> {
+    let mut start = 0;
+    while numstat_path(&raw[start..]).is_none() {
+        match raw[start..].find(['\n', '\0']) {
+            Some(end) => start += end + 1,
+            None => return Some((raw.replace('\0', "\n"), "")),
         }
-    };
-    let mut files: Vec<CommitChangedFile> = map
-        .into_iter()
-        .map(CommitChangedFile::from_numstat)
-        .collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok((files, stats_unavailable))
+    }
+    let mut rest = &raw[start..];
+    while let Some(path) = numstat_path(rest) {
+        let names = if path.starts_with('\0') { 3 } else { 1 };
+        rest = path.splitn(names + 1, '\0').nth(names)?;
+    }
+    let header = raw[..start].strip_suffix('\0').map_or_else(|| raw[..start].into(), |header| format!("{header}\n"));
+    Some((header + rest, &raw[start..raw.len() - rest.len()]))
 }
 
 #[tauri::command]
@@ -383,35 +391,48 @@ pub async fn repo_commit_inspect(
         if commit.trim().is_empty() {
             return Err(required(Label::CommitRef));
         }
-        let (commit, parent) = commit_with_parent(&repo, &commit)?;
-        let header = |with_stat: bool| {
-            let mut args = vec![
-                "show",
-                "--no-color",
-                "--no-notes",
-                "--no-patch",
-                "--no-ext-diff",
-                "--no-textconv",
-                COMMIT_TEXT_ENCODING,
-                "--format=fuller",
-            ];
-            if with_stat {
-                args.push("--stat=200");
-            }
-            args.push(&commit);
-            run_local_git(&repo, &args)
-        };
-        let (changed, stat_header) = std::thread::scope(|scope| {
-            let stat_header = scope.spawn(|| header(true));
-            let changed = commit_changed_files(&repo, &commit, parent.as_deref());
-            (changed, stat_header.join())
-        });
-        let (files, file_stats_unavailable) = changed?;
-        let header = if file_stats_unavailable {
-            header(false)?
+        let commit = if is_full_hash(&commit) {
+            format!("{commit}^{{commit}}")
         } else {
-            stat_header.map_err(|_| "commit header thread panicked")??
+            file_reads::commit_revision_with(crate::cmd::local_git_command(), &repo, &commit)?
         };
+        let shown = show_commit(&repo, &commit, &["--stat=200", "--numstat", "-z", "-M"]);
+        let (header, stats, file_stats_unavailable) = match shown {
+            Ok(raw) => {
+                let (header, numstat) = split_numstat(&raw).ok_or("Incomplete Git commit statistics")?;
+                (header, parse_numstat(numstat), false)
+            }
+            Err(stat_error) => {
+                // The trees can still name changes when Git cannot read their contents.
+                // Skip similarity detection: it would need the same unavailable blobs.
+                let commit = commit.trim_end_matches("^{commit}");
+                let (commit, parent) = commit_with_parent(&repo, commit)?;
+                let paths = run_local_git(
+                    &repo,
+                    &[
+                        "diff-tree",
+                        "-r",
+                        "--no-commit-id",
+                        "-z",
+                        "--name-only",
+                        "--no-renames",
+                        parent.as_deref().unwrap_or("--root"),
+                        &commit,
+                    ],
+                )
+                .map_err(|_| stat_error)?;
+                let stats = paths
+                    .split_terminator('\0')
+                    .map(|path| (path.to_string(), NumStat::default()))
+                    .collect();
+                (show_commit(&repo, &commit, &["--no-patch"])?, stats, true)
+            }
+        };
+        let mut files: Vec<CommitChangedFile> = stats
+            .into_iter()
+            .map(CommitChangedFile::from_numstat)
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(CommitInspectResponse {
             header: header.trim().to_string(),
             files,
@@ -468,62 +489,67 @@ fn commit_file_diff(
     file: &str,
     previous_file: Option<&str>,
 ) -> Result<CommitFileDiffResponse, String> {
-    let (commit, parent) = commit_with_parent(repo, revision)?;
     let file = file_reads::file_path(file)?;
     let previous = previous_file.map(file_reads::file_path).transpose()?;
-    // diff-tree avoids ambiguous empty --format handling on older Git for Windows.
-    let mut args = vec![
-        "--literal-pathspecs",
-        "diff-tree",
-        "-p",
-        "--no-commit-id",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-    ];
-    if previous.is_some() {
-        args.push("--find-renames");
-    }
-    args.push(parent.as_deref().unwrap_or("--root"));
-    args.extend([commit.as_str(), "--", &file]);
-    if let Some(source) = &previous {
-        args.push(source);
-    }
-    let diff = run_git_command_output(crate::cmd::local_git_command(), repo, &args)
-        .and_then(|output| {
-            // Git can return success with a partial patch and a read diagnostic.
-            if !output.stderr.is_empty() {
-                return Err(merged_failure_message(
-                    "",
-                    &String::from_utf8_lossy(&output.stderr),
-                ));
-            }
-            Ok(decode_git_text(output.stdout))
-        })
-        .map_err(|error| {
-            let missing = [
-                Some((commit.as_str(), file.as_str())),
-                parent
-                    .as_deref()
-                    .map(|rev| (rev, previous.as_deref().unwrap_or(&file))),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|(rev, path)| {
-                let oid = file_reads::commit_tree_blob_oid(
-                    crate::cmd::local_git_command(),
-                    repo,
-                    rev,
-                    path,
-                );
-                matches!(oid, Ok(Some(oid)) if is_missing_promisor_blob(repo, rev, path, &oid))
-            });
-            if missing {
-                coded!(GitMissingLocalCommitFile)
-            } else {
-                error
-            }
-        })?;
+    let read = |parent: &str, commit: &str| {
+        // diff-tree avoids ambiguous empty --format handling on older Git for Windows.
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff-tree",
+            "-p",
+            "--no-commit-id",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ];
+        if previous.is_some() {
+            args.push("--find-renames");
+        }
+        args.extend([parent, commit, "--", &file]);
+        args.extend(previous.as_deref());
+        let output = run_git_command_output(crate::cmd::local_git_command(), repo, &args)?;
+        // Git can return success with a partial patch and a read diagnostic.
+        if !output.stderr.is_empty() {
+            return Err(merged_failure_message(
+                "",
+                &String::from_utf8_lossy(&output.stderr),
+            ));
+        }
+        Ok(decode_git_text(output.stdout))
+    };
+    let direct = is_full_hash(revision)
+        .then(|| read(&format!("{revision}^1"), &format!("{revision}^{{commit}}")).ok())
+        .flatten();
+    let diff = match direct {
+        Some(diff) => diff,
+        None => {
+            let (commit, parent) = commit_with_parent(repo, revision)?;
+            read(parent.as_deref().unwrap_or("--root"), &commit).map_err(|error| {
+                let missing = [
+                    Some((commit.as_str(), file.as_str())),
+                    parent
+                        .as_deref()
+                        .map(|rev| (rev, previous.as_deref().unwrap_or(&file))),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|(rev, path)| {
+                    let oid = file_reads::commit_tree_blob_oid(
+                        crate::cmd::local_git_command(),
+                        repo,
+                        rev,
+                        path,
+                    );
+                    matches!(oid, Ok(Some(oid)) if is_missing_promisor_blob(repo, rev, path, &oid))
+                });
+                if missing {
+                    coded!(GitMissingLocalCommitFile)
+                } else {
+                    error
+                }
+            })?
+        }
+    };
 
     if diff_reports_binary(&diff) {
         return Ok(CommitFileDiffResponse {

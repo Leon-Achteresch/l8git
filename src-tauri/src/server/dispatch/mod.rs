@@ -5,11 +5,14 @@ pub mod gitops;
 pub mod pr;
 pub mod system;
 
+use std::fmt::Write;
+
+use axum::body::Bytes;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 use crate::server::state::DispatchCtx;
@@ -20,12 +23,12 @@ pub const RAW_PAYLOAD_KEY: &str = "__raw__";
 #[cfg(test)]
 pub const TEST_SLEEP_COMMAND: &str = "__test_sleep";
 
-pub async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Result<Value, String> {
+pub async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     if cmd == TEST_SLEEP_COMMAND {
         let millis = args.get("millis").and_then(Value::as_u64).unwrap_or_default();
         std::thread::sleep(std::time::Duration::from_millis(millis));
-        return Ok(json!("slept"));
+        return to_json(Ok("slept"));
     }
     // Hub tokens stay local-only: a remote client must not reach them via `hub:` paths.
     if args["path"].as_str().is_some_and(|p| p.starts_with(crate::pr::HUB_PATH_PREFIX)) {
@@ -94,13 +97,23 @@ pub fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
     }
 }
 
-pub fn body_to_value(body: InvokeResponseBody) -> Value {
+fn chan_frame(id: i64, arg: &str, body: InvokeResponseBody) -> Bytes {
+    let payload = match &body {
+        InvokeResponseBody::Json(raw) => raw.len(),
+        InvokeResponseBody::Raw(bytes) => bytes.len().div_ceil(3) * 4,
+    };
+    let mut frame = String::with_capacity(payload + arg.len() + 96);
+    let _ = write!(frame, r#"{{"type":"chan","id":{id},"arg":"{arg}","payload":"#);
     match body {
-        InvokeResponseBody::Json(raw) => {
-            serde_json::from_str(&raw).unwrap_or(Value::String(raw))
+        InvokeResponseBody::Json(raw) => frame.push_str(&raw),
+        InvokeResponseBody::Raw(bytes) => {
+            let _ = write!(frame, r#"{{"{RAW_PAYLOAD_KEY}":""#);
+            B64.encode_string(bytes, &mut frame);
+            frame.push_str("\"}");
         }
-        InvokeResponseBody::Raw(bytes) => json!({ RAW_PAYLOAD_KEY: B64.encode(bytes) }),
     }
+    frame.push('}');
+    frame.into()
 }
 
 pub fn channel_arg<T>(args: &Value, ctx: &DispatchCtx, name: &str) -> Result<Channel<T>, String> {
@@ -120,7 +133,7 @@ pub fn channel_arg<T>(args: &Value, ctx: &DispatchCtx, name: &str) -> Result<Cha
     let req_id = ctx.req_id;
     let arg_name = camel;
     Ok(Channel::new(move |body| {
-        if conn.send_chan(req_id, &arg_name, body_to_value(body)) {
+        if conn.send(chan_frame(req_id, &arg_name, body)) {
             return Ok(());
         }
         Err(tauri::Error::Io(std::io::Error::new(
@@ -130,8 +143,8 @@ pub fn channel_arg<T>(args: &Value, ctx: &DispatchCtx, name: &str) -> Result<Cha
     }))
 }
 
-pub fn to_json<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
-    result.and_then(|value| serde_json::to_value(value).map_err(|e| e.to_string()))
+pub fn to_json<T: Serialize>(result: Result<T, String>) -> Result<Vec<u8>, String> {
+    result.and_then(|value| serde_json::to_vec(&value).map_err(|e| e.to_string()))
 }
 
 #[macro_export]
@@ -183,9 +196,10 @@ mod tests {
     use super::*;
     use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
     use std::sync::Arc;
+    use serde_json::json;
     use tokio::sync::mpsc;
 
-    fn ctx() -> (DispatchCtx, mpsc::Receiver<Value>) {
+    fn ctx() -> (DispatchCtx, mpsc::Receiver<Bytes>) {
         let state = ServerState::new("host".into(), [7u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(crate::server::state::OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
@@ -193,7 +207,7 @@ mod tests {
     }
 
     async fn demo(cmd: &str, args: Value, ctx: &DispatchCtx) -> Option<Result<Value, String>> {
-        crate::dispatch_table! {
+        let reply: Option<Result<Vec<u8>, String>> = crate::dispatch_table! {
             cmd, args, ctx;
 
             "echo_command" (repo_path: String, limit: Option<u32>) => {
@@ -221,7 +235,8 @@ mod tests {
             "failing_command" () => {
                 Err::<Value, String>("__REMOTE_CANCELED__".into())
             }
-        }
+        };
+        Some(reply?.map(|raw| serde_json::from_slice(&raw).unwrap()))
     }
 
     #[test]
@@ -279,7 +294,7 @@ mod tests {
         assert_eq!(out, json!("done"));
         let frame = rx.try_recv().unwrap();
         assert_eq!(
-            frame,
+            serde_json::from_slice::<Value>(&frame).unwrap(),
             json!({
                 "type": "chan",
                 "id": 42,
@@ -344,9 +359,14 @@ mod tests {
 
     #[test]
     fn raw_channel_payloads_are_base64_wrapped() {
-        let value = body_to_value(InvokeResponseBody::Raw(vec![1, 2, 3]));
-        assert_eq!(value, json!({ "__raw__": "AQID" }));
-        let value = body_to_value(InvokeResponseBody::Json("{\"a\":1}".into()));
-        assert_eq!(value, json!({ "a": 1 }));
+        let frame = |body| serde_json::from_slice::<Value>(&chan_frame(-4, "onData", body)).unwrap();
+        assert_eq!(
+            frame(InvokeResponseBody::Raw(vec![1, 2, 3, 4])),
+            json!({ "type": "chan", "id": -4, "arg": "onData", "payload": { "__raw__": "AQIDBA==" } })
+        );
+        assert_eq!(
+            frame(InvokeResponseBody::Json(r#"{"a":"\"}\n"}"#.into())),
+            json!({ "type": "chan", "id": -4, "arg": "onData", "payload": { "a": "\"}\n" } })
+        );
     }
 }

@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use base64::Engine as _;
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
@@ -18,6 +18,7 @@ pub const HKDF_INFO: &[u8] = b"l8git-remote-v1";
 pub const PSK_LEN: usize = 32;
 pub const HOST_ID_LEN: usize = 16;
 pub const HELLO_NONCE_LEN: usize = 16;
+const TAG_LEN: usize = 16;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -107,17 +108,18 @@ pub struct Sealer {
 impl Sealer {
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
         let nonce = nonce_bytes(self.counter);
-        let ciphertext = self
+        let mut frame = Vec::with_capacity(nonce.len() + plaintext.len() + TAG_LEN);
+        frame.extend_from_slice(&nonce);
+        frame.extend_from_slice(plaintext);
+        let tag = self
             .cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext)
+            .encrypt_in_place_detached(Nonce::from_slice(&nonce), b"", &mut frame[nonce.len()..])
             .map_err(|_| "encryption failed".to_string())?;
+        frame.extend_from_slice(&tag);
         self.counter = self
             .counter
             .checked_add(1)
             .ok_or_else(|| "nonce counter exhausted".to_string())?;
-        let mut frame = Vec::with_capacity(nonce.len() + ciphertext.len());
-        frame.extend_from_slice(&nonce);
-        frame.extend_from_slice(&ciphertext);
         Ok(frame)
     }
 

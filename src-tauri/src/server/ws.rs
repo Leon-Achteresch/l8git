@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::Response;
@@ -155,7 +156,7 @@ pub async fn session(state: Arc<ServerState>, mut inbox: Inbox, wire: Wire) -> R
         return Err("auth-Tag ungültig".into());
     }
 
-    let (outbox, out_rx) = mpsc::channel::<Value>(OUTBOX_CAPACITY);
+    let (outbox, out_rx) = mpsc::channel(OUTBOX_CAPACITY);
     let conn = Arc::new(ConnectionHandle::new(state.next_connection_id(), outbox));
     #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
     let workspace_session = state.workspace_fetch_authority.register(conn.id)?;
@@ -189,9 +190,9 @@ pub async fn session(state: Arc<ServerState>, mut inbox: Inbox, wire: Wire) -> R
     result
 }
 
-async fn writer_loop(wire: Wire, mut sealer: Sealer, mut out_rx: mpsc::Receiver<Value>) {
+async fn writer_loop(wire: Wire, mut sealer: Sealer, mut out_rx: mpsc::Receiver<Bytes>) {
     while let Some(frame) = out_rx.recv().await {
-        let Ok(sealed) = sealer.seal_json(&frame) else {
+        let Ok(sealed) = sealer.seal(&frame) else {
             break;
         };
         if wire.send(Frame::Binary(sealed)).await.is_err() {
@@ -204,8 +205,8 @@ async fn event_loop(state: Arc<ServerState>, conn: Arc<ConnectionHandle>) {
     let mut rx = state.events.subscribe();
     loop {
         match rx.recv().await {
-            Ok(event) => {
-                if !conn.send_event(&event.name, event.payload) {
+            Ok(frame) => {
+                if !conn.send(frame) {
                     return;
                 }
             }
@@ -290,7 +291,7 @@ fn frame_id(frame: &Value) -> Option<i64> {
 fn handle_frame(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending: &Pending, frame: Value) {
     match frame.get("type").and_then(Value::as_str).unwrap_or_default() {
         "ping" => {
-            conn.send_pong(frame.get("t").cloned().unwrap_or(Value::Null));
+            conn.send_pong(frame.get("t").unwrap_or(&Value::Null));
         }
         "cancel" => {
             let Some(id) = frame_id(&frame) else {
@@ -351,7 +352,8 @@ fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending
         let result = tokio::task::spawn_blocking(move || {
             let result = exec::run(dispatch::dispatch(&cmd, args, &ctx), canceled);
             if let (Some((cmd, args)), Ok(data)) = (&tracked, &result) {
-                ctx.conn.record_resource(&ctx.state, cmd, args, data);
+                let data = serde_json::from_slice(data).unwrap_or_default();
+                ctx.conn.record_resource(&ctx.state, cmd, args, &data);
             }
             result
         })
@@ -377,19 +379,21 @@ fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::state::Outgoing;
 
-    fn harness() -> (Arc<ServerState>, Arc<ConnectionHandle>, Pending, mpsc::Receiver<Value>) {
+    fn harness() -> (Arc<ServerState>, Arc<ConnectionHandle>, Pending, mpsc::Receiver<Bytes>) {
         let state = ServerState::new("host".into(), [3u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
         (state, conn, Arc::new(Mutex::new(HashMap::new())), rx)
     }
 
-    async fn drain(rx: &mut mpsc::Receiver<Value>) -> Value {
-        tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+    async fn drain(rx: &mut mpsc::Receiver<Bytes>) -> Value {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
             .await
             .expect("frame arrives")
-            .expect("channel open")
+            .expect("channel open");
+        serde_json::from_slice(&frame).expect("frame is JSON")
     }
 
     #[tokio::test]
@@ -762,10 +766,7 @@ mod tests {
         }
         state
             .events
-            .send(crate::server::state::BroadcastEvent {
-                name: "repo-changed".into(),
-                payload: json!("/tmp/repo"),
-            })
+            .send(Outgoing::Event { name: "repo-changed", payload: &json!("/tmp/repo") }.encode())
             .unwrap();
         assert_eq!(
             drain(&mut rx).await,

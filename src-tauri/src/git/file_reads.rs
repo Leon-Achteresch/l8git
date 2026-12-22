@@ -291,51 +291,6 @@ pub(super) fn guarded_link_path(
     }
 }
 
-pub(super) fn git_with_input(
-    repo: &PathBuf,
-    args: &[&str],
-    contents: Vec<u8>,
-) -> Result<String, String> {
-    use std::io::Write;
-    use std::process::Stdio;
-    let span = crate::cmdlog::start(&repo.to_string_lossy(), args);
-    let mut child = match crate::cmd::local_git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            span.finish(false);
-            return Err(format!("failed to run git: {error}"));
-        }
-    };
-    let mut stdin = child.stdin.take().ok_or("Git stdin is unavailable")?;
-    let writer = std::thread::spawn(move || stdin.write_all(&contents));
-    let output = child.wait_with_output();
-    let written = writer.join().map_err(|_| "Git input writer panicked");
-    let output = match output {
-        Ok(output) => output,
-        Err(error) => {
-            span.finish(false);
-            return Err(format!("failed to wait for git: {error}"));
-        }
-    };
-    span.finish(output.status.success());
-    if !output.status.success() {
-        return Err(super::merged_failure_message(
-            &String::from_utf8_lossy(&output.stdout),
-            &String::from_utf8_lossy(&output.stderr),
-        ));
-    }
-    written?.map_err(|e| format!("Cannot send file contents to Git: {e}"))?;
-    Ok(super::decode_git_text(output.stdout))
-}
-
 /// Resolve an exact file to an immutable blob object. `None` selects stage zero
 /// of the index; `Some` selects a pinned commit. Missing files remain distinct
 /// from invalid revisions, conflicted index entries, and Git failures.

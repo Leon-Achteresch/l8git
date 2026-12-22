@@ -164,12 +164,12 @@ mod tests {
     use super::*;
     use crate::server::dispatch::{camel_case, dispatch};
     use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
-    fn ctx(cmd: &str) -> (DispatchCtx, mpsc::Receiver<Value>) {
+    fn ctx(cmd: &str) -> (DispatchCtx, mpsc::Receiver<axum::body::Bytes>) {
         let state = ServerState::new("host".into(), [5u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(crate::server::state::OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
@@ -214,8 +214,8 @@ mod tests {
             let (c, _rx) = ctx(&arm.name);
             let result = dispatch(&arm.name, json!({}), &c).await;
             assert_eq!(
-                result,
-                Err(crate::coded!(ServerMissingArgument, name = camel_case(&required))),
+                result.err(),
+                Some(crate::coded!(ServerMissingArgument, name = camel_case(&required))),
                 "{} did not report its first required argument",
                 arm.name
             );

@@ -1440,17 +1440,17 @@ async fn repo_blame_maps_every_line_to_its_introducing_commit() {
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0].line_no, 1);
     assert_eq!(entries[0].content, "alpha");
-    assert_eq!(entries[0].commit_hash, first);
-    assert_eq!(entries[0].author, "Test User");
-    assert_eq!(entries[0].summary, "first commit");
-    assert_eq!(entries[0].short_hash, first[..8]);
+    assert_eq!(*entries[0].commit_hash, first);
+    assert_eq!(&*entries[0].author, "Test User");
+    assert_eq!(&*entries[0].summary, "first commit");
+    assert_eq!(*entries[0].short_hash, first[..8]);
     assert!(entries[0].timestamp > 0);
     assert!(entries[0].previous.is_none());
 
     assert_eq!(entries[2].line_no, 3);
     assert_eq!(entries[2].content, "gamma");
-    assert_eq!(entries[2].commit_hash, second);
-    assert_eq!(entries[2].author, "Second Author");
+    assert_eq!(*entries[2].commit_hash, second);
+    assert_eq!(&*entries[2].author, "Second Author");
     let previous = entries[2].previous.as_ref().unwrap();
     assert_eq!(previous.commit, first);
     assert_eq!(previous.file, "f.txt");
@@ -1474,7 +1474,7 @@ async fn blame_predecessor_opens_the_git_reported_renamed_path_from_local_object
     let head = repo.head();
     let status = repo.porcelain();
     let entries = git::repo_blame(repo.s(), new_path.into(), None).await.unwrap();
-    assert_eq!(entries[0].commit_hash, changed);
+    assert_eq!(*entries[0].commit_hash, changed);
     assert_eq!(entries[0].content, "new_value");
     let previous = entries[0].previous.as_ref().unwrap();
     assert_eq!(previous.file, old_path);
@@ -1502,6 +1502,65 @@ async fn shallow_blame_boundary_does_not_invent_a_predecessor() {
     let entries = git::repo_blame(shallow.s(), "text.txt".into(), None).await.unwrap();
     assert_eq!(entries[0].content, "new");
     assert!(entries[0].previous.is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn repo_commit_inspect_matches_separate_git_reads_for_odd_names_merges_and_config() {
+    let repo = TestRepo::new("inspect-combined");
+    let body: String = (0..40).map(|i| format!("line {i}\n")).collect();
+    repo.write("old name.txt", &body);
+    repo.commit_all("root\n\n1\t2\tnot-a-file\n-\t-\tnot-a-file");
+    let main = repo.git(&["branch", "--show-current"]);
+    repo.git(&["checkout", "-q", "-b", "topic"]);
+    repo.write("1\t2\tcount.txt", "a\n");
+    repo.write("new\nline 3\t4\tq.txt", "a\n");
+    repo.write("quo\"te é.txt", "a\n");
+    repo.write("data.bin", "a\0b");
+    repo.commit_all("odd names");
+    repo.git(&["checkout", "-q", &main]);
+    repo.git(&["mv", "old name.txt", "neu ü.txt"]);
+    repo.write("neu ü.txt", &format!("{body}more\n"));
+    repo.commit_all("rename");
+    repo.git(&["merge", "-q", "--no-ff", "-m", "merge", "topic"]);
+    repo.git(&["commit", "-q", "--allow-empty", "-m", "empty"]);
+    repo.git(&["tag", "-a", "v1", "-m", "tag"]);
+
+    let expected_files = [("HEAD", 0), ("HEAD^", 4), ("HEAD^^", 1), ("topic", 4), ("topic^", 1)];
+    for config in [None, Some(["diff.renames", "false"]), Some(["log.showRoot", "false"]), Some(["diff.algorithm", "patience"])] {
+        for (revision, count) in expected_files {
+            let hash = repo.git(&["rev-parse", revision]);
+            let header = repo.git(&[
+                "show", "--no-patch", "--no-notes", "--format=fuller", "--stat=200", &hash,
+            ]);
+            if let Some([key, value]) = config {
+                repo.git(&["config", key, value]);
+            }
+            let inspect = git::repo_commit_inspect(repo.s(), hash.clone()).await.unwrap();
+            let named = git::repo_commit_inspect(repo.s(), revision.into()).await.unwrap();
+            if let Some([key, _]) = config {
+                repo.git(&["config", "--unset", key]);
+            }
+            assert_eq!(inspect.header, header.trim(), "{revision} {config:?}");
+            assert_eq!(inspect.files.len(), count, "{revision} {config:?}");
+            assert_eq!(common::json(&inspect), common::json(&named));
+        }
+    }
+    let rename = git::repo_commit_inspect(repo.s(), repo.git(&["rev-parse", "HEAD^^"])).await.unwrap();
+    assert_eq!(rename.files[0].path, "neu ü.txt");
+    assert_eq!(rename.files[0].previous_path.as_deref(), Some("old name.txt"));
+    assert_eq!((rename.files[0].additions, rename.files[0].deletions), (1, 0));
+    let odd = git::repo_commit_inspect(repo.s(), "topic".into()).await.unwrap();
+    let paths: Vec<_> = odd.files.iter().map(|file| (file.path.as_str(), file.binary)).collect();
+    assert_eq!(
+        paths,
+        [("1\t2\tcount.txt", false), ("data.bin", true), ("new\nline 3\t4\tq.txt", false), ("quo\"te é.txt", false)]
+    );
+    let tag = git::repo_commit_inspect(repo.s(), repo.git(&["rev-parse", "v1"])).await.unwrap();
+    assert!(tag.header.starts_with(&format!("commit {}", repo.head())));
+    for invalid in ["no-such-revision", "topic..HEAD", "0000000000000000000000000000000000000000"] {
+        assert!(git::repo_commit_inspect(repo.s(), invalid.into()).await.is_err());
+    }
 }
 
 #[tokio::test]

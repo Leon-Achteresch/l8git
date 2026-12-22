@@ -5,8 +5,8 @@ pub struct StatusEntry {
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_path: Option<String>,
-    index_status: String,
-    worktree_status: String,
+    index_status: char,
+    worktree_status: char,
     staged: bool,
     unstaged: bool,
     untracked: bool,
@@ -156,8 +156,8 @@ pub struct StatusPathEntry {
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_path: Option<String>,
-    index_status: String,
-    worktree_status: String,
+    index_status: char,
+    worktree_status: char,
     untracked: bool,
 }
 
@@ -175,8 +175,8 @@ fn status_paths<'a>(mut records: impl Iterator<Item = &'a str>) -> impl Iterator
         return Some(StatusPathEntry {
             path: path.to_owned(),
             previous_path,
-            index_status: char::from(xy[0]).to_string(),
-            worktree_status: char::from(xy[1]).to_string(),
+            index_status: char::from(xy[0]),
+            worktree_status: char::from(xy[1]),
             untracked: xy[..2] == *b"??",
         });
     })
@@ -236,8 +236,8 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
         records.next_if(|record| record.starts_with("## "));
     }
     for entry in status_paths(records).filter(|entry| !entry.untracked) {
-        any_staged |= entry.index_status != " ";
-        if entry.worktree_status != " " {
+        any_staged |= entry.index_status != ' ';
+        if entry.worktree_status != ' ' {
             unstaged_paths.push(entry.path);
             unstaged_paths.extend(entry.previous_path);
         }
@@ -266,8 +266,8 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
         (false, UpstreamSyncCounts::default())
     };
     for StatusPathEntry { path: file_path, previous_path, index_status, worktree_status, untracked } in status_paths(iter) {
-        let staged = !untracked && index_status != " " && index_status != "?";
-        let unstaged = !untracked && worktree_status != " " && worktree_status != "?";
+        let staged = !untracked && index_status != ' ' && index_status != '?';
+        let unstaged = !untracked && worktree_status != ' ' && worktree_status != '?';
 
         let (additions_staged, deletions_staged, staged_binary) = staged_numstat
             .get(&file_path)

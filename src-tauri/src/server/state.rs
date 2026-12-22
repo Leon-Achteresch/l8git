@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use serde::Serialize;
+use axum::body::Bytes;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, Notify};
 
@@ -59,10 +60,27 @@ pub fn hostname() -> String {
     "l8git-host".to_string()
 }
 
-#[derive(Clone, Debug)]
-pub struct BroadcastEvent {
-    pub name: String,
-    pub payload: Value,
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Outgoing<'a> {
+    Res {
+        id: i64,
+        ok: bool,
+        error: &'a str,
+    },
+    Event {
+        name: &'a str,
+        payload: &'a Value,
+    },
+    Pong {
+        t: &'a Value,
+    },
+}
+
+impl Outgoing<'_> {
+    pub fn encode(&self) -> Bytes {
+        serde_json::to_vec(self).expect("frames only hold JSON values").into()
+    }
 }
 
 pub struct ServerState {
@@ -74,7 +92,7 @@ pub struct ServerState {
     pub roots: RwLock<Vec<PathBuf>>,
     #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
     pub(crate) workspace_fetch_authority: Arc<crate::git::WorkspaceFetchAuthority>,
-    pub events: broadcast::Sender<BroadcastEvent>,
+    pub events: broadcast::Sender<Bytes>,
     watched: Mutex<HashMap<String, HashSet<u64>>>,
     next_connection: AtomicU64,
     sessions: AtomicUsize,
@@ -234,13 +252,13 @@ impl ServerState {
 
 pub struct ConnectionHandle {
     pub id: u64,
-    outbox: mpsc::Sender<Value>,
+    outbox: mpsc::Sender<Bytes>,
     resources: Mutex<ConnResources>,
     dropped: Notify,
 }
 
 impl ConnectionHandle {
-    pub fn new(id: u64, outbox: mpsc::Sender<Value>) -> Self {
+    pub fn new(id: u64, outbox: mpsc::Sender<Bytes>) -> Self {
         Self {
             id,
             outbox,
@@ -282,7 +300,7 @@ impl ConnectionHandle {
         state.unwatch_connection(self.id);
     }
 
-    pub fn send(&self, frame: Value) -> bool {
+    pub fn send(&self, frame: Bytes) -> bool {
         match self.outbox.try_send(frame) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -297,25 +315,21 @@ impl ConnectionHandle {
         }
     }
 
-    pub fn send_response(&self, id: i64, result: Result<Value, String>) -> bool {
-        match result {
-            Ok(data) => self.send(json!({ "type": "res", "id": id, "ok": true, "data": data })),
-            Err(error) => {
-                self.send(json!({ "type": "res", "id": id, "ok": false, "error": error }))
+    pub fn send_response(&self, id: i64, result: Result<Vec<u8>, String>) -> bool {
+        self.send(match result {
+            Ok(data) => {
+                let mut frame = format!(r#"{{"type":"res","id":{id},"ok":true,"data":"#).into_bytes();
+                frame.reserve_exact(data.len() + 1);
+                frame.extend_from_slice(&data);
+                frame.push(b'}');
+                frame.into()
             }
-        }
+            Err(error) => Outgoing::Res { id, ok: false, error: &error }.encode(),
+        })
     }
 
-    pub fn send_chan(&self, id: i64, arg: &str, payload: Value) -> bool {
-        self.send(json!({ "type": "chan", "id": id, "arg": arg, "payload": payload }))
-    }
-
-    pub fn send_event(&self, name: &str, payload: Value) -> bool {
-        self.send(json!({ "type": "event", "name": name, "payload": payload }))
-    }
-
-    pub fn send_pong(&self, t: Value) -> bool {
-        self.send(json!({ "type": "pong", "t": t }))
+    pub fn send_pong(&self, t: &Value) -> bool {
+        self.send(Outgoing::Pong { t }.encode())
     }
 }
 
@@ -338,10 +352,6 @@ impl DispatchCtx {
             #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
             workspace_cancel: (cmd == "__test_workspace_fetch").then(Arc::default),
         }
-    }
-
-    pub fn send_chan(&self, arg: &str, payload: Value) -> bool {
-        self.conn.send_chan(self.req_id, arg, payload)
     }
 }
 
@@ -393,9 +403,9 @@ mod tests {
     async fn a_full_outbox_reports_failure_and_wakes_the_read_loop() {
         let (tx, _rx) = mpsc::channel(2);
         let conn = ConnectionHandle::new(1, tx);
-        assert!(conn.send(json!(1)));
-        assert!(conn.send(json!(2)));
-        assert!(!conn.send(json!(3)));
+        assert!(conn.send("1".into()));
+        assert!(conn.send("2".into()));
+        assert!(!conn.send("3".into()));
         tokio::time::timeout(std::time::Duration::from_secs(2), conn.overflowed())
             .await
             .expect("the overflow wakes the connection up");
@@ -406,7 +416,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(2);
         drop(rx);
         let conn = ConnectionHandle::new(1, tx);
-        assert!(!conn.send(json!(1)));
+        assert!(!conn.send("1".into()));
         assert!(tokio::time::timeout(
             std::time::Duration::from_millis(50),
             conn.overflowed()
