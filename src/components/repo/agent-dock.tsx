@@ -33,8 +33,8 @@ export function AgentDock({ path }: { path: string }) {
   const installed = useInstalledAgents((s) => s.installed);
 
   useEffect(() => {
-    detectInstalledAgents();
-  }, []);
+    if (enabled) detectInstalledAgents();
+  }, [enabled]);
 
   const focused = visible
     ? (tabs.find((tab) => tab.id === activeId) ?? tabs[0])
@@ -63,6 +63,7 @@ export function AgentDock({ path }: { path: string }) {
       <DockButton
         label={t("dock.shell")}
         active={focusedId === "shell"}
+        focusedId={focusedId}
         running={!!shellTab}
         onClick={openShell}
       >
@@ -85,6 +86,7 @@ export function AgentDock({ path }: { path: string }) {
             key={integration.id}
             label={`${integration.label} - ${t("dock.newInstanceHint")}`}
             active={focusedId === integration.id}
+            focusedId={focusedId}
             running={running}
             onClick={(e) => {
               launchAgent(path, integration, {
@@ -103,6 +105,7 @@ export function AgentDock({ path }: { path: string }) {
           <DockButton
             label={t("dock.hide")}
             active={false}
+            focusedId={focusedId}
             running={false}
             onClick={() => setVisible(path, false)}
           >
@@ -117,12 +120,14 @@ export function AgentDock({ path }: { path: string }) {
 function DockButton({
   label,
   active,
+  focusedId,
   running,
   onClick,
   children,
 }: {
   label: string;
   active: boolean;
+  focusedId: string | null;
   running: boolean;
   onClick: (e: React.MouseEvent) => void;
   children: React.ReactNode;
@@ -141,6 +146,7 @@ function DockButton({
       {active && (
         <MagicPill
           layoutId="agent-dock-active"
+          layoutDependency={focusedId}
           className="absolute inset-0 rounded-full bg-foreground/10"
         />
       )}

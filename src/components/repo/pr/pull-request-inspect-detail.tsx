@@ -347,6 +347,7 @@ export function PullRequestInspectDetail({
                   {active && (
                     <m.span
                       layoutId="pr-detail-tab-pill"
+                      layoutDependency={tab}
                       className="absolute inset-0 rounded-lg bg-primary/10"
                       transition={{ type: "spring", stiffness: 500, damping: 36, mass: 0.6 }}
                     />
@@ -356,6 +357,7 @@ export function PullRequestInspectDetail({
                   {active && (
                     <m.span
                       layoutId="pr-detail-tab-underline"
+                      layoutDependency={tab}
                       className="absolute -bottom-2 left-2 right-2 h-0.5 rounded-full bg-primary shadow-xs"
                       transition={{ type: "spring", stiffness: 500, damping: 36, mass: 0.6 }}
                     />

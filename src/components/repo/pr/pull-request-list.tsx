@@ -188,6 +188,7 @@ export function PullRequestList({
                     {active && (
                       <m.span
                         layoutId="pr-filter-pill"
+                        layoutDependency={filter}
                         className="absolute inset-0 rounded-lg bg-background shadow-xs border border-border/60"
                         transition={{ type: "spring", stiffness: 480, damping: 36, mass: 0.6 }}
                       />

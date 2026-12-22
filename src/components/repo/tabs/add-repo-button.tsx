@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { Download, FolderGit2, FolderPlus, Plus, type LucideIcon } from "lucide-react";
-import { AnimatePresence, LayoutGroup, m, type Variants } from "motion/react";
+import { AnimatePresence, m, type Variants } from "motion/react";
 import {
   useEffect,
   useLayoutEffect,
@@ -16,8 +16,6 @@ import {
   useAnchorBox,
 } from "@/components/ui/overlay-portal";
 import { RepoSourceDialogs } from "./repo-source-dialogs";
-
-const REPO_ADD_MORPH_ID = "add-repo-dialog-surface";
 
 // `up` is the variant `custom`: true when the menu grows upward beside the button.
 const menuPanelVariants: Variants = {
@@ -181,12 +179,10 @@ export function AddRepoButton({
 
   return (
     <div className="relative shrink-0" ref={wrapRef}>
-      <LayoutGroup>
-        <m.button
-          ref={buttonRef}
-          type="button"
-          layoutId={REPO_ADD_MORPH_ID}
-          whileTap={{ scale: 0.92 }}
+      <m.button
+        ref={buttonRef}
+        type="button"
+        whileTap={{ scale: 0.92 }}
           transition={{
             type: "spring",
             stiffness: 520,
@@ -270,7 +266,6 @@ export function AddRepoButton({
           onCloseClone={() => setCloneOpen(false)}
           onCloseInit={() => setInitOpen(false)}
         />
-      </LayoutGroup>
     </div>
   );
 }

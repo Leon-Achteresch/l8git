@@ -57,6 +57,7 @@ export function TerminalDockToggle({
             {active && (
               <m.span
                 layoutId="terminal-dock-pill"
+                layoutDependency={position}
                 className="absolute inset-0 rounded-full bg-background shadow-sm ring-1 ring-border/60"
                 transition={SPRING_LAYOUT}
                 aria-hidden

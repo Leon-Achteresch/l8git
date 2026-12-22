@@ -3,6 +3,22 @@
 @source "../src";
 /* Exclude unreferenced UI primitives and dither-kit so Tailwind does not emit unused startup CSS. */
 @source not "../src/components/dither-kit";
+@source not "../src/components/app/app-update-toast.tsx";
+@source not "../src/components/motion/action-swap-roll.tsx";
+@source not "../src/components/motion/animated-number.tsx";
+@source not "../src/components/motion/file-tree.tsx";
+@source not "../src/components/motion/number-ticker.tsx";
+@source not "../src/components/motion/scroll-progress.tsx";
+@source not "../src/components/motion/segmented.tsx";
+@source not "../src/components/motion/tape-reveal.tsx";
+@source not "../src/components/motion/text-shimmer.tsx";
+@source not "../src/components/onboarding/welcome-panel.tsx";
+@source not "../src/components/repo/layout/feature-card.tsx";
+@source not "../src/components/repo/layout/repo-summary-card.tsx";
+@source not "../src/components/repo/pr/pull-request-overview-tab.tsx";
+@source not "../src/components/repo/pr/pull-request-state-badge.tsx";
+@source not "../src/components/repo/repo-logo.tsx";
+@source not "../src/components/ui/alert.tsx";
 @source not "../src/components/ui/aspect-ratio.tsx";
 @source not "../src/components/ui/breadcrumb.tsx";
 @source not "../src/components/ui/bubble.tsx";
@@ -586,7 +602,6 @@
       color-mix(in oklch, var(--card) 88%, transparent),
       color-mix(in oklch, var(--muted) 35%, transparent)
     );
-  backdrop-filter: blur(10px);
 }
 
 .terminal-viewport {
@@ -642,6 +657,11 @@
   }
 }
 
+html[data-window-inactive="true"] .l8-illustration-drift,
+html[data-window-inactive="true"] .l8-shimmer {
+  animation-play-state: paused !important;
+}
+
 /* Subtle premium transitions for interactive rows */
 .l8-row-transition {
   transition:
@@ -663,31 +683,6 @@
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.06) inset,
     0 16px 40px -16px rgb(0 0 0 / 0.7) !important;
-}
-
-@keyframes feature-card-float {
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-  20% {
-    transform: translate(3px, -4px);
-  }
-  40% {
-    transform: translate(-4px, 2px);
-  }
-  60% {
-    transform: translate(2px, 4px);
-  }
-  80% {
-    transform: translate(-3px, -2px);
-  }
-}
-
-.feature-card-float {
-  animation-name: feature-card-float;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

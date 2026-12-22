@@ -47,6 +47,7 @@ export function TerminalTabChip({
       {active && (
         <m.span
           layoutId={`${layoutGroup}-pill`}
+          layoutDependency={tab.id}
           className="absolute inset-0 -z-10 rounded-full bg-background shadow-sm ring-1 ring-border/70"
           transition={SPRING_LAYOUT}
           aria-hidden

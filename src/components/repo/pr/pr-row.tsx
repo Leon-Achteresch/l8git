@@ -68,6 +68,7 @@ export const PrRow = memo(function PrRow({
             {selected && (
               <m.span
                 layoutId="pr-row-accent"
+                layoutDependency={pr.number}
                 className="absolute inset-y-2 left-0 w-1 rounded-r-full bg-primary"
                 initial={{ scaleY: 0, opacity: 0 }}
                 animate={{ scaleY: 1, opacity: 1 }}

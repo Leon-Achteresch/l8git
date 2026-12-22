@@ -138,6 +138,7 @@ export function RepoWorkspaceSwitch() {
                         {isActive && (
                           <m.span
                             layoutId="ws-active-bg"
+                            layoutDependency={activeWorkspaceId}
                             className="absolute inset-0 rounded-lg bg-foreground/[0.07]"
                             transition={{ type: "spring", stiffness: 500, damping: 38, mass: 0.5 }}
                           />
