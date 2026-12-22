@@ -33,6 +33,11 @@ pub(super) async fn github_read_json(res: reqwest::Response, host: &str) -> Resu
 }
 
 async fn github_read<T: serde::de::DeserializeOwned>(res: reqwest::Response, host: &str) -> Result<T, String> {
+    let res = github_checked(res, host).await?;
+    res.json::<T>().await.map_err(|e| format!("GitHub: {e}"))
+}
+
+pub(super) async fn github_checked(res: reqwest::Response, host: &str) -> Result<reqwest::Response, String> {
     if res.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err(coded!(ProviderSignInRequired, provider = "GitHub", host = host));
     }
@@ -52,7 +57,11 @@ async fn github_read<T: serde::de::DeserializeOwned>(res: reqwest::Response, hos
         }
         return Err(format!("GitHub {status}: {}", body.trim()));
     }
-    res.json::<T>().await.map_err(|e| format!("GitHub: {e}"))
+    Ok(res)
+}
+
+pub(super) fn gh_map_provider_pr(h: &RemoteHandle, v: &Value) -> PullRequest {
+    PullRequest { provider: h.provider.as_str().to_string(), ..gh_map_pr(v) }
 }
 
 pub fn gh_map_pr(v: &Value) -> PullRequest {
@@ -113,7 +122,7 @@ pub(super) async fn gh_detail(
     let url = github_repo_api_url(h, &format!("pulls/{number}"));
     let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
     let v = github_read_json(res, &h.host).await?;
-    let base = gh_map_pr(&v);
+    let base = gh_map_provider_pr(h, &v);
     Ok(PullRequestDetail {
         body_markdown: v["body"].as_str().unwrap_or("").to_string(),
         mergeable: v["mergeable"].as_bool(),
@@ -133,40 +142,26 @@ pub(super) async fn gh_commits(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<Vec<PrCommit>, String> {
-    let commits = fetch_pages(MAX_COMMIT_PAGES, |page| async move {
-        let url = github_repo_api_url(
-            h,
-            &format!("pulls/{number}/commits?per_page=100&limit=100&page={page}"),
-        );
-        let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-        let linked = has_next_page(&res);
-        let commits = into_array(github_read_json(res, &h.host).await?);
-        let more = linked || commits.len() >= 100;
-        Ok((commits, more))
+    let url = github_repo_api_url(h, &format!("pulls/{number}/commits"));
+    gh_list(client, cred, &h.host, &url, None, MAX_COMMIT_PAGES, |c| {
+        let hash = str_or_empty(&c["sha"]);
+        PrCommit {
+            short_hash: hash.chars().take(7).collect(),
+            hash,
+            author: str_or_empty(&c["commit"]["author"]["name"]),
+            email: str_or_empty(&c["commit"]["author"]["email"]),
+            date: str_or_empty(&c["commit"]["author"]["date"]),
+            subject: c["commit"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string(),
+            author_avatar: c["author"]["avatar_url"].as_str().map(|s| s.to_string()),
+        }
     })
-    .await?;
-    Ok(commits
-        .into_iter()
-        .flatten()
-        .map(|c| {
-            let hash = str_or_empty(&c["sha"]);
-            PrCommit {
-                short_hash: hash.chars().take(7).collect(),
-                hash,
-                author: str_or_empty(&c["commit"]["author"]["name"]),
-                email: str_or_empty(&c["commit"]["author"]["email"]),
-                date: str_or_empty(&c["commit"]["author"]["date"]),
-                subject: c["commit"]["message"]
-                    .as_str()
-                    .unwrap_or("")
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .to_string(),
-                author_avatar: c["author"]["avatar_url"].as_str().map(|s| s.to_string()),
-            }
-        })
-        .collect())
+    .await
 }
 
 pub(crate) fn has_next_page(response: &reqwest::Response) -> bool {
@@ -175,6 +170,41 @@ pub(crate) fn has_next_page(response: &reqwest::Response) -> bool {
         .get(reqwest::header::LINK)
         .and_then(|links| links.to_str().ok())
         .is_some_and(|links| links.contains("rel=\"next\""))
+}
+
+fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) -> Option<T> {
+    response.headers().get(name)?.to_str().ok()?.parse().ok()
+}
+
+pub(super) async fn gh_list<T>(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    host: &str,
+    list_url: &str,
+    key: Option<&str>,
+    max_pages: u64,
+    map: impl Fn(Value) -> T,
+) -> Result<Vec<T>, String> {
+    let (map, full_page) = (&map, &std::sync::atomic::AtomicUsize::new(0));
+    let pages = fetch_pages(max_pages, |page| async move {
+        let url = format!("{list_url}?per_page={LIST_PAGE_SIZE}&limit={LIST_PAGE_SIZE}&page={page}");
+        let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
+        let linked = res.headers().contains_key(reqwest::header::LINK).then(|| has_next_page(&res));
+        let total = header_value::<usize>(&res, "x-total-count");
+        let mut body = github_read_json(res, host).await?;
+        let items = into_array(match key {
+            Some(key) => body.get_mut(key).map(Value::take).unwrap_or_default(),
+            None => body,
+        });
+        let page_size = full_page.fetch_max(items.len(), std::sync::atomic::Ordering::Relaxed).max(items.len());
+        let more = linked.unwrap_or_else(|| match total {
+            Some(total) => !items.is_empty() && page as usize * page_size < total,
+            None => items.len() >= LIST_PAGE_SIZE,
+        });
+        Ok((items.into_iter().map(map).collect::<Vec<_>>(), more))
+    })
+    .await?;
+    Ok(pages.into_iter().flatten().collect())
 }
 
 async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String>>>(
@@ -199,7 +229,10 @@ async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String
     Ok(pages)
 }
 
+const LIST_PAGE_SIZE: usize = 100;
 const MAX_COMMIT_PAGES: u64 = 20;
+const MAX_CHECK_PAGES: u64 = 40;
+pub(super) const MAX_CONVERSATION_PAGES: u64 = 20;
 const MAX_FILE_PAGES: u64 = 20;
 const FILES_PER_PAGE: usize = 100;
 const FILE_CACHE_BYTES: usize = 8 * 1024 * 1024;
@@ -510,59 +543,42 @@ pub(super) async fn gh_conversation(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<PrConversation, String> {
-    let issue_url = github_repo_api_url(
-        h,
-        &format!("issues/{number}/comments?per_page=100"),
-    );
-    let review_comments_url = github_repo_api_url(
-        h,
-        &format!("pulls/{number}/comments?per_page=100"),
-    );
-    let reviews_url = github_repo_api_url(
-        h,
-        &format!("pulls/{number}/reviews?per_page=100"),
-    );
-
-    let fetch = |url: String| async move {
-        let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-        github_read_json(res, &h.host).await
-    };
-    let (issue_v, rc_v, rv_v) =
-        tokio::join!(fetch(issue_url), fetch(review_comments_url), fetch(reviews_url));
-    let (issue_v, rc_v, rv_v) = (issue_v?, rc_v?, rv_v?);
-
-    let mut comments = Vec::new();
-    for c in issue_v.as_array().map(Vec::as_slice).unwrap_or_default() {
-        comments.push(PrComment {
-            id: c["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
-            author: str_or_empty(&c["user"]["login"]),
-            author_avatar: c["user"]["avatar_url"].as_str().map(|s| s.to_string()),
-            created_at: str_or_empty(&c["created_at"]),
-            body: str_or_empty(&c["body"]),
-            kind: "issue".into(),
-            file_path: None,
-            line: None,
-            in_reply_to: None,
-            thread_id: None,
-        });
-    }
-    for c in rc_v.as_array().map(Vec::as_slice).unwrap_or_default() {
-        comments.push(gh_map_review_comment(c));
-    }
-
-    let mut reviews = Vec::new();
-    for r in rv_v.as_array().map(Vec::as_slice).unwrap_or_default() {
-        reviews.push(PrReview {
-            id: r["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
-            author: str_or_empty(&r["user"]["login"]),
-            author_avatar: r["user"]["avatar_url"].as_str().map(|s| s.to_string()),
-            state: str_or_empty(&r["state"]),
-            submitted_at: str_or_empty(&r["submitted_at"]),
-            body: str_or_empty(&r["body"]),
-        });
-    }
-
+    let issue_url = github_repo_api_url(h, &format!("issues/{number}/comments"));
+    let inline_url = github_repo_api_url(h, &format!("pulls/{number}/comments"));
+    let reviews_url = github_repo_api_url(h, &format!("pulls/{number}/reviews"));
+    let (mut comments, inline, reviews) = tokio::try_join!(
+        gh_list(client, cred, &h.host, &issue_url, None, MAX_CONVERSATION_PAGES, |c| gh_map_issue_comment(&c)),
+        gh_list(client, cred, &h.host, &inline_url, None, MAX_CONVERSATION_PAGES, |c| gh_map_review_comment(&c)),
+        gh_list(client, cred, &h.host, &reviews_url, None, MAX_CONVERSATION_PAGES, |r| gh_map_review(&r)),
+    )?;
+    comments.extend(inline);
     Ok(PrConversation { comments, reviews })
+}
+
+pub(super) fn gh_map_issue_comment(c: &Value) -> PrComment {
+    PrComment {
+        id: c["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
+        author: str_or_empty(&c["user"]["login"]),
+        author_avatar: c["user"]["avatar_url"].as_str().map(|s| s.to_string()),
+        created_at: str_or_empty(&c["created_at"]),
+        body: str_or_empty(&c["body"]),
+        kind: "issue".into(),
+        file_path: None,
+        line: None,
+        in_reply_to: None,
+        thread_id: None,
+    }
+}
+
+pub(super) fn gh_map_review(r: &Value) -> PrReview {
+    PrReview {
+        id: r["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
+        author: str_or_empty(&r["user"]["login"]),
+        author_avatar: r["user"]["avatar_url"].as_str().map(|s| s.to_string()),
+        state: str_or_empty(&r["state"]),
+        submitted_at: str_or_empty(&r["submitted_at"]),
+        body: str_or_empty(&r["body"]),
+    }
 }
 
 pub(super) async fn gh_legacy_commit_statuses(
@@ -572,50 +588,52 @@ pub(super) async fn gh_legacy_commit_statuses(
     head_sha: &str,
 ) -> Result<Vec<PrCheck>, String> {
     let url = github_repo_api_url(h, &format!("commits/{head_sha}/status"));
-    let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-    let v = github_read_json(res, &h.host).await?;
-    let mut out = Vec::new();
-    for s in v["statuses"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let ctx = str_or_empty(&s["context"]);
-        if ctx.is_empty() {
-            continue;
-        }
-        let st = str_or_empty(&s["state"]);
-        let target = s["target_url"]
-            .as_str()
-            .filter(|u| !u.is_empty())
-            .map(|u| u.to_string());
-        let ext = s["id"]
-            .as_i64()
-            .map(|n| n.to_string())
-            .or_else(|| s["id"].as_u64().map(|n| n.to_string()));
-        out.push(PrCheck {
-            name: ctx,
-            status: st.clone(),
-            conclusion: Some(st),
-            html_url: target.clone(),
-            details_url: target,
-            ci_kind: Some("github_legacy_status".into()),
-            key: None,
-            head_sha: Some(head_sha.to_string()),
-            started_at: None,
-            completed_at: None,
-            created_at: s["created_at"].as_str().map(|x| x.to_string()),
-            updated_at: s["updated_at"].as_str().map(|x| x.to_string()),
-            description: s["description"].as_str().map(|x| x.to_string()),
-            output_title: None,
-            output_summary: None,
-            output_text: None,
-            app_name: None,
-            app_slug: None,
-            check_suite_id: None,
-            check_run_id: None,
-            external_id: ext,
-            annotations_count: None,
-            status_uuid: None,
-        });
+    let statuses = gh_list(client, cred, &h.host, &url, Some("statuses"), MAX_CHECK_PAGES, |s| {
+        gh_map_commit_status(&s, &h.host, head_sha)
+    })
+    .await?;
+    Ok(statuses.into_iter().flatten().collect())
+}
+
+fn gh_map_commit_status(s: &Value, host: &str, head_sha: &str) -> Option<PrCheck> {
+    let ctx = str_or_empty(&s["context"]);
+    if ctx.is_empty() {
+        return None;
     }
-    Ok(out)
+    let st = first_non_empty(str_or_empty(&s["state"]), str_or_empty(&s["status"]));
+    let target = s["target_url"].as_str().filter(|u| !u.is_empty()).map(|u| match u {
+        path if path.starts_with('/') && !path.starts_with("//") => format!("https://{host}{path}"),
+        url => url.to_string(),
+    });
+    let ext = s["id"]
+        .as_i64()
+        .map(|n| n.to_string())
+        .or_else(|| s["id"].as_u64().map(|n| n.to_string()));
+    Some(PrCheck {
+        name: ctx,
+        status: st.clone(),
+        conclusion: Some(st),
+        html_url: target.clone(),
+        details_url: target,
+        ci_kind: Some("github_legacy_status".into()),
+        key: None,
+        head_sha: Some(head_sha.to_string()),
+        started_at: None,
+        completed_at: None,
+        created_at: s["created_at"].as_str().map(|x| x.to_string()),
+        updated_at: s["updated_at"].as_str().map(|x| x.to_string()),
+        description: s["description"].as_str().map(|x| x.to_string()),
+        output_title: None,
+        output_summary: None,
+        output_text: None,
+        app_name: None,
+        app_slug: None,
+        check_suite_id: None,
+        check_run_id: None,
+        external_id: ext,
+        annotations_count: None,
+        status_uuid: None,
+    })
 }
 
 pub(super) async fn gh_checks(
@@ -624,88 +642,73 @@ pub(super) async fn gh_checks(
     h: &RemoteHandle,
     head_sha: &str,
 ) -> Result<Vec<PrCheck>, String> {
-    let mut out = Vec::new();
-    for page in 1..=40u32 {
-        let url = github_repo_api_url(
-            h,
-            &format!("commits/{head_sha}/check-runs?per_page=100&page={page}"),
-        );
-        let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-        let v = github_read_json(res, &h.host).await?;
-        let arr = v["check_runs"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let page_len = arr.len();
-        for c in arr {
-            let outv = &c["output"];
-            let text_raw = outv["text"].as_str().unwrap_or("");
-            let output_text = if text_raw.is_empty() {
-                None
-            } else {
-                Some(trunc_chars(text_raw, 80_000))
-            };
-            let ann = outv["annotations_count"].as_u64();
-            let suite_id = c
-                .get("check_suite")
-                .and_then(|cs| cs.get("id"))
-                .and_then(|id| id.as_u64().map(|n| n.to_string()).or_else(|| id.as_i64().map(|n| n.to_string())));
-            let run_id = c["id"]
-                .as_u64()
-                .map(|n| n.to_string())
-                .or_else(|| c["id"].as_i64().map(|n| n.to_string()));
-            out.push(PrCheck {
-                name: str_or_empty(&c["name"]),
-                status: str_or_empty(&c["status"]),
-                conclusion: c["conclusion"].as_str().map(|s| s.to_string()),
-                html_url: c["html_url"].as_str().map(|s| s.to_string()),
-                details_url: c["details_url"]
-                    .as_str()
-                    .filter(|u| !u.is_empty())
-                    .map(|s| s.to_string()),
-                ci_kind: Some("github_check_run".into()),
-                key: None,
-                head_sha: c["head_sha"].as_str().map(|s| s.to_string()),
-                started_at: c["started_at"].as_str().map(|s| s.to_string()),
-                completed_at: c["completed_at"].as_str().map(|s| s.to_string()),
-                created_at: None,
-                updated_at: None,
-                description: None,
-                output_title: outv["title"]
-                    .as_str()
-                    .filter(|t| !t.is_empty())
-                    .map(|s| s.to_string()),
-                output_summary: outv["summary"]
-                    .as_str()
-                    .filter(|t| !t.is_empty())
-                    .map(|s| s.to_string()),
-                output_text,
-                app_name: c["app"]["name"]
-                    .as_str()
-                    .filter(|t| !t.is_empty())
-                    .map(|s| s.to_string()),
-                app_slug: c["app"]["slug"]
-                    .as_str()
-                    .filter(|t| !t.is_empty())
-                    .map(|s| s.to_string()),
-                check_suite_id: suite_id,
-                check_run_id: run_id,
-                external_id: c["external_id"]
-                    .as_str()
-                    .filter(|t| !t.is_empty())
-                    .map(|s| s.to_string()),
-                annotations_count: ann,
-                status_uuid: None,
-            });
-        }
-        if page_len < 100 {
-            break;
-        }
-    }
-    if let Ok(mut legacy) = gh_legacy_commit_statuses(client, cred, h, head_sha).await {
-        out.append(&mut legacy);
-    }
+    let url = github_repo_api_url(h, &format!("commits/{head_sha}/check-runs"));
+    let mut out = gh_list(client, cred, &h.host, &url, Some("check_runs"), MAX_CHECK_PAGES, |c| gh_map_check_run(&c)).await?;
+    out.extend(gh_legacy_commit_statuses(client, cred, h, head_sha).await.unwrap_or_default());
     Ok(out)
 }
 
-// ---------- Bitbucket mapping ----------
+fn gh_map_check_run(c: &Value) -> PrCheck {
+    let outv = &c["output"];
+    let text_raw = outv["text"].as_str().unwrap_or("");
+    let output_text = if text_raw.is_empty() {
+        None
+    } else {
+        Some(trunc_chars(text_raw, 80_000))
+    };
+    let ann = outv["annotations_count"].as_u64();
+    let suite_id = c
+        .get("check_suite")
+        .and_then(|cs| cs.get("id"))
+        .and_then(|id| id.as_u64().map(|n| n.to_string()).or_else(|| id.as_i64().map(|n| n.to_string())));
+    let run_id = c["id"]
+        .as_u64()
+        .map(|n| n.to_string())
+        .or_else(|| c["id"].as_i64().map(|n| n.to_string()));
+    PrCheck {
+        name: str_or_empty(&c["name"]),
+        status: str_or_empty(&c["status"]),
+        conclusion: c["conclusion"].as_str().map(|s| s.to_string()),
+        html_url: c["html_url"].as_str().map(|s| s.to_string()),
+        details_url: c["details_url"]
+            .as_str()
+            .filter(|u| !u.is_empty())
+            .map(|s| s.to_string()),
+        ci_kind: Some("github_check_run".into()),
+        key: None,
+        head_sha: c["head_sha"].as_str().map(|s| s.to_string()),
+        started_at: c["started_at"].as_str().map(|s| s.to_string()),
+        completed_at: c["completed_at"].as_str().map(|s| s.to_string()),
+        created_at: None,
+        updated_at: None,
+        description: None,
+        output_title: outv["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(|s| s.to_string()),
+        output_summary: outv["summary"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(|s| s.to_string()),
+        output_text,
+        app_name: c["app"]["name"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(|s| s.to_string()),
+        app_slug: c["app"]["slug"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(|s| s.to_string()),
+        check_suite_id: suite_id,
+        check_run_id: run_id,
+        external_id: c["external_id"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(|s| s.to_string()),
+        annotations_count: ann,
+        status_uuid: None,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -793,6 +796,53 @@ mod tests {
             let last = format!("f{}.txt", total - 1);
             assert!(gh_page_with_file(&client, &cred, "fixture", &files_url, &last).await.unwrap().is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn lists_read_every_page_with_a_link_a_total_or_only_full_pages() {
+        for (mode, size, total, requests) in [("link", 100, 230, 4), ("total", 50, 180, 4), ("plain", 100, 230, 4)] {
+            let server = Fixture::start(move |line, _| {
+                let query = |name: &str| line.split(['?', '&', ' ']).find_map(|part| part.strip_prefix(name)?.parse::<usize>().ok());
+                let page = query("page=").unwrap();
+                let total = if line.contains("/many") { total } else { 3 };
+                let rows = ((page - 1) * size..total.min(page * size).max((page - 1) * size)).collect::<Vec<_>>();
+                let headers = match mode {
+                    "link" if page * size < total => "Link: <http://host/?page=9>; rel=\"next\"\r\n".to_string(),
+                    "total" => format!("X-Total-Count: {total}\r\n"),
+                    _ => String::new(),
+                };
+                reply(200, &headers, &json!({ "rows": rows }).to_string())
+            });
+            let (client, cred) = setup();
+            for (path, total, requests) in [("many", total as u64, requests), ("few", 3, 1)] {
+                let url = format!("{}/{path}", server.url);
+                let rows = gh_list(&client, &cred, "fixture", &url, Some("rows"), 20, |row| row.as_u64().unwrap()).await.unwrap();
+                assert_eq!(rows, (0..total).collect::<Vec<_>>(), "{mode} {path}");
+                assert_eq!(server.requests().iter().filter(|line| line.contains(path)).count(), requests, "{mode} {path}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_list_body_is_an_empty_list() {
+        for body in ["[1]", "null", "7", "\"text\"", "{\"rows\":null}", "{\"other\":[1]}"] {
+            let server = Fixture::start(move |_, _| reply(200, "", body));
+            let (client, cred) = setup();
+            let rows = gh_list(&client, &cred, "fixture", &server.url, Some("rows"), 20, |row| row).await.unwrap();
+            assert!(rows.is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn commit_statuses_of_github_and_gitea_keep_state_and_target() {
+        let map = |status: Value| gh_map_commit_status(&status, "codeberg.org", "abc");
+        let gitea = map(json!({ "id": 4, "context": "ci", "status": "failure", "target_url": "/o/r/actions/1" })).unwrap();
+        assert_eq!(gitea.conclusion.as_deref(), Some("failure"));
+        assert_eq!(gitea.details_url.as_deref(), Some("https://codeberg.org/o/r/actions/1"));
+        let github = map(json!({ "context": "ci", "state": "success", "target_url": "https://ci.example/1" })).unwrap();
+        assert_eq!((github.status.as_str(), github.details_url.as_deref()), ("success", Some("https://ci.example/1")));
+        assert_eq!(map(json!({ "context": "ci", "state": "pending", "target_url": "//evil.example/x" })).unwrap().details_url.as_deref(), Some("//evil.example/x"));
+        assert!(map(json!({ "state": "success" })).is_none());
     }
 
     #[tokio::test]

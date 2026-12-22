@@ -166,7 +166,21 @@ fn diff_header_path(line: &str) -> &str {
         .trim_start_matches("b/")
 }
 
-fn file_diff<'a>(diff_text: &'a str, target_path: &str) -> Option<&'a str> {
+fn starts_file_diff(section: &str, target_path: &str) -> bool {
+    let mut lines = section.lines();
+    let Some(names) = lines.next().and_then(|line| line.strip_prefix("diff --git ")) else {
+        return false;
+    };
+    let Some(old) = names.strip_suffix(target_path).and_then(|rest| rest.strip_suffix(" b/")) else {
+        return false;
+    };
+    old.strip_prefix("a/") == Some(target_path)
+        || lines.take(5).any(|line| {
+            line.strip_prefix("rename to ").or_else(|| line.strip_prefix("copy to ")) == Some(target_path)
+        })
+}
+
+pub(super) fn file_diff<'a>(diff_text: &'a str, target_path: &str) -> Option<&'a str> {
     let mut start = None;
     let mut offset = 0;
     for line in diff_text.split_inclusive('\n') {
@@ -174,7 +188,7 @@ fn file_diff<'a>(diff_text: &'a str, target_path: &str) -> Option<&'a str> {
             if let Some(start) = start {
                 return Some(&diff_text[start..offset]);
             }
-            start = (diff_header_path(line) == target_path).then_some(offset);
+            start = starts_file_diff(&diff_text[offset..], target_path).then_some(offset);
         }
         offset += line.len();
     }
@@ -242,17 +256,17 @@ pub(super) async fn bb_files(
 const DIFF_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
-struct DiffCache {
+pub(super) struct DiffCache {
     diffs: Vec<(String, Arc<String>)>,
     used: Option<Instant>,
 }
 
 impl DiffCache {
-    fn get(&self, revisions_url: &str) -> Option<Arc<String>> {
+    pub(super) fn get(&self, revisions_url: &str) -> Option<Arc<String>> {
         self.diffs.iter().find(|(url, _)| url == revisions_url).map(|(_, diff)| diff.clone())
     }
 
-    fn store(&mut self, revisions_url: &str, diff: &Arc<String>) {
+    pub(super) fn store(&mut self, revisions_url: &str, diff: &Arc<String>) {
         if diff.len() > DIFF_CACHE_BYTES {
             return;
         }
@@ -267,7 +281,7 @@ impl DiffCache {
 
 static DIFF_CACHE: Mutex<DiffCache> = Mutex::new(DiffCache { diffs: Vec::new(), used: None });
 
-fn diff_cache() -> std::sync::MutexGuard<'static, DiffCache> {
+pub(super) fn diff_cache() -> std::sync::MutexGuard<'static, DiffCache> {
     let mut cache = DIFF_CACHE.lock().unwrap_or_else(|error| error.into_inner());
     cache.used = Some(Instant::now());
     cache
@@ -507,6 +521,17 @@ mod tests {
                 let expected = split_unified_diff_by_file(diff).into_iter().find(|(p, _)| p == path).map(|(_, d)| d);
                 assert_eq!(file_diff(diff, path).map(str::to_owned), expected, "{path} in {diff:?}");
             }
+        }
+    }
+
+    #[test]
+    fn file_diff_finds_names_with_spaces_and_renames() {
+        let plan = "diff --git a/Plan b/notes.txt b/Plan b/notes.txt\n@@ -1 +1 @@\n-a\n+b\n";
+        let notes = "diff --git a/notes.txt b/notes.txt\n@@ -1 +1 @@\n-c\n+d\n";
+        let moved = "diff --git a/old.txt b/new name.txt\nsimilarity index 90%\nrename from old.txt\nrename to new name.txt\n@@ -1 +1 @@\n-e\n+f\n";
+        let diff = format!("{plan}{notes}{moved}");
+        for (path, expected) in [("Plan b/notes.txt", Some(plan)), ("notes.txt", Some(notes)), ("new name.txt", Some(moved)), ("name.txt", None), ("old.txt", None)] {
+            assert_eq!(file_diff(&diff, path), expected, "{path}");
         }
     }
 

@@ -47,6 +47,12 @@ pub(super) async fn send_merge_request(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PatchPins { head: String, base: String }
 
+impl PatchPins {
+    pub(super) fn cache_key(&self, url: &str) -> String {
+        format!("{url}@{}...{}", self.base, self.head)
+    }
+}
+
 pub(super) fn patch_precondition(expected_head: Option<&str>, expected_base: Option<&str>) -> Result<Option<PatchPins>, String> {
     match (expected_head, expected_base) {
         (None, None) => Ok(None),
