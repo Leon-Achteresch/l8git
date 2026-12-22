@@ -638,7 +638,7 @@ fn scan_summary_bytes(
     }
 }
 
-fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeSessionSummary> {
+fn summarize_file(file_path: &Path) -> Option<ClaudeSessionSummary> {
     let id = file_path.file_stem()?.to_str()?.to_string();
     if !valid_session_id(&id) {
         return None;
@@ -660,10 +660,7 @@ fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeS
             .ok()?;
         scan_summary_bytes(&head, false, true, &mut fields);
 
-        let cwd = fields.cwd.as_deref()?;
-        if !accepted_paths.iter().any(|path| path == cwd) {
-            return None;
-        }
+        fields.cwd.as_deref()?;
 
         file.seek(SeekFrom::End(-(SUMMARY_EDGE_BYTES as i64))).ok()?;
         let mut tail = Vec::with_capacity(SUMMARY_EDGE_BYTES);
@@ -672,9 +669,6 @@ fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeS
     }
 
     let cwd = fields.cwd?;
-    if !accepted_paths.iter().any(|path| path == &cwd) {
-        return None;
-    }
     let created_at = unix_seconds(metadata.created());
     let updated_at = unix_seconds(metadata.modified());
     let preview = fields.preview.unwrap_or_default();
@@ -744,17 +738,17 @@ fn cached_summary(
             .filter(|(at, len, _)| (*at, *len) == (modified, size))
             .map(|(_, _, summary)| summary.clone())
     });
-    if let Some(hit) = hit {
-        return hit;
-    }
-    let summary = summarize_file(path, accepted_paths);
-    if let Ok(mut cache) = SUMMARY_CACHE.lock() {
-        if cache.len() > 4_000 {
-            cache.clear();
+    let summary = hit.unwrap_or_else(|| {
+        let summary = summarize_file(path);
+        if let Ok(mut cache) = SUMMARY_CACHE.lock() {
+            if cache.len() > 4_000 {
+                cache.clear();
+            }
+            cache.insert(path.to_path_buf(), (modified, size, summary.clone()));
         }
-        cache.insert(path.to_path_buf(), (modified, size, summary.clone()));
-    }
-    summary
+        summary
+    })?;
+    accepted_paths.contains(&summary.path).then_some(summary)
 }
 
 #[tauri::command]
@@ -1794,7 +1788,8 @@ pub async fn claude_mcp_login(path: String, name: String) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::{
-        atomic_write, claude_install_owner_info, claude_version_status_from_output, classify_install_owner,
+        atomic_write, claude_install_owner_info, claude_list_sessions, claude_read_session,
+        claude_version_status_from_output, classify_install_owner,
         fork_jsonl_contents, hooks_from_file, login_process_key, managed_path, merge_settings, parse_claude_version,
         project_dir_name, record_stderr, recent_stderr_snapshot, sanitize_entry, scan_skills, settings_scope_paths,
         summarize_file, summary_preview, transcript_entry, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
@@ -1802,6 +1797,35 @@ mod tests {
     use serde_json::{json, Value};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn repos_sharing_a_project_directory_keep_their_own_sessions() {
+        let suffix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let config = std::env::temp_dir().join(format!("l8git-claude-shared-{suffix}"));
+        let (dotted, dashed) = ("/work/app.web", "/work/app-web");
+        let directory = config.join("projects").join(project_dir_name(dotted));
+        assert_eq!(project_dir_name(dotted), project_dir_name(dashed));
+        fs::create_dir_all(&directory).unwrap();
+        for (id, cwd, padding) in [("one", dotted, 0), ("two", dashed, 0), ("big", dashed, SUMMARY_EDGE_BYTES * 2)] {
+            let line = json!({ "type": "user", "cwd": cwd, "message": { "content": format!("ask {id}") } });
+            let filler = json!({ "type": "system", "padding": "x".repeat(padding) });
+            fs::write(directory.join(format!("{id}.jsonl")), format!("{line}\n{filler}\n")).unwrap();
+        }
+        let config_dir = Some(config.to_str().unwrap().to_string());
+        for _ in 0..2 {
+            for (repo, expected) in [(dotted, vec!["one"]), (dashed, vec!["big", "two"])] {
+                let sessions = claude_list_sessions(vec![repo.into()], config_dir.clone()).await.unwrap();
+                let mut ids = sessions.iter().map(|session| session.id.as_str()).collect::<Vec<_>>();
+                ids.sort_unstable();
+                assert_eq!(ids, expected, "{repo}");
+                assert!(sessions.iter().all(|session| session.path == repo));
+            }
+        }
+        assert!(claude_read_session(dashed.into(), "one".into(), config_dir.clone()).await.is_err());
+        let transcript = claude_read_session(dashed.into(), "two".into(), config_dir).await.unwrap();
+        assert_eq!(transcript.summary.path, dashed);
+        fs::remove_dir_all(config).unwrap();
+    }
 
     #[test]
     fn atomic_write_replaces_contents_without_leaving_a_temp_file() {
@@ -1972,13 +1996,13 @@ mod tests {
         )
         .unwrap();
 
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file).unwrap();
         assert_eq!(summary.preview, "Bitte aufräumen");
         assert_eq!(summary.title, "Bitte aufräumen");
 
         let long = "ä".repeat(PREVIEW_CHARS + 100);
         fs::write(&file, format!("{{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{{\"content\":\"{long}\"}}}}\n")).unwrap();
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file).unwrap();
         assert_eq!(summary.preview.chars().count(), PREVIEW_CHARS);
         assert_eq!(summary.title.chars().count(), 80);
         fs::remove_dir_all(&directory).ok();
@@ -2033,7 +2057,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file).unwrap();
         assert_eq!(summary.additions, 2);
         assert_eq!(summary.deletions, 1);
         fs::remove_dir_all(&directory).ok();
@@ -2058,7 +2082,7 @@ mod tests {
         )
         .unwrap();
 
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file).unwrap();
         assert_eq!(summary.title, "Test chat");
         assert_eq!(summary.preview, "Build it");
         assert_eq!(summary.model.as_deref(), Some("claude-test"));
@@ -2076,7 +2100,7 @@ mod tests {
             "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-tail\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}\n{\"type\":\"custom-title\",\"customTitle\":\"Large chat\"}\n",
         );
         fs::write(&large_file, large_history).unwrap();
-        let large_summary = summarize_file(&large_file, &["/repo".into()]).unwrap();
+        let large_summary = summarize_file(&large_file).unwrap();
         assert_eq!(large_summary.preview, "Large history");
         assert_eq!(large_summary.title, "Large chat");
         assert_eq!(large_summary.model.as_deref(), Some("claude-tail"));

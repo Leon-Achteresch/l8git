@@ -1,9 +1,11 @@
+mod gitea;
 mod github;
 mod gitlab;
 mod bitbucket;
 mod guards;
 #[cfg(test)]
 pub(crate) mod http_fixture;
+use gitea::*;
 pub use github::*;
 pub use gitlab::*;
 pub use bitbucket::*;
@@ -1035,11 +1037,7 @@ pub async fn pr_create(
             )
             .await?;
             let v = github_read_json(res, &h.host).await?;
-            let mut pr = gh_map_pr(&v);
-            if gitea {
-                pr.provider = Provider::Gitea.as_str().to_string();
-            }
-            Ok(pr)
+            Ok(gh_map_provider_pr(&h, &v))
         }
         Provider::GitLab => {
             let title = if draft {
@@ -1327,7 +1325,7 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
             let val = github_read_json(res, &h.host).await?;
             let arr = val.as_array().ok_or("Invalid pull request response")?;
             let more = linked || (h.provider == Provider::GitHub && arr.len() == 50);
-            (arr.iter().map(gh_map_pr).collect(), more)
+            (arr.iter().map(|pr| gh_map_provider_pr(h, pr)).collect(), more)
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
@@ -1363,14 +1361,16 @@ pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let h = parse_origin_url(&repo_path(&path))?;
     let cred = credential(&h).await?;
     let client = http_client()?;
-    let mut out = Vec::new();
-    let mut page = 1;
-    loop {
-        let result = list_page(&client, &cred, &h, page, false).await?;
-        out.extend(result.items);
-        match result.next_page { Some(next) => page = next, None => break }
-    }
-    let recent = list_page(&client, &cred, &h, 1, true).await?;
+    let open = async {
+        let mut out = Vec::new();
+        let mut page = 1;
+        loop {
+            let result = list_page(&client, &cred, &h, page, false).await?;
+            out.extend(result.items);
+            match result.next_page { Some(next) => page = next, None => return Ok::<_, String>(out) }
+        }
+    };
+    let (mut out, recent) = tokio::try_join!(open, list_page(&client, &cred, &h, 1, true))?;
     let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
     out.extend(recent.items.into_iter().filter(|pr| seen.insert(pr.number)));
     Ok(out)
@@ -1413,7 +1413,11 @@ pub async fn pr_files(path: String, number: u64) -> Result<Vec<PrFile>, String> 
     match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let url = github_repo_api_url(&h, &format!("pulls/{number}/files"));
-            gh_files(&client, &cred, &h.host, &url).await
+            let mut files = gh_files(&client, &cred, &h.host, &url).await?;
+            if h.provider == Provider::Gitea {
+                files.iter_mut().for_each(gitea_file_status);
+            }
+            Ok(files)
         }
         Provider::Bitbucket => bb_files(&client, &cred, &h, number).await,
         Provider::GitLab => gl_files(&client, &cred, &h, number).await,
@@ -1443,14 +1447,21 @@ pub async fn pr_file_patch(
         let cred = credential(&h).await?;
         let client = http_client()?;
         let url = github_repo_api_url(&h, &format!("pulls/{number}"));
+        if h.provider == Provider::Gitea {
+            return gitea_file_patch(&client, &cred, &h.host, &url, &file, Some(&expected)).await;
+        }
         return gh_pinned_file_patch(&client, &cred, &h.host, &url, &file, &expected).await;
     }
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
-        Provider::GitHub | Provider::Gitea => {
+        Provider::GitHub => {
             let url = github_repo_api_url(&h, &format!("pulls/{number}/files"));
             gh_file_patch(&client, &cred, &h.host, &url, &file).await
+        }
+        Provider::Gitea => {
+            let url = github_repo_api_url(&h, &format!("pulls/{number}"));
+            gitea_file_patch(&client, &cred, &h.host, &url, &file, None).await
         }
         Provider::Bitbucket => bb_file_patch(&client, &cred, &h, number, &file).await,
         Provider::GitLab => gl_file_patch(&client, &cred, &h, number, &file).await,
@@ -1465,7 +1476,11 @@ pub async fn pr_conversation(path: String, number: u64) -> Result<PrConversation
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
-        Provider::GitHub | Provider::Gitea => gh_conversation(&client, &cred, &h, number).await,
+        Provider::GitHub => gh_conversation(&client, &cred, &h, number).await,
+        Provider::Gitea => {
+            let repo_url = github_repo_api_url(&h, "");
+            gitea_conversation(&client, &cred, &h.host, &repo_url, number).await
+        }
         Provider::Bitbucket => bb_conversation(&client, &cred, &h, number).await,
         Provider::GitLab => gl_conversation(&client, &cred, &h, number).await,
         Provider::Unsupported => Err(unsupported_provider_err(&h.host)),

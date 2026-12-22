@@ -75,37 +75,39 @@ fn bisect_build_status(repo: &PathBuf) -> Result<BisectStatus, String> {
     let log = std::fs::read_to_string(&bisect_log_path)
         .map_err(|e| format!("failed to read bisect state: {e}"))?;
 
-    let current_hash = run_git(repo, &["rev-parse", "HEAD"])
-        .ok()
-        .map(|s| s.trim().to_string());
-    let current_subject = current_hash.as_ref().and_then(|h| {
-        run_git(repo, &["log", "-1", "--format=%s", h])
-            .ok()
-            .map(|s| s.trim().to_string())
-    });
-
     let (marked_bad, marked_good) = bisect_parse_log_marks(&log);
     // The result belongs to the worktree's persistent bisect log. Parsing only
     // command output loses the completed state on every refresh or app restart.
     let result_hash = log.lines().rev().find_map(bisect_parse_result_line);
-    let result_subject = result_hash.as_ref().and_then(|hash| {
-        run_git(repo, &["log", "-1", "--format=%s", hash])
-            .ok()
-            .map(|subject| subject.trim().to_string())
-    });
     let done = result_hash.is_some();
-    let steps_remaining = if done || marked_good.is_empty() {
-        None
-    } else {
-        marked_bad.last().and_then(|bad| {
-            let mut args = vec!["rev-list", "--bisect-vars", bad.as_str(), "--not"];
-            args.extend(marked_good.iter().map(String::as_str));
-            run_git(repo, &args).ok().and_then(|vars| {
-                vars.lines()
-                    .find_map(|line| line.strip_prefix("bisect_steps=")?.parse().ok())
-            })
-        })
+    let labelled = |rev: &str| {
+        let out = run_git(repo, &["log", "-1", "--no-show-signature", "--format=%H%x00%s", rev, "--"]).ok()?;
+        let (hash, subject) = out.split_once('\0')?;
+        Some((hash.to_string(), subject.trim().to_string()))
     };
+    let (current, result, steps_remaining) = std::thread::scope(|scope| {
+        let current = scope.spawn(|| labelled("HEAD"));
+        let result = result_hash.as_deref().map(|hash| scope.spawn(move || labelled(hash)));
+        let steps_remaining = if done || marked_good.is_empty() {
+            None
+        } else {
+            marked_bad.last().and_then(|bad| {
+                let mut args = vec!["rev-list", "--bisect-vars", bad.as_str(), "--not"];
+                args.extend(marked_good.iter().map(String::as_str));
+                run_git(repo, &args).ok().and_then(|vars| {
+                    vars.lines()
+                        .find_map(|line| line.strip_prefix("bisect_steps=")?.parse().ok())
+                })
+            })
+        };
+        (
+            current.join().ok().flatten(),
+            result.and_then(|result| result.join().ok().flatten()),
+            steps_remaining,
+        )
+    });
+    let (current_hash, current_subject) = current.unzip();
+    let result_subject = result.map(|(_, subject)| subject);
 
     Ok(BisectStatus {
         active: true,
