@@ -15,21 +15,45 @@ const STREAM_INTERVAL: Duration = Duration::from_millis(14);
 const FLUSH_BYTES: usize = 1024 * 1024;
 const READ_BUF: usize = 16 * 1024;
 const MAX_PENDING: usize = 4 * 1024 * 1024;
+const OUTPUT_WINDOW: usize = 2 * 1024 * 1024;
 const OVERFLOW_NOTICE: &[u8] =
     b"\x1bc\x1b[2m[l8git: dropped output due to backpressure]\x1b[0m\r\n";
 
 type PtyWriter = Arc<OrderedWriter<Box<dyn Write + Send>>>;
 
 #[derive(Default)]
-struct Outbox {
-    bytes: Mutex<(Vec<u8>, bool)>,
+struct OutboxState {
+    pending: Vec<u8>,
+    unacked: usize,
+    paced: bool,
+    exited: bool,
+    released: bool,
+    done: bool,
+}
+
+#[derive(Default)]
+pub struct Outbox {
+    state: Mutex<OutboxState>,
     changed: Condvar,
+    room: Condvar,
 }
 
 impl Outbox {
     fn push(&self, chunk: &[u8]) -> u64 {
-        let mut state = self.bytes.lock().unwrap();
-        let pending = &mut state.0;
+        let state = self.state.lock().unwrap();
+        let mut state = self
+            .room
+            .wait_while(state, |state| {
+                state.paced
+                    && !state.exited
+                    && !state.released
+                    && state.pending.len() + state.unacked >= OUTPUT_WINDOW
+            })
+            .unwrap();
+        if state.released {
+            return 0;
+        }
+        let pending = &mut state.pending;
         let before = pending.len();
         let mut dropped = 0;
         if before + chunk.len() > MAX_PENDING {
@@ -46,29 +70,54 @@ impl Outbox {
         dropped
     }
 
+    pub(super) fn ack(&self, bytes: usize) {
+        let mut state = self.state.lock().unwrap();
+        state.paced = true;
+        state.unacked = state.unacked.saturating_sub(bytes);
+        drop(state);
+        self.room.notify_one();
+    }
+
+    #[cfg(any(windows, test))]
+    fn child_exited(&self) {
+        self.state.lock().unwrap().exited = true;
+        self.room.notify_all();
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.released = true;
+        state.done = true;
+        state.pending = Vec::new();
+        drop(state);
+        self.room.notify_all();
+        self.changed.notify_all();
+    }
+
     fn finish(&self) {
-        self.bytes.lock().unwrap().1 = true;
+        self.state.lock().unwrap().done = true;
         self.changed.notify_all();
     }
 
     fn flush<E>(&self, mut send: impl FnMut(Vec<u8>) -> Result<(), E>) -> Result<(), E> {
         let mut sent_at: Option<Instant> = None;
         loop {
-            let state = self.bytes.lock().unwrap();
+            let state = self.state.lock().unwrap();
             let state = self
                 .changed
-                .wait_while(state, |(pending, done)| pending.is_empty() && !*done)
+                .wait_while(state, |state| state.pending.is_empty() && !state.done)
                 .unwrap();
             let pause = sent_at.map_or(IDLE_COALESCE, |at| {
                 STREAM_INTERVAL.saturating_sub(at.elapsed()).max(IDLE_COALESCE)
             });
             let (mut state, _) = self
                 .changed
-                .wait_timeout_while(state, pause, |(pending, done)| {
-                    pending.len() < FLUSH_BYTES && !*done
+                .wait_timeout_while(state, pause, |state| {
+                    state.pending.len() < FLUSH_BYTES && !state.done
                 })
                 .unwrap();
-            let chunk = std::mem::take(&mut state.0);
+            let chunk = std::mem::take(&mut state.pending);
+            state.unacked += chunk.len();
             drop(state);
             if chunk.is_empty() {
                 return Ok(());
@@ -86,10 +135,12 @@ pub struct Session {
     pub killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     pub writer: PtyWriter,
     pub master: Mutex<Box<dyn MasterPty + Send>>,
+    pub outbox: Arc<Outbox>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.outbox.release();
         if let Ok(mut k) = self.killer.lock() {
             let _ = k.kill();
         }
@@ -173,6 +224,7 @@ pub fn spawn(
         None => None,
     };
 
+    let outbox = Arc::new(Outbox::default());
     let session = Arc::new(Session {
         #[cfg(windows)]
         _job: job,
@@ -180,9 +232,9 @@ pub fn spawn(
         killer: Mutex::new(killer),
         writer: writer.clone(),
         master: Mutex::new(pair.master),
+        outbox: outbox.clone(),
     });
 
-    let outbox = Arc::new(Outbox::default());
     let spawn_at = Instant::now();
 
     let outbox_r = outbox.clone();
@@ -246,6 +298,7 @@ pub fn spawn(
             };
             #[cfg(windows)]
             {
+                outbox.child_exited();
                 let deadline = Instant::now() + Duration::from_millis(50);
                 while Instant::now() < deadline && !reader_thread.is_finished() {
                     thread::sleep(Duration::from_millis(5));
@@ -324,6 +377,126 @@ mod tests {
     }
 
     #[test]
+    fn acknowledged_floods_stay_inside_the_window_without_losing_bytes() {
+        let outbox = Arc::new(Outbox::default());
+        outbox.ack(0);
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let flusher = {
+            let outbox = outbox.clone();
+            thread::spawn(move || outbox.flush(|chunk| tx.send(chunk)))
+        };
+        let expected = (0..5 * 1024 * 1024u32).map(|n| (n % 251) as u8).collect::<Vec<_>>();
+        let reader = {
+            let (outbox, expected) = (outbox.clone(), expected.clone());
+            thread::spawn(move || {
+                let dropped = expected.chunks(READ_BUF).map(|chunk| outbox.push(chunk)).sum::<u64>();
+                outbox.finish();
+                dropped
+            })
+        };
+        thread::sleep(Duration::from_millis(200));
+        let mut received = rx.try_iter().flatten().collect::<Vec<_>>();
+        let held = received.len() + outbox.state.lock().unwrap().pending.len();
+        assert!((OUTPUT_WINDOW..OUTPUT_WINDOW + READ_BUF).contains(&held), "{held}");
+        outbox.ack(received.len());
+        for chunk in rx {
+            outbox.ack(chunk.len());
+            received.extend(chunk);
+        }
+        assert_eq!(reader.join().unwrap(), 0);
+        flusher.join().unwrap().unwrap();
+        assert!(received == expected);
+    }
+
+    #[test]
+    fn output_left_after_the_child_exits_is_not_held_back() {
+        let outbox = Arc::new(Outbox::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let flusher = {
+            let outbox = outbox.clone();
+            thread::spawn(move || outbox.flush(|chunk| tx.send(chunk)))
+        };
+        outbox.ack(0);
+        let total = OUTPUT_WINDOW + 4 * READ_BUF;
+        let reader = {
+            let outbox = outbox.clone();
+            thread::spawn(move || {
+                (0..total / READ_BUF).map(|_| outbox.push(&[7; READ_BUF])).sum::<u64>()
+            })
+        };
+        thread::sleep(Duration::from_millis(200));
+        assert!(!reader.is_finished());
+        outbox.child_exited();
+        assert_eq!(reader.join().unwrap(), 0);
+        outbox.finish();
+        flusher.join().unwrap().unwrap();
+        assert_eq!(rx.iter().map(|chunk| chunk.len()).sum::<usize>(), total);
+    }
+
+    fn open_flood() -> (Arc<Session>, std::sync::mpsc::Receiver<i32>, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let received = Arc::new(AtomicUsize::new(0));
+        let counter = received.clone();
+        let on_data = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Raw(bytes) = body {
+                counter.fetch_add(bytes.len(), Ordering::SeqCst);
+            }
+            Ok(())
+        });
+        let (exit, exited) = std::sync::mpsc::channel();
+        let on_exit = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(code) = body {
+                let _ = exit.send(code.parse().unwrap());
+            }
+            Ok(())
+        });
+        let (session, _) = spawn(1, 80, 24, None, Some("/bin/sh".into()), true, on_data, on_exit).unwrap();
+        session.outbox.ack(0);
+        session.writer.push(b"yes\n".to_vec()).unwrap();
+        (session, exited, received)
+    }
+
+    fn wait_until_paused(received: &std::sync::atomic::AtomicUsize) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut last = 0;
+        loop {
+            thread::sleep(Duration::from_millis(150));
+            let now = received.load(std::sync::atomic::Ordering::SeqCst);
+            if now == last && now >= OUTPUT_WINDOW / 2 {
+                return now;
+            }
+            assert!(Instant::now() < deadline, "output never paused at {now}");
+            last = now;
+        }
+    }
+
+    #[test]
+    fn interrupts_reach_the_child_while_its_output_is_paused() {
+        let (session, exited, received) = open_flood();
+        let paused = wait_until_paused(&received);
+        assert!(paused <= OUTPUT_WINDOW + READ_BUF);
+        assert!(super::super::shell_has_children(session.shell_pid));
+        session.writer.push(vec![3]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while super::super::shell_has_children(session.shell_pid) {
+            assert!(Instant::now() < deadline, "interrupt was not delivered");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(received.load(std::sync::atomic::Ordering::SeqCst), paused);
+        session.outbox.ack(paused);
+        session.writer.push(b"exit 7\n".to_vec()).unwrap();
+        assert_eq!(exited.recv_timeout(Duration::from_secs(20)), Ok(7));
+    }
+
+    #[test]
+    fn closing_a_paused_terminal_ends_its_threads() {
+        let (session, exited, received) = open_flood();
+        wait_until_paused(&received);
+        drop_session(session);
+        exited.recv_timeout(Duration::from_secs(20)).expect("paused reader must stop");
+    }
+
+    #[test]
     fn drop_kills_child_process() {
         let pty_system = native_pty_system();
         let size = PtySize {
@@ -348,6 +521,7 @@ mod tests {
             killer: Mutex::new(killer),
             writer,
             master: Mutex::new(pair.master),
+            outbox: Arc::default(),
         });
 
         assert!(
@@ -395,6 +569,7 @@ mod tests {
             killer: Mutex::new(killer),
             writer,
             master: Mutex::new(pair.master),
+            outbox: Arc::default(),
         });
 
         drop_session(session);

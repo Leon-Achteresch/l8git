@@ -32,6 +32,11 @@ pub async fn dispatch(
             crate::pty::pty_write_inner(&ctx.state.pty, id, data)
         }
 
+        "pty_ack" (id: u32, bytes: usize) => {
+            crate::pty::pty_ack_inner(&ctx.state.pty, id, bytes);
+            Ok::<_, String>(())
+        }
+
         "pty_resize" (id: u32, cols: u16, rows: u16) => {
             crate::pty::pty_resize_inner(&ctx.state.pty, id, cols, rows)
         }
@@ -115,6 +120,7 @@ mod tests {
         for cmd in [
             "pty_open",
             "pty_write",
+            "pty_ack",
             "pty_resize",
             "pty_close",
             "pty_close_all",

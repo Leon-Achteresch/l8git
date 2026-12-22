@@ -107,6 +107,17 @@ pub(crate) fn pty_write_inner(state: &PtyState, id: u32, data: String) -> Result
 }
 
 #[tauri::command]
+pub fn pty_ack(state: tauri::State<PtyState>, id: u32, bytes: usize) {
+    pty_ack_inner(&state, id, bytes);
+}
+
+pub(crate) fn pty_ack_inner(state: &PtyState, id: u32, bytes: usize) {
+    if let Some(session) = state.sessions.read().unwrap().get(&id) {
+        session.outbox.ack(bytes);
+    }
+}
+
+#[tauri::command]
 pub fn pty_resize(
     state: tauri::State<PtyState>,
     id: u32,

@@ -1,4 +1,5 @@
 import { formatBackendError } from '@/lib/backend-error';
+import { invoke } from "@tauri-apps/api/core";
 import type { SearchAddon } from "@xterm/addon-search";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
@@ -40,8 +41,51 @@ type Callbacks = {
   onError?: (message: string) => void;
 };
 
+const ACK_BYTES = 128 * 1024;
+
+export function createOutputFlow(ack: (ptyId: number, bytes: number) => void) {
+  let ptyId: number | null = null;
+  let due = 0;
+  let parsing = { bytes: 0 };
+  const processed = (bytes: number) => {
+    due += bytes;
+    if (ptyId === null || due < ACK_BYTES) return;
+    ack(ptyId, due);
+    due = 0;
+  };
+  return {
+    opened(id: number) {
+      ptyId = id;
+      ack(id, due);
+      due = 0;
+    },
+    processed,
+    parse(bytes: number): () => void {
+      const batch = parsing;
+      batch.bytes += bytes;
+      return () => {
+        if (batch !== parsing) return;
+        batch.bytes -= bytes;
+        processed(bytes);
+      };
+    },
+    settle() {
+      const { bytes } = parsing;
+      parsing = { bytes: 0 };
+      processed(bytes);
+    },
+  };
+}
+
+type OutputFlow = ReturnType<typeof createOutputFlow>;
+
+function ackPtyOutput(id: number, bytes: number): void {
+  invoke("pty_ack", { id, bytes }).catch(() => {});
+}
+
 type Session = {
   pty: PtySession | null;
+  output: OutputFlow | null;
   ptyOpening: boolean;
   initialCwd: string | undefined;
   shell: string | null;
@@ -110,6 +154,13 @@ configureRendererPool({
   },
 });
 
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    for (const s of sessions.values()) s.output?.settle();
+  });
+}
+
 function ensureSession(
   leafId: string,
   initialCwd?: string,
@@ -120,6 +171,7 @@ function ensureSession(
 
   const session: Session = {
     pty: null,
+    output: null,
     ptyOpening: false,
     initialCwd,
     shell,
@@ -148,13 +200,24 @@ function ensureSession(
   return session;
 }
 
-function deliverPtyBytes(leafId: string, bytes: Uint8Array): void {
+function deliverPtyBytes(leafId: string, output: OutputFlow, bytes: Uint8Array): void {
   const s = sessions.get(leafId);
   if (!s) return;
   noteTerminalOutput(leafId, bytes.length);
   const slot = getSlotForLeaf(leafId);
-  if (slot) slot.term.write(bytes);
-  else s.dormantRing.push(bytes);
+  if (!slot || document.hidden) {
+    output.processed(bytes.length);
+    if (slot) slot.term.write(bytes);
+    else s.dormantRing.push(bytes);
+    return;
+  }
+  const parsed = output.parse(bytes.length);
+  try {
+    slot.term.write(bytes, parsed);
+  } catch (error) {
+    parsed();
+    throw error;
+  }
 }
 
 async function openPtyForSession(
@@ -164,11 +227,13 @@ async function openPtyForSession(
 ): Promise<PtySession> {
   const startCols = s.cols > 0 ? s.cols : 80;
   const startRows = s.rows > 0 ? s.rows : 24;
-  return openPty(
+  const output = createOutputFlow(ackPtyOutput);
+  s.output = output;
+  const pty = await openPty(
     startCols,
     startRows,
     {
-      onData: (bytes) => deliverPtyBytes(leafId, bytes),
+      onData: (bytes) => deliverPtyBytes(leafId, output, bytes),
       onExit: (code) => {
         s.shellExited = true;
         s.pty = null;
@@ -182,6 +247,8 @@ async function openPtyForSession(
     s.shell,
     isDarkMode(),
   );
+  output.opened(pty.id);
+  return pty;
 }
 
 function reportOpenError(s: Session, e: unknown): void {
@@ -251,6 +318,7 @@ function unbindLeafFromSlot(leafId: string, s: Session): void {
     s.altScreenAtRelease = out.altScreen;
   }
   s.hasSlot = false;
+  s.output?.settle();
 }
 
 function attachSession(

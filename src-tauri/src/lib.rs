@@ -462,6 +462,7 @@ pub fn run() {
             git::repos_overview,
             pty::pty_open,
             pty::pty_write,
+            pty::pty_ack,
             pty::pty_resize,
             pty::pty_close,
             pty::pty_close_all,
