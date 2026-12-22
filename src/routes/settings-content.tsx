@@ -38,8 +38,12 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StaggerCard } from "@/components/motion/stagger-card";
-import { AddGitAccount } from "@/components/repo/git-account/add-git-account";
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { GitAccountRow } from "@/components/repo/git-account/git-account-row";
+
+const AddGitAccount = deferredDialog(() =>
+  import("@/components/repo/git-account/add-git-account").then((m) => m.AddGitAccount),
+);
 import { AnimationsCard } from "@/components/settings/animations-card";
 import { BranchCleanupCard } from "@/components/settings/branch-cleanup-card";
 import { RemoteServerCard } from "@/components/settings/remote-server-card";
@@ -215,16 +219,6 @@ export function Settings() {
   useEffect(() => { setCommitTemplateDraft(messageTemplate); }, [messageTemplate]);
   useEffect(() => { setAiLanguageDraft(aiOutputLanguage); }, [aiOutputLanguage]);
   useEffect(() => { setAiApiKeyDraft(aiProviderApiKey); }, [aiProviderApiKey]);
-  useEffect(() => {
-    void import("@/lib/secure-storage").then(({ secureGet, AI_KEY_KEYRING_KEY }) =>
-      secureGet(AI_KEY_KEYRING_KEY).then((v) => {
-        if (v != null) {
-          setAiProviderApiKey(v);
-          setAiApiKeyDraft(v);
-        }
-      }).catch(() => {}),
-    );
-  }, [setAiProviderApiKey]);
   useEffect(() => { setAiModelDraft(aiProviderModel); }, [aiProviderModel]);
   useEffect(() => { setAiBaseUrlDraft(aiProviderBaseUrl); }, [aiProviderBaseUrl]);
 
@@ -303,6 +297,19 @@ export function Settings() {
 
   const isSearching = settingsQuery.trim().length > 0;
   const normalizedQuery = settingsQuery.trim().toLowerCase();
+  const aiKeyLoadedRef = useRef(false);
+  useEffect(() => {
+    if (aiKeyLoadedRef.current || (!isSearching && activeSection !== "ai")) return;
+    aiKeyLoadedRef.current = true;
+    void import("@/lib/secure-storage").then(({ secureGet, AI_KEY_KEYRING_KEY }) =>
+      secureGet(AI_KEY_KEYRING_KEY).then((v) => {
+        if (v != null) {
+          setAiProviderApiKey(v);
+          setAiApiKeyDraft(v);
+        }
+      }).catch(() => {}),
+    );
+  }, [activeSection, isSearching, setAiProviderApiKey]);
 
   const allSectionsMeta = useMemo(() => [
     { id: "sidebar", title: t("settings.sidebarSectionTitle"), subtitle: t("settings.sidebarSectionSubtitle"), icon: PanelLeft },

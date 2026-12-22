@@ -5,16 +5,28 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { useExplainSheet } from "@/components/ai/use-explain-sheet";
 import { groupBranchesByKind } from "@/lib/branch-groups";
 import { useSidebarPrefs } from "@/lib/sidebar-prefs";
 import { laneColor } from "@/lib/graph";
-import type { Branch } from "@/lib/repo-store";
+import { useRepoStore, type Branch } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { Plus } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChunkedList } from "@/components/ui/chunked-list";
-import { BranchRow } from "./branch-row";
+import {
+  BranchMergeDialog,
+  BranchRebaseDialog,
+  BranchRemoteCheckoutDialog,
+  BranchRemoteDeleteConfirmDialog,
+  BranchRow,
+  BranchRowMenuContent,
+  defaultLocalFromRemote,
+  type CheckoutDraft,
+} from "./branch-row";
 
 /** Roughly a branch row plus its space-y-0.5 gap (rows with badges are taller). */
 const BRANCH_ROW_REM = 1.95;
@@ -45,6 +57,7 @@ export function BranchSection({
   const { t } = useTranslation();
   const grouping = useMemo(() => groupBranchesByKind(branches), [branches]);
   const closedGroups = useSidebarPrefs((s) => s.closedBranchGroups);
+  const hideGroupPrefix = useSidebarPrefs((s) => s.hideBranchGroupPrefix);
   const setBranchGroupsOpen = useSidebarPrefs((s) => s.setBranchGroupsOpen);
   const scope = groupScope ?? title.toLowerCase();
   const openGroups = useMemo(
@@ -55,6 +68,72 @@ export function BranchSection({
     [grouping, closedGroups, scope],
   );
 
+  // One shared dormant menu + dialogs for the entire section so mounting a
+  // 25-row chunk creates plain <li> elements instead of 25 Radix providers.
+  const branchByName = useMemo(() => {
+    const map = new Map<string, Branch>();
+    for (const b of branches) map.set(b.name, b);
+    return map;
+  }, [branches]);
+  const menuTriggerRef = useRef<HTMLSpanElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const [menuBranch, setMenuBranch] = useState<Branch | null>(null);
+  const [checkoutDraft, setCheckoutDraft] = useState<CheckoutDraft | null>(null);
+  const [deleteRemoteRef, setDeleteRemoteRef] = useState<string | null>(null);
+  const [mergeSource, setMergeSource] = useState<string | null>(null);
+  const [rebaseUpstream, setRebaseUpstream] = useState<string | null>(null);
+  const explain = useExplainSheet();
+
+  const openBranchMenu = useCallback(
+    (branch: Branch, clientX: number, clientY: number, returnFocus: HTMLElement | null = null) => {
+      returnFocusRef.current = returnFocus;
+      flushSync(() => setMenuBranch(branch));
+      menuTriggerRef.current?.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY,
+        }),
+      );
+    },
+    [],
+  );
+
+  const handleExplain = useCallback(
+    (branch: Branch) => {
+      const allBranches = useRepoStore.getState().repos[path]?.branches ?? [];
+      void import("@/lib/ai/explain-inputs").then(({ pickDefaultBaseBranch }) => {
+        explain.open({
+          kind: "branch",
+          repoPath: path,
+          branch: branch.name,
+          base: pickDefaultBaseBranch(allBranches, branch.name),
+        });
+      });
+    },
+    [explain, path],
+  );
+
+  const handleRemoteCheckout = useCallback((branch: Branch) => {
+    setCheckoutDraft({
+      remoteRef: branch.name,
+      defaultLocalName: defaultLocalFromRemote(branch.name),
+    });
+  }, []);
+
+  const handleRemoteDelete = useCallback((branch: Branch) => {
+    setDeleteRemoteRef(branch.name);
+  }, []);
+
+  const handleMerge = useCallback((branch: Branch) => {
+    setMergeSource(branch.name);
+  }, []);
+
+  const handleRebase = useCallback((branch: Branch) => {
+    setRebaseUpstream(branch.name);
+  }, []);
+
   const isEmpty = grouping.flat.length === 0 && grouping.groups.length === 0;
   const branchKey = useCallback((b: Branch) => b.name, []);
   const renderBranch = useCallback(
@@ -64,14 +143,42 @@ export function BranchSection({
         path={path}
         branch={b}
         laneColor={laneColor(b.name)}
-        onDelete={onDelete}
+        hideGroupPrefix={hideGroupPrefix}
       />
     ),
-    [path, onDelete],
+    [path, hideGroupPrefix],
   );
 
+  const liveMenuBranch = menuBranch ? branchByName.get(menuBranch.name) ?? null : null;
+
   return (
-    <section className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden">
+    <section
+      className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden"
+      onContextMenu={(event) => {
+        if (!path || event.defaultPrevented) return;
+        const row = (event.target as Element | null)?.closest<HTMLElement>("[data-branch-name]");
+        const name = row?.dataset.branchName;
+        if (!name) return;
+        const branch = branchByName.get(name);
+        if (!branch) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openBranchMenu(branch, event.clientX, event.clientY);
+      }}
+      onKeyDownCapture={(event) => {
+        if (!path) return;
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        const row = (event.target as Element | null)?.closest<HTMLElement>("[data-branch-name]");
+        const name = row?.dataset.branchName;
+        if (!row || !name) return;
+        const branch = branchByName.get(name);
+        if (!branch) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = row.getBoundingClientRect();
+        openBranchMenu(branch, rect.left + Math.min(32, rect.width / 2), rect.top + rect.height / 2, row);
+      }}
+    >
       {!hideHeader && (
         <header
           className={cn(
@@ -161,6 +268,73 @@ export function BranchSection({
               ))}
             </Accordion>
           )}
+        </>
+      )}
+
+      {path && (
+        <>
+          <ContextMenu
+            key={`${path}\n${menuBranch && !liveMenuBranch ? "stale" : "ok"}`}
+            onOpenChange={(open) => {
+              if (!open) setMenuBranch(null);
+            }}
+          >
+            <ContextMenuTrigger asChild>
+              <span ref={menuTriggerRef} hidden aria-hidden="true" />
+            </ContextMenuTrigger>
+            {liveMenuBranch && (
+              <BranchRowMenuContent
+                path={path}
+                branch={liveMenuBranch}
+                onExplain={handleExplain}
+                onMerge={handleMerge}
+                onRebase={handleRebase}
+                onRemoteCheckout={handleRemoteCheckout}
+                onRemoteDelete={handleRemoteDelete}
+                onDelete={onDelete}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  const target = returnFocusRef.current;
+                  returnFocusRef.current = null;
+                  if (target?.isConnected) target.focus({ preventScroll: true });
+                }}
+              />
+            )}
+          </ContextMenu>
+          {checkoutDraft && (
+            <BranchRemoteCheckoutDialog
+              open
+              onClose={() => setCheckoutDraft(null)}
+              path={path}
+              remoteRef={checkoutDraft.remoteRef}
+              defaultLocalName={checkoutDraft.defaultLocalName}
+            />
+          )}
+          {deleteRemoteRef && (
+            <BranchRemoteDeleteConfirmDialog
+              open
+              onClose={() => setDeleteRemoteRef(null)}
+              path={path}
+              remoteRef={deleteRemoteRef}
+            />
+          )}
+          {mergeSource && (
+            <BranchMergeDialog
+              open
+              onClose={() => setMergeSource(null)}
+              path={path}
+              sourceBranch={mergeSource}
+            />
+          )}
+          {rebaseUpstream && (
+            <BranchRebaseDialog
+              open
+              onClose={() => setRebaseUpstream(null)}
+              path={path}
+              upstream={rebaseUpstream}
+            />
+          )}
+          {explain.element}
         </>
       )}
     </section>
