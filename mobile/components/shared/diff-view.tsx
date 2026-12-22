@@ -5,6 +5,7 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import {
   diffTotals,
+  initialCollapsedIds,
   parseDiffFiles,
   untrackedDiffFile,
   type DiffFile,
@@ -29,7 +30,6 @@ const LINE_HEIGHT = 15;
 const CHAR_WIDTH = 6.4;
 const INITIAL_ROWS = 220;
 const MORE_ROWS = 600;
-const AUTO_EXPAND_ROWS = 900;
 
 const ROW_SURFACE: Record<DiffRow['kind'], string> = {
   add: 'bg-git-added-subtle/45',
@@ -309,35 +309,27 @@ export function DiffView({
     return parseDiffFiles(diff);
   }, [diff, files, untracked]);
 
-  const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(new Set());
+  const initial = React.useMemo(
+    () => initialCollapsedIds(parsed, collapsible),
+    [collapsible, parsed]
+  );
+  const [toggled, setToggled] = React.useState({ initial, ids: initial });
+  const collapsedIds = toggled.initial === initial ? toggled.ids : initial;
   const totals = React.useMemo(() => diffTotals(parsed), [parsed]);
-  const toggle = React.useCallback((id: string) => {
-    setCollapsedIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
-
-  React.useEffect(() => {
-    if (!collapsible || parsed.length < 2) {
-      setCollapsedIds(new Set());
-      return;
-    }
-    const collapsed = new Set<string>();
-    let budget = AUTO_EXPAND_ROWS;
-    for (const file of parsed) {
-      if (budget <= 0) {
-        collapsed.add(file.id);
-      }
-      budget -= file.rows.length;
-    }
-    setCollapsedIds(collapsed);
-  }, [collapsible, parsed]);
+  const toggle = React.useCallback(
+    (id: string) => {
+      setToggled((current) => {
+        const next = new Set(current.initial === initial ? current.ids : initial);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return { initial, ids: next };
+      });
+    },
+    [initial]
+  );
 
   if (loading) {
     return <DiffSkeleton />;
