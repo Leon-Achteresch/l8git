@@ -299,7 +299,10 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const [query, setQuery] = useState("");
   const hubAccounts = useHubStore((s) => s.accounts);
   // 21: a pasted GitHub issue/PR URL for a connected account opens internally.
-  const githubLink = useMemo(() => parseGithubSubjectUrl(query.trim(), hubAccounts), [query, hubAccounts]);
+  const githubLink = useMemo(() => {
+    const url = query.trim();
+    return /^https:/i.test(url) ? parseGithubSubjectUrl(url, hubAccounts) : null;
+  }, [query, hubAccounts]);
   const pickRepo = usePickRepo();
   const { activePath, repo } = useRepoStore(
     useShallow((s) => ({

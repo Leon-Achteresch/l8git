@@ -8,6 +8,7 @@ import { AnimatePresence, m } from "motion/react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { ModalShield } from "@/components/ui/modal-shield"
 import {
   createOpenContext,
   overlayTransition,
@@ -18,22 +19,48 @@ import {
 } from "@/components/motion/kit"
 
 const [DialogOpenProvider, useDialogOpen] = createOpenContext("Dialog")
+const ShieldedContext = React.createContext(false)
+
+type ContentProps = React.ComponentProps<typeof DialogPrimitive.Content>
+
+const SHIELDED_CONTENT: ContentProps = {
+  "aria-modal": true,
+  onFocusOutside: (event) => event.preventDefault(),
+  onPointerDownOutside: (event) => {
+    const { button, ctrlKey } = event.detail.originalEvent
+    if (button === 2 || (button === 0 && ctrlKey)) event.preventDefault()
+  },
+}
+
+function useShielded(requested: boolean, open: boolean) {
+  const [session, setSession] = React.useState({ open: false, shielded: requested })
+  if (session.open === open) return session.shielded
+  const coversModal = open && document.body.style.pointerEvents === "none"
+  const shielded = open ? requested && !coversModal : session.shielded
+  setSession({ open, shielded })
+  return shielded
+}
 
 function Dialog({
   open,
   defaultOpen,
   onOpenChange,
+  shielded: requested = false,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Root>) {
+}: React.ComponentProps<typeof DialogPrimitive.Root> & { shielded?: boolean }) {
   const [value, change] = useControllableOpen({ open, defaultOpen, onOpenChange })
+  const shielded = useShielded(requested, value)
   return (
     <DialogOpenProvider value={value}>
-      <DialogPrimitive.Root
-        data-slot="dialog"
-        open={value}
-        onOpenChange={change}
-        {...props}
-      />
+      <ShieldedContext.Provider value={shielded}>
+        <DialogPrimitive.Root
+          data-slot="dialog"
+          open={value}
+          onOpenChange={change}
+          modal={!shielded}
+          {...props}
+        />
+      </ShieldedContext.Provider>
     </DialogOpenProvider>
   )
 }
@@ -60,21 +87,32 @@ function DialogOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+  const shielded = React.useContext(ShieldedContext)
+  const overlay = (
+    <m.div
+      data-slot="dialog-overlay"
+      className={cn(
+        "pointer-events-auto fixed inset-0 isolate z-50 bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
+        className
+      )}
+      variants={overlayVariants}
+      initial="hidden"
+      animate="visible"
+      exit="hidden"
+      transition={overlayTransition}
+      onMouseDown={shielded ? (event) => event.preventDefault() : undefined}
+    />
+  )
+  if (shielded) return overlay
   return (
-    <DialogPrimitive.Overlay data-slot="dialog-overlay" forceMount asChild {...props}>
-      <m.div
-        className={cn(
-          "fixed inset-0 isolate z-50 bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
-          className
-        )}
-        variants={overlayVariants}
-        initial="hidden"
-        animate="visible"
-        exit="hidden"
-        transition={overlayTransition}
-      />
+    <DialogPrimitive.Overlay forceMount asChild {...props}>
+      {overlay}
     </DialogPrimitive.Overlay>
   )
+}
+
+function DialogShield() {
+  return <ModalShield active={useDialogOpen() ?? false} />
 }
 
 function DialogContent({
@@ -82,10 +120,11 @@ function DialogContent({
   children,
   showCloseButton = true,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & {
+}: ContentProps & {
   showCloseButton?: boolean
 }) {
   const open = useDialogOpen()
+  const shielded = React.useContext(ShieldedContext)
   const { t } = useTranslation()
   return (
     <AnimatePresence>
@@ -96,6 +135,7 @@ function DialogContent({
             data-slot="dialog-content"
             forceMount
             asChild
+            {...(shielded ? SHIELDED_CONTENT : undefined)}
             {...props}
           >
             <m.div
@@ -110,6 +150,7 @@ function DialogContent({
               exit="hidden"
               transition={springFast}
             >
+              {shielded && <DialogShield />}
               {children}
               {showCloseButton && (
                 <DialogPrimitive.Close data-slot="dialog-close" asChild>

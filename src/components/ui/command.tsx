@@ -47,11 +47,7 @@ function CommandDialog({
   onEscapeKeyDown?: React.ComponentProps<typeof DialogContent>["onEscapeKeyDown"]
 }) {
   return (
-    <Dialog {...props}>
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
+    <Dialog shielded {...props}>
       <DialogContent
         className={cn(
           "flex max-h-[80vh] flex-col overflow-hidden rounded-xl! p-0",
@@ -60,6 +56,10 @@ function CommandDialog({
         showCloseButton={showCloseButton}
         onEscapeKeyDown={onEscapeKeyDown}
       >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
         {children}
       </DialogContent>
     </Dialog>
