@@ -7,7 +7,7 @@ pub async fn dispatch(
     crate::dispatch_table! { cmd, args, ctx;
 
         "pr_create_web_url" (path: String, branch: String) => {
-            crate::pr::pr_create_web_url(path, branch)
+            crate::pr::pr_create_web_url(path, branch).await
         }
 
         "pr_create" (
@@ -151,19 +151,19 @@ pub async fn dispatch(
         }
 
         "list_workflow_files" (path: String) => {
-            crate::pr::list_workflow_files(path)
+            crate::pr::list_workflow_files(path).await
         }
 
         "read_workflow_file" (path: String, filename: String) => {
-            crate::pr::read_workflow_file(path, filename)
+            crate::pr::read_workflow_file(path, filename).await
         }
 
         "save_workflow_file" (path: String, filename: String, content: String) => {
-            crate::pr::save_workflow_file(path, filename, content)
+            crate::pr::save_workflow_file(path, filename, content).await
         }
 
         "pr_provider_capabilities" (path: String) => {
-            crate::pr::pr_provider_capabilities(path)
+            crate::pr::pr_provider_capabilities(path).await
         }
 
         "create_remote_repo" (
@@ -192,7 +192,7 @@ pub async fn dispatch(
         }
 
         "list_repo_tools" (path: String) => {
-            crate::repo_tools::list_repo_tools(path)
+            crate::repo_tools::list_repo_tools(path).await
         }
     }
 }
