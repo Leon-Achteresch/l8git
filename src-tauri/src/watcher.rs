@@ -68,6 +68,7 @@ const DEBOUNCE: Duration = Duration::from_millis(600);
 const IGNORE_CHECK_LIMIT: usize = 1024;
 const IGNORE_CACHE_TTL: Duration = Duration::from_secs(300);
 const CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(3);
+const COVERED_CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(30);
 pub const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
 
 fn is_ignored_dir_name(name: &str) -> bool {
@@ -544,13 +545,14 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         }
         (catalog, attach_catalog)
     });
-    let outside = catalog.as_ref().and_then(|(catalog, _)| {
+    let covered = catalog
+        .as_ref()
+        .is_some_and(|(catalog, _)| roots.iter().any(|root| catalog.starts_with(root)));
+    let probe_interval =
+        if covered { COVERED_CATALOG_PROBE_INTERVAL } else { CATALOG_PROBE_INTERVAL };
+    let outside = catalog.as_ref().filter(|_| !covered).and_then(|(catalog, _)| {
         let common = catalog.parent()?.to_path_buf();
-        if roots.iter().any(|root| common.starts_with(root)) {
-            return None;
-        }
-        let raw = crate::git::run_git(&repo_path, &["rev-parse", "--absolute-git-dir"]).ok()?;
-        let private = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
+        let private = crate::git::private_git_dir(&repo_path).ok()?;
         extra.push((private.clone(), RecursiveMode::Recursive));
         extra.push((common.join("refs"), RecursiveMode::Recursive));
         if common.join("reftable").is_dir() {
@@ -579,7 +581,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         let mut members = members;
         let mut stamp = stamp;
         let mut probe_cursor = 0;
-        let mut next_probe = Instant::now() + CATALOG_PROBE_INTERVAL;
+        let mut next_probe = Instant::now() + probe_interval;
         let mut flush_at: Option<Instant> = None;
         let mut meaningful = false;
         let mut git_meta = false;
@@ -673,7 +675,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                 ignore_cache.clear();
             }
             if now >= next_probe {
-                next_probe = now + CATALOG_PROBE_INTERVAL;
+                next_probe = now + probe_interval;
                 if let Some((path, attach_catalog)) = &catalog {
                     let next = Some(catalog_stamp(path));
                     if next != stamp {

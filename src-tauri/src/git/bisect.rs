@@ -1,4 +1,4 @@
-use super::{resolve_git_commit, run_git, run_git_merged_output, spawn_git};
+use super::{private_git_dir, resolve_git_commit, run_git, run_git_merged_output, spawn_git};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -56,8 +56,7 @@ fn bisect_parse_result_line(line: &str) -> Option<String> {
 }
 
 fn bisect_build_status(repo: &PathBuf) -> Result<BisectStatus, String> {
-    let raw = run_git(repo, &["rev-parse", "--git-path", "BISECT_LOG"])?;
-    let bisect_log_path = repo.join(raw.strip_suffix('\n').unwrap_or(&raw));
+    let bisect_log_path = private_git_dir(repo)?.join("BISECT_LOG");
     if !bisect_log_path.exists() {
         return Ok(BisectStatus {
             active: false,

@@ -148,7 +148,7 @@ pub(crate) fn fingerprint(repo: &PathBuf, file: &str) -> Result<String, String> 
     guarded_fingerprint(&WorktreePathGuard::new(repo)?, repo, file)
 }
 
-pub(super) fn guarded_fingerprint(
+pub(crate) fn guarded_fingerprint(
     guard: &WorktreePathGuard,
     repo: &PathBuf,
     file: &str,

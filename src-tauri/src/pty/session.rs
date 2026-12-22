@@ -1,5 +1,4 @@
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,13 +10,74 @@ use super::da_filter::DaFilter;
 use super::shell_init;
 use crate::ordered_writer::OrderedWriter;
 
-const FLUSH_COALESCE: Duration = Duration::from_millis(4);
+const IDLE_COALESCE: Duration = Duration::from_millis(1);
+const STREAM_INTERVAL: Duration = Duration::from_millis(14);
+const FLUSH_BYTES: usize = 1024 * 1024;
 const READ_BUF: usize = 16 * 1024;
 const MAX_PENDING: usize = 4 * 1024 * 1024;
 const OVERFLOW_NOTICE: &[u8] =
     b"\x1bc\x1b[2m[l8git: dropped output due to backpressure]\x1b[0m\r\n";
 
 type PtyWriter = Arc<OrderedWriter<Box<dyn Write + Send>>>;
+
+#[derive(Default)]
+struct Outbox {
+    bytes: Mutex<(Vec<u8>, bool)>,
+    changed: Condvar,
+}
+
+impl Outbox {
+    fn push(&self, chunk: &[u8]) -> u64 {
+        let mut state = self.bytes.lock().unwrap();
+        let pending = &mut state.0;
+        let before = pending.len();
+        let mut dropped = 0;
+        if before + chunk.len() > MAX_PENDING {
+            dropped = before as u64;
+            pending.clear();
+            pending.extend_from_slice(OVERFLOW_NOTICE);
+        }
+        pending.extend_from_slice(chunk);
+        let wake = before == 0 || (before < FLUSH_BYTES && pending.len() >= FLUSH_BYTES);
+        drop(state);
+        if wake {
+            self.changed.notify_one();
+        }
+        dropped
+    }
+
+    fn finish(&self) {
+        self.bytes.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+
+    fn flush<E>(&self, mut send: impl FnMut(Vec<u8>) -> Result<(), E>) -> Result<(), E> {
+        let mut sent_at: Option<Instant> = None;
+        loop {
+            let state = self.bytes.lock().unwrap();
+            let state = self
+                .changed
+                .wait_while(state, |(pending, done)| pending.is_empty() && !*done)
+                .unwrap();
+            let pause = sent_at.map_or(IDLE_COALESCE, |at| {
+                STREAM_INTERVAL.saturating_sub(at.elapsed()).max(IDLE_COALESCE)
+            });
+            let (mut state, _) = self
+                .changed
+                .wait_timeout_while(state, pause, |(pending, done)| {
+                    pending.len() < FLUSH_BYTES && !*done
+                })
+                .unwrap();
+            let chunk = std::mem::take(&mut state.0);
+            drop(state);
+            if chunk.is_empty() {
+                return Ok(());
+            }
+            send(chunk)?;
+            sent_at = Some(Instant::now());
+        }
+    }
+}
 
 pub struct Session {
     #[cfg(windows)]
@@ -122,14 +182,10 @@ pub fn spawn(
         master: Mutex::new(pair.master),
     });
 
-    let pending: Arc<(Mutex<Vec<u8>>, Condvar)> = Arc::new((
-        Mutex::new(Vec::with_capacity(READ_BUF)),
-        Condvar::new(),
-    ));
-    let done = Arc::new(AtomicBool::new(false));
+    let outbox = Arc::new(Outbox::default());
     let spawn_at = Instant::now();
 
-    let pending_r = pending.clone();
+    let outbox_r = outbox.clone();
     let writer_for_da = writer.clone();
     let reader_thread = thread::Builder::new()
         .name("l8git-pty-reader".into())
@@ -154,15 +210,7 @@ pub fn spawn(
                         if filtered.is_empty() {
                             continue;
                         }
-                        let (lock, cv) = &*pending_r;
-                        let mut g = lock.lock().unwrap();
-                        if g.len() + filtered.len() > MAX_PENDING {
-                            dropped_bytes += g.len() as u64;
-                            g.clear();
-                            g.extend_from_slice(OVERFLOW_NOTICE);
-                        }
-                        g.extend_from_slice(&filtered);
-                        cv.notify_one();
+                        dropped_bytes += outbox_r.push(&filtered);
                     }
                     Err(e) => {
                         log::debug!("pty reader ended: {e}");
@@ -170,46 +218,22 @@ pub fn spawn(
                     }
                 }
             }
-            pending_r.1.notify_one();
             if dropped_bytes > 0 {
                 log::warn!("pty backpressure: dropped {dropped_bytes} bytes (cap {MAX_PENDING})");
             }
         })
         .expect("spawn pty reader thread");
 
-    let on_data_flush = on_data.clone();
-    let pending_f = pending.clone();
-    let done_f = done.clone();
-    thread::Builder::new()
+    let outbox_f = outbox.clone();
+    let flusher_thread = thread::Builder::new()
         .name("l8git-pty-flusher".into())
         .spawn(move || {
-            let (lock, cv) = &*pending_f;
-            loop {
-                {
-                    let mut g = lock.lock().unwrap();
-                    while g.is_empty() {
-                        if done_f.load(Ordering::Acquire) {
-                            return;
-                        }
-                        g = cv.wait(g).unwrap();
-                    }
-                }
-                thread::sleep(FLUSH_COALESCE);
-                let chunk = std::mem::take(&mut *lock.lock().unwrap());
-                if chunk.is_empty() {
-                    continue;
-                }
-                if let Err(e) = on_data_flush.send(Response::new(chunk)) {
-                    log::debug!("pty flusher exiting, channel closed: {e}");
-                    break;
-                }
+            if let Err(e) = outbox_f.flush(|chunk| on_data.send(Response::new(chunk))) {
+                log::debug!("pty flusher exiting, channel closed: {e}");
             }
         })
         .expect("spawn pty flusher thread");
 
-    let on_data_exit = on_data;
-    let pending_e = pending;
-    let done_e = done;
     thread::Builder::new()
         .name("l8git-pty-waiter".into())
         .spawn(move || {
@@ -231,18 +255,10 @@ pub fn spawn(
             if let Err(e) = reader_thread.join() {
                 log::error!("pty reader thread panicked: {e:?}");
             }
-            let (lock, cv) = &*pending_e;
-            let tail = std::mem::take(&mut *lock.lock().unwrap());
-            if !tail.is_empty() {
-                if let Err(e) = on_data_exit.send(Response::new(tail)) {
-                    log::debug!("pty final-data send failed (channel closed): {e}");
-                }
+            outbox.finish();
+            if let Err(e) = flusher_thread.join() {
+                log::error!("pty flusher thread panicked: {e:?}");
             }
-            {
-                let _guard = lock.lock().unwrap();
-                done_e.store(true, Ordering::Release);
-            }
-            cv.notify_all();
             if let Err(e) = on_exit.send(code) {
                 log::debug!("pty exit send failed (channel closed): {e}");
             }
@@ -256,6 +272,56 @@ pub fn spawn(
 mod tests {
     use super::*;
     use portable_pty::CommandBuilder;
+
+    #[test]
+    fn streamed_output_is_batched_in_order_and_flushed_before_the_end() {
+        let outbox = Arc::new(Outbox::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let flusher = {
+            let outbox = outbox.clone();
+            thread::spawn(move || outbox.flush(|chunk| tx.send((Instant::now(), chunk))))
+        };
+        let pushed = Instant::now();
+        assert_eq!(outbox.push(b"prompt"), 0);
+        let (arrived, first) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(first, b"prompt");
+        assert!(arrived >= pushed);
+
+        let mut expected = Vec::new();
+        for n in 0..400u32 {
+            let line = format!("line {n}\r\n");
+            outbox.push(line.as_bytes());
+            expected.extend_from_slice(line.as_bytes());
+            thread::sleep(Duration::from_micros(200));
+        }
+        outbox.push(b"last");
+        expected.extend_from_slice(b"last");
+        outbox.finish();
+        flusher.join().unwrap().unwrap();
+        let chunks: Vec<_> = rx.iter().collect();
+        assert_eq!(chunks.iter().flat_map(|(_, chunk)| chunk.clone()).collect::<Vec<_>>(), expected);
+        assert!(chunks.len() < 200, "{} messages", chunks.len());
+        for pair in chunks[..chunks.len() - 1].windows(2) {
+            assert!(pair[1].0 - pair[0].0 >= Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_flood_reports_what_was_dropped() {
+        let outbox = Outbox::default();
+        let chunk = vec![b'x'; MAX_PENDING];
+        assert_eq!(outbox.push(&chunk), 0);
+        assert_eq!(outbox.push(b"tail"), MAX_PENDING as u64);
+        outbox.finish();
+        let mut sent = Vec::new();
+        outbox
+            .flush(|chunk| {
+                sent.push(chunk);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        assert_eq!(sent, [[OVERFLOW_NOTICE, b"tail"].concat()]);
+    }
 
     #[test]
     fn drop_kills_child_process() {

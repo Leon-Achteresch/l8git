@@ -47,6 +47,16 @@ fn fetch_commits_raw(
     limit: usize,
     hide_t3_checkpoints: bool,
 ) -> Result<Vec<Commit>, String> {
+    read_commits(git_command(), repo, skip, limit, hide_t3_checkpoints)
+}
+
+fn read_commits(
+    command: std::process::Command,
+    repo: &PathBuf,
+    skip: usize,
+    limit: usize,
+    hide_t3_checkpoints: bool,
+) -> Result<Vec<Commit>, String> {
     let max_count = format!("--max-count={limit}");
     let mut args: Vec<String> = vec!["log".into(), "-z".into(), max_count];
     if hide_t3_checkpoints {
@@ -64,7 +74,7 @@ fn fetch_commits_raw(
         args.insert(3, format!("--skip={skip}"));
     }
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let log = run_git(repo, &arg_refs)?;
+    let log = run_git_command(command, repo, &arg_refs)?;
 
     parse_commit_log(&log)
 }
@@ -211,10 +221,19 @@ async fn open_repo_target(
         let hide_t3 = hide_t3_checkpoints.unwrap_or(true);
 
         // Keep the HEAD probe local, including when peeling a promisor object.
-        let mut probe = git_command();
-        probe
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "");
+        let local_git = || {
+            let mut command = git_command();
+            command
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_ALLOW_PROTOCOL", "");
+            command
+        };
+        let probe = local_git();
+        let early_git = local_git();
+        let early_repo = repo.clone();
+        let early_log = std::thread::spawn(move || {
+            read_commits(early_git, &early_repo, 0, DEFAULT_INITIAL_COMMITS, hide_t3)
+        });
         // Invalid revisions must fail even if a worktree file is named HEAD.
         let (bare, shallow, branch, head_exists) = match run_git_command(
             probe,
@@ -284,7 +303,10 @@ async fn open_repo_target(
             std::thread::spawn(move || list_branches(&repo_branches).unwrap_or_default());
 
         let commits = if head_exists {
-            fetch_commits_raw(&repo, 0, DEFAULT_INITIAL_COMMITS, hide_t3)
+            match early_log.join() {
+                Ok(Ok(commits)) => Ok(commits),
+                _ => fetch_commits_raw(&repo, 0, DEFAULT_INITIAL_COMMITS, hide_t3),
+            }
         } else {
             Ok(Vec::new())
         };

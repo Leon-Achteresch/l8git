@@ -8,9 +8,11 @@
 //! Formaten – Dateien werden kopiert, MCP-Server werden in das Zielformat
 //! (JSON, OpenCode-JSON oder Codex-TOML) übersetzt.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -465,9 +467,87 @@ fn first_paragraph(contents: &str) -> String {
         .collect()
 }
 
-fn markdown_description(path: &Path) -> String {
-    let contents = fs::read_to_string(path).unwrap_or_default();
-    frontmatter_value(&contents, "description").unwrap_or_else(|| first_paragraph(&contents))
+fn markdown_description(contents: &str) -> String {
+    frontmatter_value(contents, "description").unwrap_or_else(|| first_paragraph(contents))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct FileStamp {
+    modified: SystemTime,
+    size: u64,
+    inode: (u64, i64, i64),
+}
+
+#[derive(Default)]
+struct FileDigest {
+    size: u64,
+    fingerprint: u64,
+    description: String,
+}
+
+type DigestCache = HashMap<PathBuf, (FileStamp, Arc<FileDigest>)>;
+
+const MAX_CACHED_DIGESTS: usize = 16_384;
+const SETTLED_AFTER: Duration = Duration::from_secs(2);
+
+fn settled_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.ino(), metadata.ctime(), metadata.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let inode = (0, 0, 0);
+    let settled = modified.elapsed().is_ok_and(|age| age > SETTLED_AFTER);
+    settled.then_some(FileStamp { modified, size: metadata.len(), inode })
+}
+
+fn file_digest(path: &Path) -> Option<Arc<FileDigest>> {
+    static CACHE: OnceLock<Mutex<DigestCache>> = OnceLock::new();
+    let cache = || {
+        CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    let stamp = settled_stamp(path);
+    if let Some((_, digest)) = cache().get(path).filter(|(seen, _)| Some(*seen) == stamp) {
+        return Some(digest.clone());
+    }
+    let bytes = fs::read(path).ok()?;
+    let described = path
+        .extension()
+        .is_some_and(|extension| extension == "md" || extension == "mdc" || extension == "toml");
+    let digest = Arc::new(FileDigest {
+        size: bytes.len() as u64,
+        fingerprint: fingerprint(&bytes),
+        description: if described {
+            markdown_description(std::str::from_utf8(&bytes).unwrap_or_default())
+        } else {
+            String::new()
+        },
+    });
+    let mut cache = cache();
+    match stamp {
+        Some(stamp) => {
+            if cache.len() >= MAX_CACHED_DIGESTS {
+                cache.clear();
+            }
+            cache.insert(path.to_path_buf(), (stamp, digest.clone()));
+        }
+        None => {
+            cache.remove(path);
+        }
+    }
+    Some(digest)
+}
+
+fn file_digest_or_empty(path: &Path) -> Arc<FileDigest> {
+    file_digest(path).unwrap_or_else(|| {
+        Arc::new(FileDigest { fingerprint: fingerprint(&[]), ..FileDigest::default() })
+    })
 }
 
 /// Verhindert, dass `rel` aus dem Zielverzeichnis ausbricht.
@@ -528,9 +608,9 @@ fn directory_stats(root: &Path) -> (u32, u64, String) {
         if let Ok(rel) = file.strip_prefix(root) {
             hash_input.extend_from_slice(rel.to_string_lossy().as_bytes());
         }
-        if let Ok(bytes) = fs::read(file) {
-            size += bytes.len() as u64;
-            hash_input.extend_from_slice(&fingerprint(&bytes).to_be_bytes());
+        if let Some(digest) = file_digest(file) {
+            size += digest.size;
+            hash_input.extend_from_slice(&digest.fingerprint.to_be_bytes());
         }
     }
     (files.len() as u32, size, fingerprint_hex(&hash_input))
@@ -1409,8 +1489,8 @@ fn skill_items(root: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Capab
         let (file_count, size_bytes, fingerprint) = if is_directory {
             directory_stats(&path)
         } else {
-            let bytes = fs::read(&path).unwrap_or_default();
-            (1, bytes.len() as u64, fingerprint_hex(&bytes))
+            let digest = file_digest_or_empty(&path);
+            (1, digest.size, format!("{:016x}", digest.fingerprint))
         };
         out.push(CapabilityItem {
             id: format!("{}:{}:skill:{}", layout.id, scope, rel),
@@ -1419,7 +1499,7 @@ fn skill_items(root: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Capab
             kind: "skill".into(),
             name: rel.trim_end_matches(".md").to_string(),
             rel: rel.clone(),
-            description: markdown_description(&descriptor),
+            description: file_digest_or_empty(&descriptor).description.clone(),
             path: path.to_string_lossy().into_owned(),
             is_directory,
             file_count,
@@ -1451,7 +1531,7 @@ fn markdown_items(
             continue;
         };
         let rel = rel_path.to_string_lossy().replace('\\', "/");
-        let bytes = fs::read(&path).unwrap_or_default();
+        let digest = file_digest_or_empty(&path);
         out.push(CapabilityItem {
             id: format!("{}:{}:{kind}:{rel}", layout.id, scope),
             cli: layout.id.into(),
@@ -1459,13 +1539,13 @@ fn markdown_items(
             kind: kind.into(),
             name: display_name(&rel),
             rel,
-            description: markdown_description(&path),
+            description: digest.description.clone(),
             path: path.to_string_lossy().into_owned(),
             is_directory: false,
             file_count: 1,
-            size_bytes: bytes.len() as u64,
+            size_bytes: digest.size,
             updated_at_ms: modified_ms(&path),
-            fingerprint: fingerprint_hex(&bytes),
+            fingerprint: format!("{:016x}", digest.fingerprint),
         });
     }
 }
@@ -2157,6 +2237,41 @@ mod tests {
             safe_relative("review/SKILL.md").unwrap(),
             PathBuf::from("review").join("SKILL.md")
         );
+    }
+
+    #[test]
+    fn a_cached_digest_follows_every_file_change() {
+        let dir = scratch("digest");
+        let path = dir.join("SKILL.md");
+        let old = SystemTime::now() - Duration::from_secs(3_600);
+        let write = |content: &str| {
+            fs::write(&path, content).unwrap();
+            fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        };
+        write("---\ndescription: one\n---\n");
+        let first = file_digest(&path).unwrap();
+        assert_eq!(first.description, "one");
+        assert!(Arc::ptr_eq(&first, &file_digest(&path).unwrap()));
+
+        std::thread::sleep(Duration::from_millis(20));
+        write("---\ndescription: two, longer\n---\n");
+        let second = file_digest(&path).unwrap();
+        assert_eq!(second.description, "two, longer");
+        assert_ne!(first.fingerprint, second.fingerprint);
+
+        #[cfg(unix)]
+        {
+            std::thread::sleep(Duration::from_millis(20));
+            write("---\ndescription: six, longer\n---\n");
+            assert_eq!(file_digest(&path).unwrap().description, "six, longer");
+        }
+
+        fs::write(&path, "---\ndescription: fresh\n---\n").unwrap();
+        let fresh = file_digest(&path).unwrap();
+        assert!(!Arc::ptr_eq(&fresh, &file_digest(&path).unwrap()));
+        fs::remove_file(&path).unwrap();
+        assert!(file_digest(&path).is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::cmd::git_command;
 use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
-use crate::git::{repo_mutation_mutex, resolve_git_commit};
+use crate::git::{active_operation, private_git_dir, repo_mutation_mutex, resolve_git_commit};
 
 const ANALYSIS_DEPTH: u32 = 250;
 const DEFAULT_LIMIT: u32 = 50;
@@ -260,32 +260,11 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
     Ok(blocked)
 }
 
-fn git_path(repo: &Path, name: &str) -> Option<PathBuf> {
-    let (ok, out) = run_git_raw(repo, &["rev-parse", "--git-path", name]);
-    if !ok {
-        return None;
-    }
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let p = Path::new(trimmed);
-    Some(if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        repo.join(p)
-    })
+fn ensure_repo(repo: &Path) -> Result<PathBuf, String> {
+    private_git_dir(repo).map_err(map_error)
 }
 
-fn ensure_repo(repo: &Path) -> Result<(), String> {
-    let (ok, out) = run_git_raw(repo, &["rev-parse", "--absolute-git-dir"]);
-    if !ok || out.trim().is_empty() {
-        return Err(map_error(out));
-    }
-    Ok(())
-}
-
-fn pending_operation(repo: &Path) -> Option<String> {
+fn pending_operation(repo: &Path) -> Result<Option<&'static str>, String> {
     let candidates = [
         ("rebase-merge", "rebase"),
         ("rebase-apply/applying", "am"),
@@ -294,12 +273,11 @@ fn pending_operation(repo: &Path) -> Option<String> {
         ("CHERRY_PICK_HEAD", "cherry-pick"),
         ("REVERT_HEAD", "revert"),
     ];
-    for (name, label) in candidates {
-        if git_path(repo, name).map(|p| p.exists()).unwrap_or(false) {
-            return Some(label.to_string());
-        }
-    }
-    None
+    let active = active_operation(repo, &candidates.map(|(name, _)| name))?;
+    Ok(candidates
+        .into_iter()
+        .find(|(name, _)| Some(*name) == active)
+        .map(|(_, label)| label))
 }
 
 fn resolve_commit(repo: &Path, rev: &str) -> Option<String> {
@@ -445,8 +423,8 @@ fn unsupported(action: &str, reflog_snapshot: String) -> Analysis {
 }
 
 fn analyze(repo: &Path) -> Result<Analysis, String> {
-    ensure_repo(repo)?;
-    if let Some(op) = pending_operation(repo) {
+    let git_dir = ensure_repo(repo)?;
+    if let Some(op) = pending_operation(repo)? {
         return Err(coded!(UndoOperationInProgress, operation = op));
     }
     let entries = read_reflog(repo, ANALYSIS_DEPTH, 0)?;
@@ -454,7 +432,7 @@ fn analyze(repo: &Path) -> Result<Analysis, String> {
         return Err(coded!(UndoNothingToUndo));
     };
     // The file length also detects identical operations appended within one second.
-    let log_metadata = git_path(repo, "logs/HEAD").and_then(|path| std::fs::metadata(path).ok());
+    let log_metadata = std::fs::metadata(git_dir.join("logs/HEAD")).ok();
     let reflog_snapshot = serde_json::to_string(&(
         &entries,
         log_metadata.as_ref().map(|metadata| metadata.len()),
@@ -660,7 +638,7 @@ pub async fn reset_to_reflog_entry(
             .lock()
             .map_err(|_| coded!(UndoLockPoisoned))?;
         ensure_repo(&repo)?;
-        if let Some(op) = pending_operation(&repo) {
+        if let Some(op) = pending_operation(&repo)? {
             return Err(coded!(UndoResetBlockedByOperation, operation = op));
         }
         let selector = parse_selector(&selector)?;

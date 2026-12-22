@@ -1,5 +1,7 @@
 // Patch export (`git format-patch`, `git diff --binary`) and import (`git am`, `git apply`).
-use super::{repo_conflicted_paths, resolve_git_commit, run_git, run_git_merged_output, spawn_git};
+use super::{
+    private_git_dir, repo_conflicted_paths, resolve_git_commit, run_git, run_git_merged_output, spawn_git,
+};
 use crate::cmd::git_command;
 use crate::cmdlog;
 use crate::coded;
@@ -193,9 +195,7 @@ pub struct AmState {
 }
 
 pub(crate) fn am_dir(repo: &PathBuf) -> Option<PathBuf> {
-    let raw = run_git(repo, &["rev-parse", "--git-path", "rebase-apply"]).ok()?;
-    let p = PathBuf::from(raw.trim_end_matches('\n'));
-    let dir = if p.is_absolute() { p } else { repo.join(p) };
+    let dir = private_git_dir(repo).ok()?.join("rebase-apply");
     // `rebase-apply` is shared with the apply backend of rebase; `applying` marks git am.
     dir.join("applying").exists().then_some(dir)
 }

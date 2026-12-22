@@ -6,8 +6,9 @@ use std::process::Stdio;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{
-    git_file_blob_oid, parse_worktree_list, repo_coordination_mutex, repo_mutation_mutex,
-    resolve_git_commit, run_git, worktree_file_fingerprint, WorktreePathGuard,
+    active_operation, commit_tree_blob_oid, guarded_fingerprint, guarded_link_text,
+    literal_file_path, open_guarded_file, parse_worktree_list, repo_coordination_mutex,
+    repo_mutation_mutex, resolve_git_commit, run_git, WorktreePathGuard,
 };
 use sha2::{Digest, Sha256};
 
@@ -86,13 +87,27 @@ fn is_binary_bytes(content: &[u8]) -> bool {
     content.iter().take(8000).any(|&b| b == 0)
 }
 
-fn read_review_file(repo: &PathBuf, file: &str) -> Result<Vec<u8>, String> {
-    let path = WorktreePathGuard::new(repo)?.path(file)?;
+fn head_state(repo: &PathBuf) -> Result<(String, String), String> {
+    let combined = run_git(repo, &["rev-parse", "HEAD^{commit}", "--abbrev-ref", "HEAD", "--"]);
+    if let Ok(out) = combined {
+        let mut lines = out.lines().map(str::trim);
+        if let (Some(head), Some(branch)) = (lines.next(), lines.next()) {
+            if !matches!(branch, "" | "HEAD" | "--") {
+                return Ok((branch.to_string(), head.to_string()));
+            }
+        }
+    }
+    let branch = head_branch(repo)?;
+    Ok((branch, resolve_git_commit(repo, "HEAD")?))
+}
+
+fn read_review_file(guard: &WorktreePathGuard, file: &str) -> Result<Vec<u8>, String> {
+    let path = guard.path(file)?;
     let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
     if metadata.file_type().is_symlink() {
-        return crate::git::worktree_link_text(repo, file);
+        return guarded_link_text(guard, file);
     }
-    let mut input = crate::git::open_worktree_file(repo, file)?;
+    let mut input = open_guarded_file(guard, file)?;
     let mut bytes = Vec::new();
     input
         .read_to_end(&mut bytes)
@@ -130,26 +145,30 @@ fn read_summary(mut input: impl Read) -> std::io::Result<(u32, bool)> {
     Ok((additions, false))
 }
 
-fn read_review_summary(repo: &PathBuf, file: &str) -> Result<(u32, bool), String> {
-    let path = WorktreePathGuard::new(repo)?.path(file)?;
+fn read_review_summary(guard: &WorktreePathGuard, file: &str) -> Result<(u32, bool), String> {
+    let path = guard.path(file)?;
     let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
     if metadata.is_dir() {
         // Git may list an embedded repository as "nested/". Never traverse it.
         return Ok((0, true));
     }
     if metadata.file_type().is_symlink() {
-        let text = crate::git::worktree_link_text(repo, file)?;
+        let text = guarded_link_text(guard, file)?;
         return read_summary(text.as_slice()).map_err(|error| error.to_string());
     }
-    read_summary(crate::git::open_worktree_file(repo, file)?).map_err(|error| error.to_string())
+    read_summary(open_guarded_file(guard, file)?).map_err(|error| error.to_string())
 }
 
 fn untracked_files(repo: &PathBuf) -> Result<Vec<AgentReviewFile>, String> {
     let out = run_git(repo, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    if out.is_empty() {
+        return Ok(Vec::new());
+    }
+    let guard = WorktreePathGuard::new(repo)?;
     out.split('\0')
         .filter(|s| !s.is_empty())
         .map(|rel| {
-            let (additions, binary) = read_review_summary(repo, rel)?;
+            let (additions, binary) = read_review_summary(&guard, rel)?;
             Ok(AgentReviewFile {
                 path: rel.to_string(),
                 additions,
@@ -186,13 +205,11 @@ fn build_summary_locked(
     base: &PathBuf,
     include_fingerprint: bool,
 ) -> Result<AgentReviewSummary, String> {
-    let base_branch = head_branch(base)?;
-    let session_branch = head_branch(worktree)?;
+    let (base_branch, base_head) = head_state(base)?;
+    let (session_branch, session_head) = head_state(worktree)?;
     if base_branch == session_branch {
         return Err(coded!(ReviewSameBranches));
     }
-    let base_head = resolve_git_commit(base, "HEAD")?;
-    let session_head = resolve_git_commit(worktree, "HEAD")?;
     let merge_base = run_git(worktree, &["merge-base", &base_head, &session_head])?
         .trim()
         .to_string();
@@ -222,10 +239,12 @@ fn build_summary_locked(
             .map(|file| file.path.clone())
             .collect::<Vec<_>>();
         let snapshot = crate::git::review_content_fingerprint(worktree, &merge_base, &paths)?;
-        if resolve_git_commit(worktree, "HEAD")? != session_head
-            || resolve_git_commit(base, "HEAD")? != base_head
-            || head_branch(worktree)? != session_branch
-            || head_branch(base)? != base_branch
+        let (worktree_branch, worktree_head) = head_state(worktree)?;
+        let (current_base_branch, current_base_head) = head_state(base)?;
+        if worktree_head != session_head
+            || current_base_head != base_head
+            || worktree_branch != session_branch
+            || current_base_branch != base_branch
         {
             return Err("agentReviewFinish.errors.reviewChanged".into());
         }
@@ -261,19 +280,30 @@ fn diff_reports_binary(diff: &str) -> bool {
         .any(|line| line.starts_with("Binary files ") && line.ends_with(" differ"))
 }
 
-fn review_fingerprint(worktree: &PathBuf, merge_base: &str, file: &str) -> Result<String, String> {
+fn review_fingerprint(
+    guard: &WorktreePathGuard,
+    worktree: &PathBuf,
+    merge_base: &str,
+    file: &str,
+) -> Result<String, String> {
     let mut digest = Sha256::new();
+    let (branch, head) = head_state(worktree)?;
     for value in [
         "l8git-agent-review-v1".to_string(),
         merge_base.to_string(),
-        resolve_git_commit(worktree, "HEAD")?,
-        head_branch(worktree)?,
-        worktree_file_fingerprint(worktree, file)?,
+        head,
+        branch,
+        guarded_fingerprint(guard, worktree, file)?,
     ] {
         digest.update((value.len() as u64).to_le_bytes());
         digest.update(value.as_bytes());
     }
     Ok(format!("review-v1:{}", crate::hex(&digest.finalize())))
+}
+
+fn blob_at_base(worktree: &PathBuf, base: &str, file: &str) -> Result<bool, String> {
+    let path = literal_file_path(file)?;
+    commit_tree_blob_oid(crate::cmd::git_command(), worktree, base, &path).map(|oid| oid.is_some())
 }
 
 fn build_file_diff(
@@ -284,8 +314,9 @@ fn build_file_diff(
     let lock = repo_mutation_mutex(worktree)?;
     let _guard = lock.lock().map_err(|error| error.to_string())?;
     let base = resolve_git_commit(worktree, merge_base)?;
-    WorktreePathGuard::new(worktree)?.path(file)?;
-    let fingerprint = review_fingerprint(worktree, &base, file)?;
+    let guard = WorktreePathGuard::new(worktree)?;
+    guard.path(file)?;
+    let fingerprint = review_fingerprint(&guard, worktree, &base, file)?;
     let tracked = !run_git(
         worktree,
         &[
@@ -299,9 +330,9 @@ fn build_file_diff(
     )?
     .is_empty();
     // A staged deletion still belongs to the session diff against its base.
-    let at_base = git_file_blob_oid(worktree, Some(&base), file)?.is_some();
+    let at_base = blob_at_base(worktree, &base, file)?;
     let result = if !tracked && !at_base {
-        let bytes = read_review_file(worktree, file)?;
+        let bytes = read_review_file(&guard, file)?;
         let binary = is_binary_bytes(&bytes);
         AgentReviewFileDiff {
             diff: None,
@@ -332,7 +363,7 @@ fn build_file_diff(
             fingerprint: fingerprint.clone(),
         }
     };
-    if review_fingerprint(worktree, &base, file)? != fingerprint {
+    if review_fingerprint(&guard, worktree, &base, file)? != fingerprint {
         return Err(format!("__FILE_CHANGED__|{file}"));
     }
     Ok(result)
@@ -401,7 +432,7 @@ fn discard_review_change(
     guard.path(file)?;
     let base = resolve_git_commit(worktree, merge_base)?;
     if expected_fingerprint.is_empty()
-        || review_fingerprint(worktree, &base, file)? != expected_fingerprint
+        || review_fingerprint(&guard, worktree, &base, file)? != expected_fingerprint
     {
         return Err(format!("__FILE_CHANGED__|{file}"));
     }
@@ -442,7 +473,7 @@ fn discard_review_change(
             }
         }
         apply_review_patch(worktree, patch, &["--check", "--whitespace=nowarn"])?;
-        if review_fingerprint(worktree, &base, file)? != expected_fingerprint {
+        if review_fingerprint(&guard, worktree, &base, file)? != expected_fingerprint {
             return Err(format!("__FILE_CHANGED__|{file}"));
         }
         apply_review_patch(worktree, patch, &["--whitespace=nowarn"])?;
@@ -459,7 +490,7 @@ fn discard_review_change(
             ],
         )?
         .is_empty();
-        let at_base = git_file_blob_oid(worktree, Some(&base), file)?.is_some();
+        let at_base = blob_at_base(worktree, &base, file)?;
         if tracked || at_base {
             // restore --staged removes session-added tracked files absent from
             // the source tree, and restores deleted files, without rewriting HEAD.
@@ -534,7 +565,7 @@ struct ReviewCommitExpectation<'a> {
 }
 
 fn review_operation_active(repo: &PathBuf) -> Result<bool, String> {
-    for marker in [
+    let markers = [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
@@ -542,18 +573,8 @@ fn review_operation_active(repo: &PathBuf) -> Result<bool, String> {
         "rebase-apply",
         "sequencer",
         "BISECT_START",
-    ] {
-        let path = run_git(
-            repo,
-            &["rev-parse", "--path-format=absolute", "--git-path", marker],
-        )?;
-        match std::fs::symlink_metadata(path.strip_suffix('\n').unwrap_or(&path)) {
-            Ok(_) => return Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Ok(false)
+    ];
+    Ok(active_operation(repo, &markers)?.is_some())
 }
 
 fn commit_review_checked(
@@ -856,6 +877,10 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    fn session_fingerprint(worktree: &PathBuf, base: &str, file: &str) -> Result<String, String> {
+        review_fingerprint(&WorktreePathGuard::new(worktree)?, worktree, base, file)
     }
 
     fn git(repo: &PathBuf, args: &[&str]) -> String {
@@ -1322,7 +1347,7 @@ mod tests {
             git(&repo.worktree, &["add", "victim.txt"]);
             git(&repo.worktree, &["commit", "-qm", "victim"]);
             let base = resolve_git_commit(&repo.base, "HEAD").unwrap();
-            let fingerprint = review_fingerprint(&repo.worktree, &base, "selected.txt").unwrap();
+            let fingerprint = session_fingerprint(&repo.worktree, &base, "selected.txt").unwrap();
             let patch = format!("diff --git a/victim.txt b/selected.txt\nsimilarity index 100%\n{metadata} from victim.txt\n{metadata} to selected.txt\n");
             // Git reports only the destination, demonstrating why numstat
             // alone cannot constrain the complete mutation to that path.
@@ -1375,7 +1400,7 @@ mod tests {
                     git(&repo.worktree, &["commit", "-qm", "review fixture"]);
                     let base = resolve_git_commit(&repo.base, "HEAD").unwrap();
                     let fingerprint =
-                        review_fingerprint(&repo.worktree, &base, "selected.txt").unwrap();
+                        session_fingerprint(&repo.worktree, &base, "selected.txt").unwrap();
                     let git_source = if misleading_header {
                         "a/selected.txt"
                     } else {
@@ -1434,7 +1459,7 @@ mod tests {
             .unwrap()
             .permissions()
             .mode();
-        let fingerprint = review_fingerprint(&repo.worktree, &base, "f.txt").unwrap();
+        let fingerprint = session_fingerprint(&repo.worktree, &base, "f.txt").unwrap();
         let patch = "diff --git a/f.txt b/f.txt\nold mode 100644\nnew mode 100755\n";
         assert_eq!(
             discard_review_change(&repo.worktree, &base, "f.txt", &fingerprint, Some(patch))
@@ -1463,7 +1488,7 @@ mod tests {
             fs::write(&file, "a\nB\nc\n").unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
             let index = git(&repo.worktree, &["ls-files", "--stage", "-z"]);
-            let fingerprint = review_fingerprint(&repo.worktree, &base, "f.txt").unwrap();
+            let fingerprint = session_fingerprint(&repo.worktree, &base, "f.txt").unwrap();
             let patch = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,3 +1,3 @@\n a\n-B\n+b\n c\n";
             discard_review_change(&repo.worktree, &base, "f.txt", &fingerprint, Some(patch)).unwrap();
             assert_eq!(fs::read(&file).unwrap(), b"a\nb\nc\n");

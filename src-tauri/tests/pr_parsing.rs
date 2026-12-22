@@ -561,67 +561,67 @@ fn strip_remote_prefix_only_strips_configured_remote_names() {
     );
 }
 
-#[test]
-fn pr_create_web_url_builds_a_github_compare_link() {
+#[tokio::test]
+async fn pr_create_web_url_builds_a_github_compare_link() {
     let repo = repo_with_origin("web-url-github", "git@github.com:acme/app.git");
     repo.git(&["checkout", "-q", "-b", "feature/ä-b"]);
 
     assert_eq!(
-        pr_create_web_url(repo.s(), "feature/ä-b".into()).unwrap(),
+        pr_create_web_url(repo.s(), "feature/ä-b".into()).await.unwrap(),
         "https://github.com/acme/app/compare/main...feature%2F%C3%A4-b"
     );
     assert_eq!(
-        pr_create_web_url(repo.s(), "origin/feature".into()).unwrap(),
+        pr_create_web_url(repo.s(), "origin/feature".into()).await.unwrap(),
         "https://github.com/acme/app/compare/main...feature",
         "a remote-qualified branch is stripped before comparing"
     );
 }
 
-#[test]
-fn pr_create_web_url_builds_a_bitbucket_link() {
+#[tokio::test]
+async fn pr_create_web_url_builds_a_bitbucket_link() {
     let repo = repo_with_origin("web-url-bitbucket", "https://bitbucket.org/team/repo.git");
 
     assert_eq!(
-        pr_create_web_url(repo.s(), "feature".into()).unwrap(),
+        pr_create_web_url(repo.s(), "feature".into()).await.unwrap(),
         "https://bitbucket.org/team/repo/pull-requests/new?source=team%2Frepo%3Afeature&dest=team%2Frepo%3Amain"
     );
 }
 
-#[test]
-fn pr_create_web_url_reports_the_unusable_cases() {
+#[tokio::test]
+async fn pr_create_web_url_reports_the_unusable_cases() {
     let repo = repo_with_origin("web-url-errors", "git@github.com:acme/app.git");
 
-    assert!(pr_create_web_url(repo.s(), "main".into())
+    assert!(pr_create_web_url(repo.s(), "main".into()).await
         .unwrap_err()
         .contains("default branch"));
-    assert!(pr_create_web_url(repo.s(), "  ".into())
+    assert!(pr_create_web_url(repo.s(), "  ".into()).await
         .unwrap_err()
         .contains("Branch name must not be empty"));
     assert!(pr_create_web_url(
         repo.path.join("a.txt").to_string_lossy().to_string(),
         "feature".into()
-    )
+    ).await
     .unwrap_err()
     .contains("not a folder"));
 
     repo.git(&["config", "remote.origin.url", "https://git.internal.example/group/project.git"]);
     assert_eq!(
-        pr_create_web_url(repo.s(), "feature".into()).unwrap_err(),
+        pr_create_web_url(repo.s(), "feature".into()).await.unwrap_err(),
         "__PROVIDER_UNKNOWN__|git.internal.example"
     );
 }
 
-#[test]
-fn pr_create_web_url_builds_gitlab_and_gitea_links() {
+#[tokio::test]
+async fn pr_create_web_url_builds_gitlab_and_gitea_links() {
     let repo = repo_with_origin("web-url-gitlab", "https://gitlab.com/group/sub/project.git");
     assert_eq!(
-        pr_create_web_url(repo.s(), "feature/login".into()).unwrap(),
+        pr_create_web_url(repo.s(), "feature/login".into()).await.unwrap(),
         "https://gitlab.com/group/sub/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature%2Flogin&merge_request%5Btarget_branch%5D=main"
     );
 
     repo.git(&["config", "remote.origin.url", "https://codeberg.org/team/tool.git"]);
     assert_eq!(
-        pr_create_web_url(repo.s(), "feature".into()).unwrap(),
+        pr_create_web_url(repo.s(), "feature".into()).await.unwrap(),
         "https://codeberg.org/team/tool/compare/main...feature",
         "Gitea reuses the GitHub compare route"
     );

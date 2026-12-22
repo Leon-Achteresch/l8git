@@ -4,9 +4,7 @@ use super::*;
 
 fn stash_mutex(repo: &PathBuf) -> Result<std::sync::Arc<std::sync::Mutex<()>>, String> {
     static LOCKS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, std::sync::Weak<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
-    let common = run_git(repo, &["rev-parse", "--git-common-dir"])?;
-    let common = common.strip_suffix('\n').unwrap_or(&common);
-    let key = repo.join(common).canonicalize().map_err(|e| e.to_string())?;
+    let key = repo_common_dir(repo)?;
     let mut locks = LOCKS.get_or_init(Default::default).lock().map_err(|e| e.to_string())?;
     locks.retain(|_, weak| weak.strong_count() > 0);
     if let Some(lock) = locks.get(&key).and_then(|weak| weak.upgrade()) { return Ok(lock); }
@@ -161,6 +159,9 @@ fn stash_changed_files(
 pub async fn list_stashes(path: String) -> Result<Vec<StashEntry>, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
+        if git_dirs(&repo).is_some_and(|dirs| dirs.has_no_stash()) {
+            return Ok(Vec::new());
+        }
         let sep = "\x1f";
         let fmt = format!("%gd{sep}%H{sep}%cI{sep}%gs");
         let out = run_git(

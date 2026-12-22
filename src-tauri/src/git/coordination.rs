@@ -1,3 +1,4 @@
+use super::git_dirs::{git_dirs, path_from_git};
 use super::{git_command, run_git_command_bytes};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -5,24 +6,14 @@ use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 pub(crate) fn repo_common_dir(repo: &PathBuf) -> Result<PathBuf, String> {
-    let directory = run_git_command_bytes(
-        git_command(),
-        repo,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    // Remove only Git's record terminator. A bare common directory can itself
-    // end in spaces or a newline, which are part of its exact filesystem name.
-    let directory = directory.strip_suffix(b"\n").unwrap_or(&directory);
-    #[cfg(windows)]
-    let directory = directory.strip_suffix(b"\r").unwrap_or(directory);
-    #[cfg(unix)]
-    let directory = {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(directory))
+    let directory = match git_dirs(repo) {
+        Some(dirs) => dirs.common,
+        None => path_from_git(&run_git_command_bytes(
+            git_command(),
+            repo,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?)?,
     };
-    #[cfg(not(unix))]
-    let directory =
-        PathBuf::from(std::str::from_utf8(directory).map_err(|error| error.to_string())?);
     if !directory.is_absolute() {
         return Err("Git returned a relative common directory".into());
     }

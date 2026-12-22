@@ -38,7 +38,13 @@ struct Manifest {
 /// Read `<path>/.l8git/tools.json` and return the declared tools.
 /// Missing manifest → empty list (repos without a manifest simply show nothing).
 #[tauri::command]
-pub fn list_repo_tools(path: String) -> Result<Vec<Tool>, String> {
+pub async fn list_repo_tools(path: String) -> Result<Vec<Tool>, String> {
+    tokio::task::spawn_blocking(move || read_repo_tools(path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn read_repo_tools(path: String) -> Result<Vec<Tool>, String> {
     let repo = PathBuf::from(&path);
     let manifest_path = repo.join(".l8git").join("tools.json");
     let raw = match std::fs::read_to_string(&manifest_path) {
@@ -95,7 +101,7 @@ mod tests {
         )
         .unwrap();
 
-        let tools = list_repo_tools(repo.to_str().unwrap().into()).unwrap();
+        let tools = read_repo_tools(repo.to_str().unwrap().into()).unwrap();
         assert_eq!(tools.len(), 2);
         assert_eq!(tools[0].name, "selected");
         assert!(tools[0].available);

@@ -23,43 +23,145 @@ fn search_git_command() -> std::process::Command {
     command
 }
 
-fn match_commit_record<'a>(
+fn contains_folded(text: &str, needle: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(needle);
+    }
+    let (text, needle) = (text.as_bytes(), needle.as_bytes());
+    let Some(first) = needle.first() else {
+        return true;
+    };
+    memchr::memchr2_iter(*first, first.to_ascii_uppercase(), text).any(|start| {
+        text.get(start..start + needle.len())
+            .is_some_and(|window| window.eq_ignore_ascii_case(needle))
+    })
+}
+
+fn record_matches<'a>(
     needle: &str,
     record: &CommitFields<'_>,
-    paths: impl Iterator<Item = &'a str>,
-) -> Option<Vec<String>> {
-    let mut matched_paths = Vec::new();
-    let mut matched = record.hash.contains(needle)
-        || record.author.to_lowercase().contains(needle)
-        || record.email.to_lowercase().contains(needle)
-        || record.subject.to_lowercase().contains(needle)
-        || record.body.to_lowercase().contains(needle);
-    for p in paths {
-        if p.to_lowercase().contains(needle) {
-            matched = true;
-            matched_paths.push(p);
-        }
-    }
-    if !matched {
-        return None;
-    }
-    matched_paths.sort();
-    matched_paths.dedup();
+    mut paths: impl Iterator<Item = &'a str>,
+) -> bool {
+    record.hash.contains(needle)
+        || contains_folded(record.author, needle)
+        || contains_folded(record.email, needle)
+        || contains_folded(record.subject, needle)
+        || contains_folded(record.body, needle)
+        || paths.any(|path| contains_folded(path, needle))
+}
+
+fn matched_paths<'a>(needle: &str, paths: impl Iterator<Item = &'a str>) -> Vec<String> {
     const MAX_PATHS: usize = 12;
-    if matched_paths.len() > MAX_PATHS {
-        matched_paths.truncate(MAX_PATHS);
+    let mut matched: Vec<&str> = paths.filter(|path| contains_folded(path, needle)).collect();
+    matched.sort_unstable();
+    matched.dedup();
+    matched.truncate(MAX_PATHS);
+    matched.into_iter().map(str::to_owned).collect()
+}
+
+fn record_paths<'a, 'r, I: Iterator<Item = &'a str>>(
+    records: &'r mut I,
+) -> impl Iterator<Item = &'a str> + use<'a, 'r, I> {
+    records
+        .take_while(|token| !token.is_empty())
+        .enumerate()
+        .map(|(index, raw)| {
+            if index == 0 {
+                raw.strip_prefix('\n').unwrap_or(raw)
+            } else {
+                raw
+            }
+        })
+        .filter(|path| !path.is_empty())
+}
+
+struct SearchHits {
+    log: Arc<String>,
+    offsets: Vec<usize>,
+    tags: HashMap<usize, Vec<String>>,
+}
+
+impl SearchHits {
+    fn page(
+        &self,
+        paths_for: Option<&str>,
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<CommitSearchResult>, String> {
+        self.offsets
+            .iter()
+            .skip(skip)
+            .take(limit)
+            .map(|offset| {
+                let mut records = self.log[*offset..].split_terminator('\0');
+                let hash = records.next().ok_or("Missing commit search record")?;
+                let record = CommitFields::read(hash, &mut records)?;
+                Ok(CommitSearchResult {
+                    commit: record.into_commit(self.tags.get(offset).cloned().unwrap_or_default()),
+                    matched_paths: paths_for
+                        .map(|needle| matched_paths(needle, record_paths(&mut records)))
+                        .unwrap_or_default(),
+                })
+            })
+            .collect()
     }
-    Some(matched_paths.into_iter().map(str::to_owned).collect())
+
+    fn cacheable(self) -> Option<Self> {
+        if self.offsets.len() > MAX_CACHED_HITS {
+            return None;
+        }
+        let hits = if self.log.len() > SCAN_CACHE_BYTES { self.compact() } else { self };
+        (hits.log.len() <= SCAN_CACHE_BYTES).then_some(hits)
+    }
+
+    fn compact(&self) -> Self {
+        let mut log = String::new();
+        let mut offsets = Vec::with_capacity(self.offsets.len());
+        let mut tags = HashMap::new();
+        for offset in &self.offsets {
+            let record = &self.log[*offset..];
+            let paths = record.match_indices('\0').nth(7).map_or(record.len(), |(at, _)| at + 1);
+            let end = if record[paths..].starts_with('\0') {
+                paths + 1
+            } else {
+                record[paths..].find("\0\0").map_or(record.len(), |at| paths + at + 2)
+            };
+            if let Some(names) = self.tags.get(offset) {
+                tags.insert(log.len(), names.clone());
+            }
+            offsets.push(log.len());
+            log.push_str(&record[..end]);
+        }
+        Self { log: Arc::new(log), offsets, tags }
+    }
+}
+
+fn prune_results(results: &mut SearchCache) {
+    results.retain(|_, (at, _)| at.elapsed() < RESULT_TTL);
+    loop {
+        let logs: HashMap<_, _> = results
+            .values()
+            .map(|(_, hits)| (Arc::as_ptr(&hits.log), hits.log.len()))
+            .collect();
+        if results.len() <= MAX_CACHED_SEARCHES && logs.values().sum::<usize>() <= SCAN_CACHE_BYTES {
+            return;
+        }
+        let oldest = results.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone());
+        let Some(oldest) = oldest else { return };
+        results.remove(&oldest);
+    }
 }
 
 const SEARCH_MIN_QUERY_LEN: usize = 2;
 const SCAN_TTL: Duration = Duration::from_secs(60);
 const RESULT_TTL: Duration = Duration::from_secs(30);
 const SCAN_CACHE_BYTES: usize = 64 << 20;
+const MAX_CACHED_HITS: usize = 100_000;
+const MAX_CACHED_SEARCHES: usize = 8;
 
 type Scans = HashMap<String, (Instant, Instant, Arc<String>)>;
 type Gate = Mutex<Option<Arc<String>>>;
-type SearchCache = HashMap<String, (Instant, Vec<CommitSearchResult>)>;
+type SearchCache = HashMap<String, (Instant, Arc<SearchHits>)>;
 
 fn scans() -> &'static Mutex<Scans> {
     static SCANS: OnceLock<Mutex<Scans>> = OnceLock::new();
@@ -105,7 +207,7 @@ fn release_caches_when_idle() {
             let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
             let mut results = results().lock().unwrap_or_else(|e| e.into_inner());
             prune_scans(&mut scans);
-            results.retain(|_, (at, _)| at.elapsed() < RESULT_TTL);
+            prune_results(&mut results);
             if scans.is_empty() && results.is_empty() {
                 RUNNING.store(false, Ordering::SeqCst);
                 return;
@@ -212,12 +314,15 @@ pub async fn repo_search_commits(
         let state = repo_state(&git, hide_t3);
         let cache_key =
             format!("{path}|{width}|{state}|{needle}|{hide_t3}|{with_paths}|{scan:?}");
-        if let Ok(cache) = results().lock() {
-            if let Some((at, hits)) = cache.get(&cache_key) {
-                if at.elapsed() < RESULT_TTL {
-                    return Ok(hits.iter().skip(skip).take(capped).cloned().collect());
-                }
-            }
+        let paths_for = (!exact_oid).then_some(needle.as_str());
+        let cached = results().lock().ok().and_then(|cache| {
+            cache
+                .get(&cache_key)
+                .filter(|(at, _)| at.elapsed() < RESULT_TTL)
+                .map(|(_, hits)| hits.clone())
+        });
+        if let Some(hits) = cached {
+            return hits.page(paths_for, skip, capped);
         }
         let tag_map = tags_by_target_with(&repo, search_git_command());
         let max_count = scan.map(|n| format!("--max-count={n}"));
@@ -247,7 +352,8 @@ pub async fn repo_search_commits(
             Ok((out, stable))
         })?;
         let mut records = out.split_terminator('\0');
-        let mut out_results: Vec<CommitSearchResult> = Vec::new();
+        let mut offsets = Vec::new();
+        let mut tags = HashMap::new();
         while let Some(hash) = records.next() {
             let record = CommitFields::read(hash, &mut records)?;
             if !is_full_oid(hash, width) {
@@ -256,46 +362,27 @@ pub async fn repo_search_commits(
             // With pretty=format (not tformat), the empty NUL token is the
             // boundary between commits. Filenames can contain US and look
             // like metadata, so only read metadata at a record boundary.
-            let paths = records.by_ref().take_while(|token| !token.is_empty());
-            let matched_paths = if exact_oid {
-                paths.for_each(drop);
-                if !hash.eq_ignore_ascii_case(&needle) {
-                    continue;
-                }
-                Vec::new()
+            let mut paths = record_paths(&mut records);
+            let matched = if exact_oid {
+                hash.eq_ignore_ascii_case(&needle)
             } else {
-                let paths = paths.enumerate().filter_map(|(index, raw)| {
-                    let path = if index == 0 {
-                        raw.strip_prefix('\n').unwrap_or(raw)
-                    } else {
-                        raw
-                    };
-                    (!path.is_empty()).then_some(path)
-                });
-                let Some(matched) = match_commit_record(&needle, &record, paths) else {
-                    continue;
-                };
-                matched
+                record_matches(&needle, &record, &mut paths)
             };
-            let tags = tag_map.get(hash).cloned().unwrap_or_default();
-            out_results.push(CommitSearchResult {
-                commit: record.into_commit(tags),
-                matched_paths,
-            });
-        }
-        let page = out_results
-            .iter()
-            .skip(skip)
-            .take(capped)
-            .cloned()
-            .collect();
-        if stable && out_results.len() <= 10_000 {
-            if let Ok(mut cache) = results().lock() {
-                cache.retain(|_, (at, _)| at.elapsed() < RESULT_TTL);
-                if cache.len() >= 8 {
-                    cache.clear();
+            paths.for_each(drop);
+            if matched {
+                let offset = hash.as_ptr() as usize - out.as_ptr() as usize;
+                if let Some(names) = tag_map.get(hash) {
+                    tags.insert(offset, names.clone());
                 }
-                cache.insert(cache_key, (Instant::now(), out_results));
+                offsets.push(offset);
+            }
+        }
+        let hits = SearchHits { log: out.clone(), offsets, tags };
+        let page = hits.page(paths_for, skip, capped)?;
+        if let Some(hits) = stable.then(|| hits.cacheable()).flatten() {
+            if let Ok(mut cache) = results().lock() {
+                cache.insert(cache_key, (Instant::now(), Arc::new(hits)));
+                prune_results(&mut cache);
             }
             release_caches_when_idle();
         }
@@ -306,10 +393,65 @@ pub async fn repo_search_commits(
 
 #[cfg(test)]
 mod tests {
-    use super::{cached_scan, repo_state};
+    use super::{cached_scan, contains_folded, repo_state, SearchHits};
+    use std::collections::HashMap;
     use std::path::Path;
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn folding_matches_a_full_lowercase_search() {
+        let texts = [
+            "", "a", "Fix PARSER", "fix parser", "İstanbul", "STRASSE Straße", "\u{212A}elvin",
+            "ÄÖÜ mixed ASCII", "aaab", "ΑΣ ΟΔΟΣ", "x\ty_Z-9",
+        ];
+        for text in texts {
+            for needle in ["", "a", "parser", "i\u{307}", "straße", "k", "äöü", "aab", "ος", "_z", "zz"] {
+                assert_eq!(
+                    contains_folded(text, needle),
+                    text.to_lowercase().contains(needle),
+                    "{text:?} {needle:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_compacted_result_pages_like_the_full_log() {
+        let hash = |digit: &str| digit.repeat(40);
+        let record = |digit: &str, body: &str, paths: &[&str]| {
+            let paths: String = paths.iter().map(|path| format!("{path}\0")).collect();
+            let paths = if paths.is_empty() { paths } else { format!("\n{paths}") };
+            format!(
+                "{}\0abc\0Ann\0a@e\02020-01-01T00:00:00Z\0{}\0subject {digit}\0{body}\0{paths}\0",
+                hash(digit),
+                hash("f"),
+            )
+        };
+        let log = [
+            record("1", "", &["src/one.rs", "src/two.rs"]),
+            record("2", "body\nmore", &[]),
+            record("3", "", &["src/three.rs"]),
+            record("4", "", &[]),
+        ]
+        .concat();
+        let offsets: Vec<_> = ["2", "3", "4"].map(|digit| log.find(&hash(digit)).unwrap()).into();
+        let tags = HashMap::from([(offsets[1], vec!["v3".to_string()])]);
+        let hits = SearchHits { log: Arc::new(log), offsets, tags };
+        let small = hits.compact();
+        assert!(small.log.len() < hits.log.len());
+        for (skip, limit) in [(0, 3), (1, 1), (2, 5), (3, 1)] {
+            let page = |hits: &SearchHits| {
+                serde_json::to_value(hits.page(Some("src/t"), skip, limit).unwrap()).unwrap()
+            };
+            assert_eq!(page(&hits), page(&small));
+        }
+        let page = small.page(Some("src/t"), 0, 3).unwrap();
+        assert_eq!(page[1].matched_paths, ["src/three.rs"]);
+        assert_eq!(page[1].commit.tags, ["v3"]);
+        assert!(page[0].matched_paths.is_empty() && page[2].matched_paths.is_empty());
+    }
 
     #[test]
     fn a_scan_is_reused_for_its_key_and_only_stable_scans_are_cached() {

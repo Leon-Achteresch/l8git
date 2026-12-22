@@ -1,6 +1,10 @@
+use super::commit_scan::{CommitScan, Progress, ScanCommit};
 use super::*;
 use std::{
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+    },
     time::{Duration, Instant},
 };
 
@@ -35,29 +39,73 @@ impl<T> AggEntry<T> {
 
 type AggCache<T> = HashMap<String, AggEntry<T>>;
 
-const AGG_CACHE_MAX: usize = 50;
+const AGG_CACHE_MAX: usize = 8;
 // The sliding --since window changes even while HEAD stays fixed.
 const AGG_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 
-type RankedContributors = Arc<Vec<ContributorStat>>;
+const ROUND_COLLECTS_FOR: Duration = Duration::from_millis(8);
 
-fn contributor_cache() -> &'static std::sync::Mutex<AggCache<RankedContributors>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<AggCache<RankedContributors>>> =
-        std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+fn scan_cache() -> &'static Mutex<AggCache<Arc<CommitScan>>> {
+    static CACHE: OnceLock<Mutex<AggCache<Arc<CommitScan>>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
 }
 
-fn activity_cache() -> &'static std::sync::Mutex<AggCache<Vec<ActivityBucket>>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<AggCache<Vec<ActivityBucket>>>> =
-        std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+struct ScanRound {
+    days: AtomicU32,
+    scan: OnceLock<Result<Arc<CommitScan>, String>>,
 }
 
-fn agg_head_oid(repo: &PathBuf) -> Option<String> {
+fn start_or_reuse_scan(path: &str, head: String, days: u32) -> Arc<CommitScan> {
+    if let Some(scan) =
+        agg_cache_get(scan_cache(), path, &head).filter(|scan| scan.covers(days))
+    {
+        return scan;
+    }
+    let scan = CommitScan::start(PathBuf::from(path), head.clone(), days);
+    agg_cache_put(scan_cache(), path.to_string(), head, scan.clone());
+    scan
+}
+
+fn shared_scan(path: &str, days: u32) -> Result<Arc<CommitScan>, String> {
+    static ROUNDS: OnceLock<Mutex<HashMap<String, Arc<ScanRound>>>> = OnceLock::new();
+    let rounds = ROUNDS.get_or_init(Default::default);
+    let lock = || rounds.lock().unwrap_or_else(PoisonError::into_inner);
+    let joined = {
+        let mut open = lock();
+        match open.get(path) {
+            Some(round) => {
+                round.days.fetch_max(days, Ordering::Relaxed);
+                Some(round.clone())
+            }
+            None => {
+                let round = ScanRound { days: AtomicU32::new(days), scan: OnceLock::new() };
+                open.insert(path.to_string(), Arc::new(round));
+                None
+            }
+        }
+    };
+    if let Some(round) = joined {
+        return round.scan.wait().clone();
+    }
+    let started = Instant::now();
+    let head = agg_head_oid(&PathBuf::from(path));
+    std::thread::sleep(ROUND_COLLECTS_FOR.saturating_sub(started.elapsed()));
+    let round = lock().remove(path).ok_or("Commit statistics round is missing")?;
+    let days = round.days.load(Ordering::Relaxed);
+    let scan = head.map(|head| start_or_reuse_scan(path, head, days));
+    round.scan.get_or_init(|| scan).clone()
+}
+
+fn window_commits(progress: &Progress, cutoff: i64, include_merges: bool) -> Vec<&ScanCommit> {
+    let mut commits = progress.since(cutoff);
+    commits.retain(|commit| include_merges || !commit.is_merge());
+    commits
+}
+
+fn agg_head_oid(repo: &PathBuf) -> Result<String, String> {
     run_git(repo, &["rev-parse", "HEAD"])
-        .ok()
+        .or_else(|_| run_git(repo, &["log", "-1", "--no-show-signature", "--format=%H"]))
         .map(|out| out.trim().to_string())
-        .filter(|oid| !oid.is_empty())
 }
 
 fn agg_cache_get<T: Clone>(
@@ -74,6 +122,8 @@ fn agg_cache_get<T: Clone>(
 
 fn agg_cache_put<T>(cache: &std::sync::Mutex<AggCache<T>>, key: String, head: String, value: T) {
     let Ok(mut map) = cache.lock() else { return };
+    let now = Instant::now();
+    map.retain(|_, entry| now.duration_since(entry.recorded) < AGG_CACHE_TTL);
     if map.len() >= AGG_CACHE_MAX && !map.contains_key(&key) {
         let oldest = map
             .iter()
@@ -127,6 +177,139 @@ mod cache_tests {
         );
     }
 
+    fn direct(repo: &PathBuf, days: u32, merges: bool) -> Vec<(i64, String, String, u32, u32)> {
+        let since = format!("--since={days}.days.ago");
+        let mut args =
+            vec!["log", &since, "--numstat", "--pretty=format:%x00%ct%x00%aN%x00%aE", "HEAD"];
+        if !merges {
+            args.push("--no-merges");
+        }
+        run_git(repo, &args)
+            .unwrap()
+            .split('\0')
+            .skip(1)
+            .collect::<Vec<_>>()
+            .chunks(3)
+            .map(|fields| {
+                let mut lines = fields[2].lines();
+                let email = lines.next().unwrap_or_default().to_string();
+                let (mut added, mut deleted) = (0, 0);
+                for line in lines {
+                    let mut counts = line.split('\t').map(|count| count.parse::<u32>().unwrap_or(0));
+                    added += counts.next().unwrap_or(0);
+                    deleted += counts.next().unwrap_or(0);
+                }
+                (fields[0].parse().unwrap(), fields[1].to_string(), email, added, deleted)
+            })
+            .collect()
+    }
+
+    fn assert_window_matches_git(repo: &PathBuf, scan: &CommitScan, days: u32, merges: bool) {
+        let mut expected = direct(repo, days, merges);
+        let mut actual = scan
+            .window(days, |progress, cutoff| {
+                window_commits(progress, cutoff, merges)
+                    .iter()
+                    .map(|commit| {
+                        let (name, email) = progress.authors[commit.author].clone();
+                        (commit.time, name, email, commit.insertions, commit.deletions)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected, "{days} days, merges {merges}");
+    }
+
+    #[test]
+    fn one_scan_answers_every_window_like_its_own_git_log() {
+        let sandbox = git_dirs::tests::Sandbox::new();
+        let repo = sandbox.main();
+        assert!(sandbox.init(&[]));
+        std::fs::write(
+            repo.join(".mailmap"),
+            "Ada Lovelace <ada@example.com> <countess@example.com>\n",
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let commit = |message: &str, days: i64, author: &str, files: &[(&str, &[u8])]| {
+            for (name, bytes) in files {
+                std::fs::write(repo.join(name), bytes).unwrap();
+            }
+            sandbox.git(&repo, &["add", "-A"]);
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "commit.gpgsign=false", "-c", "user.name=T", "-c", "user.email=t@e"])
+                .args(["commit", "-q", "--allow-empty", "-m", message, "--author", author])
+                .args(["--date", "2001-02-03T04:05:06Z"])
+                .env("GIT_COMMITTER_DATE", format!("{} +0530", now - days * 86_400 - 3_600))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        let (ada, countess, bob) = (
+            "Ada <ada@example.com>",
+            "Countess <countess@example.com>",
+            "Bob <bob@example.com>",
+        );
+        commit("root", 500, ada, &[("a", b"1\n2\n")]);
+        commit("old", 200, bob, &[("a", b"1\n"), ("bin", b"\0\x01")]);
+        commit("skewed parent", 5, countess, &[("name with ümlaut", b"x\n")]);
+        commit("behind the window", 90, bob, &[("a", b"9\n8\n")]);
+        sandbox.git(&repo, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+        commit("side", 25, countess, &[("side", b"1\n2\n3\n")]);
+        commit("empty", 12, ada, &[]);
+        sandbox.git(&repo, &["checkout", "-q", "main"]);
+        commit("main", 20, bob, &[("main", b"1\n")]);
+        sandbox.git(&repo, &["merge", "-q", "--no-ff", "--no-commit", "side"]);
+        commit("merge", 4, ada, &[]);
+        commit("future", -3, bob, &[("a", b"")]);
+
+        let head = agg_head_oid(&repo).unwrap();
+        for widest in [30, 400, 9_000] {
+            let scan = CommitScan::start(repo.clone(), head.clone(), widest);
+            for days in [0, 3, 7, 15, 22, 30, 100, 300, 9_000] {
+                if scan.covers(days) {
+                    assert_window_matches_git(&repo, &scan, days, false);
+                    assert_window_matches_git(&repo, &scan, days, true);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn views_loaded_together_share_a_scan_and_a_failure_is_not_kept() {
+        let sandbox = git_dirs::tests::Sandbox::new();
+        let repo = sandbox.main();
+        let path = repo.to_string_lossy().to_string();
+        assert!(sandbox.init(&[]));
+        assert!(shared_scan(&path, 30).is_err());
+        sandbox.commit(&repo, "one");
+        let scans: Vec<_> = std::thread::scope(|scope| {
+            let started: Vec<_> = [14, 365, 364, 7]
+                .map(|days| scope.spawn({ let path = &path; move || shared_scan(path, days).unwrap() }))
+                .into();
+            started.into_iter().map(|view| view.join().unwrap()).collect()
+        });
+        let widest = shared_scan(&path, 365).unwrap();
+        assert!(scans.iter().any(|scan| Arc::ptr_eq(scan, &widest)));
+        assert!(Arc::ptr_eq(&widest, &shared_scan(&path, 7).unwrap()));
+        assert_eq!(ranked_contributors(path.clone(), 7, false).unwrap()[0].commits, 1);
+
+        sandbox.commit(&repo, "two");
+        assert!(!Arc::ptr_eq(&widest, &shared_scan(&path, 7).unwrap()));
+        assert_eq!(ranked_contributors(path, 7, false).unwrap()[0].commits, 2);
+
+        let failed = CommitScan::start(repo, "0".repeat(40), 30);
+        assert!(failed.window(30, |_, _| ()).is_err());
+        assert!(!failed.covers(30));
+    }
+
     #[test]
     fn dashboard_statistics_expire_for_an_unchanged_head() {
         let now = Instant::now();
@@ -177,10 +360,6 @@ pub struct RepoOverview {
     pub error: Option<String>,
 }
 
-fn since_arg(days: u32) -> String {
-    format!("--since={days}.days.ago")
-}
-
 #[derive(Default)]
 struct ChangeTotals {
     commits: u32,
@@ -189,56 +368,29 @@ struct ChangeTotals {
 }
 
 impl ChangeTotals {
-    fn record_file(&mut self, line: &str) {
-        let mut fields = line.splitn(3, '\t');
-        if let (Some(added), Some(deleted), Some(_path)) =
-            (fields.next(), fields.next(), fields.next())
-        {
-            if let (Ok(added), Ok(deleted)) = (added.parse::<u32>(), deleted.parse::<u32>()) {
-                self.insertions = self.insertions.saturating_add(added);
-                self.deletions = self.deletions.saturating_add(deleted);
-            }
-        }
+    fn record(&mut self, commit: &ScanCommit) {
+        self.commits = self.commits.saturating_add(1);
+        self.insertions = self.insertions.saturating_add(commit.insertions);
+        self.deletions = self.deletions.saturating_add(commit.deletions);
     }
 }
 
-fn collect_contributor_stats(
-    repo: &PathBuf,
-    days: u32,
-    include_merges: bool,
-) -> Result<Vec<ContributorStat>, String> {
-    let since = since_arg(days);
-    let mut args: Vec<&str> = vec!["log", "--no-show-signature", "--no-notes"];
-    if !include_merges {
-        args.push("--no-merges");
+fn rank_contributors(progress: &Progress, commits: &[&ScanCommit]) -> Vec<ContributorStat> {
+    let mut totals = HashMap::<usize, ChangeTotals>::new();
+    for commit in commits {
+        totals.entry(commit.author).or_default().record(commit);
     }
-    args.extend_from_slice(&[&since, "--numstat", "--pretty=format:%x00%aN%x00%aE"]);
-    let out = run_git(repo, &args)?;
-
-    let mut map = HashMap::<(&str, &str), ChangeTotals>::new();
-    let mut current: Option<&mut ChangeTotals> = None;
-    for line in out.lines() {
-        if let Some(header) = line.strip_prefix('\0') {
-            current = header
-                .split_once('\0')
-                .filter(|(name, email)| !name.is_empty() || !email.is_empty())
-                .map(|key| {
-                    let totals = map.entry(key).or_default();
-                    totals.commits = totals.commits.saturating_add(1);
-                    totals
-                });
-        } else if let Some(totals) = &mut current {
-            totals.record_file(line);
-        }
-    }
-    let mut stats: Vec<ContributorStat> = map
+    let mut stats: Vec<ContributorStat> = totals
         .into_iter()
-        .map(|((name, email), totals)| ContributorStat {
-            name: name.into(),
-            email: email.into(),
-            commits: totals.commits,
-            insertions: totals.insertions,
-            deletions: totals.deletions,
+        .filter_map(|(author, totals)| {
+            let (name, email) = &progress.authors[author];
+            (!name.is_empty() || !email.is_empty()).then(|| ContributorStat {
+                name: name.clone(),
+                email: email.clone(),
+                commits: totals.commits,
+                insertions: totals.insertions,
+                deletions: totals.deletions,
+            })
         })
         .collect();
     stats.sort_by(|a, b| {
@@ -248,28 +400,17 @@ fn collect_contributor_stats(
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.email.cmp(&b.email))
     });
-    Ok(stats)
+    stats
 }
 
 fn ranked_contributors(
     path: String,
     since_days: u32,
     merges: bool,
-) -> Result<RankedContributors, String> {
-    let repo = PathBuf::from(&path);
-    let head = agg_head_oid(&repo);
-    let key = format!("{path}|{since_days}|{merges}");
-    if let Some(hit) = head
-        .as_deref()
-        .and_then(|oid| agg_cache_get(contributor_cache(), &key, oid))
-    {
-        return Ok(hit);
-    }
-    let stats = Arc::new(collect_contributor_stats(&repo, since_days, merges)?);
-    if let Some(oid) = head {
-        agg_cache_put(contributor_cache(), key, oid, Arc::clone(&stats));
-    }
-    Ok(stats)
+) -> Result<Vec<ContributorStat>, String> {
+    shared_scan(&path, since_days)?.window(since_days, |progress, cutoff| {
+        rank_contributors(progress, &window_commits(progress, cutoff, merges))
+    })
 }
 
 #[tauri::command]
@@ -280,9 +421,9 @@ pub async fn repo_contributor_stats(
     include_merges: Option<bool>,
 ) -> Result<Vec<ContributorStat>, String> {
     spawn_git(move || {
-        let stats = ranked_contributors(path, since_days, include_merges.unwrap_or(false))?;
-        let count = limit.map_or(stats.len(), |n| stats.len().min(n as usize));
-        Ok(stats[..count].to_vec())
+        let mut stats = ranked_contributors(path, since_days, include_merges.unwrap_or(false))?;
+        stats.truncate(limit.map_or(usize::MAX, |n| n as usize));
+        Ok(stats)
     })
     .await
 }
@@ -358,34 +499,12 @@ fn bucket_key(ts: i64, bucket: &str) -> String {
     }
 }
 
-fn collect_activity_buckets(
-    repo: &PathBuf,
-    days: u32,
-    bucket: &str,
-    include_merges: bool,
-) -> Result<Vec<ActivityBucket>, String> {
-    let since = since_arg(days);
-    let mut args: Vec<&str> = vec!["log", "--no-show-signature", "--no-notes"];
-    if !include_merges {
-        args.push("--no-merges");
-    }
-    args.extend_from_slice(&[&since, "--numstat", "--pretty=format:%x00%ct"]);
-    let out = run_git(repo, &args)?;
-
+fn collect_activity(commits: &[&ScanCommit], bucket: &str) -> Vec<ActivityBucket> {
     let mut by_key = std::collections::BTreeMap::<String, ChangeTotals>::new();
-    let mut current: Option<&mut ChangeTotals> = None;
-    for line in out.lines() {
-        if let Some(header) = line.strip_prefix('\0') {
-            current = header.parse::<i64>().ok().filter(|ts| *ts > 0).map(|ts| {
-                let totals = by_key.entry(bucket_key(ts, bucket)).or_default();
-                totals.commits = totals.commits.saturating_add(1);
-                totals
-            });
-        } else if let Some(totals) = &mut current {
-            totals.record_file(line);
-        }
+    for commit in commits.iter().filter(|commit| commit.time > 0) {
+        by_key.entry(bucket_key(commit.time, bucket)).or_default().record(commit);
     }
-    Ok(by_key
+    by_key
         .into_iter()
         .map(|(bucket, totals)| ActivityBucket {
             bucket,
@@ -393,7 +512,7 @@ fn collect_activity_buckets(
             insertions: totals.insertions,
             deletions: totals.deletions,
         })
-        .collect())
+        .collect()
 }
 
 #[tauri::command]
@@ -404,25 +523,10 @@ pub async fn repo_activity_buckets(
     include_merges: Option<bool>,
 ) -> Result<Vec<ActivityBucket>, String> {
     spawn_git(move || {
-        let repo = PathBuf::from(&path);
-        let kind = match bucket.as_str() {
-            "month" | "week" | "day" => bucket.as_str(),
-            _ => "day",
-        };
         let merges = include_merges.unwrap_or(false);
-        let head = agg_head_oid(&repo);
-        let key = format!("{}|{since_days}|{kind}|{merges}", repo.to_string_lossy());
-        if let Some(hit) = head
-            .as_deref()
-            .and_then(|oid| agg_cache_get(activity_cache(), &key, oid))
-        {
-            return Ok(hit);
-        }
-        let fresh = collect_activity_buckets(&repo, since_days, kind, merges)?;
-        if let Some(oid) = head {
-            agg_cache_put(activity_cache(), key, oid, fresh.clone());
-        }
-        Ok(fresh)
+        shared_scan(&path, since_days)?.window(since_days, |progress, cutoff| {
+            collect_activity(&window_commits(progress, cutoff, merges), &bucket)
+        })
     })
     .await
 }

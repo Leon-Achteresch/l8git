@@ -340,6 +340,14 @@ pub fn provider_capabilities(provider: Provider, host: &str) -> ProviderCapabili
 
 const REMOTE_CONFIG_TTL: Duration = Duration::from_secs(10);
 
+async fn off_runtime<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 fn git_config_files(repo: &std::path::Path) -> Option<[PathBuf; 2]> {
     let dot_git = repo.join(".git");
     if dot_git.is_dir() {
@@ -827,7 +835,11 @@ pub fn strip_remote_prefix(repo: &PathBuf, name: &str) -> Result<String, String>
 }
 
 #[tauri::command]
-pub fn pr_create_web_url(path: String, branch: String) -> Result<String, String> {
+pub async fn pr_create_web_url(path: String, branch: String) -> Result<String, String> {
+    off_runtime(move || pr_create_web_url_blocking(path, branch)).await
+}
+
+fn pr_create_web_url_blocking(path: String, branch: String) -> Result<String, String> {
     let p = repo_path(&path);
     if !p.is_dir() {
         return Err(coded!(PathNotFolder));
@@ -1883,33 +1895,36 @@ pub async fn pr_checkout(path: String, number: u64) -> Result<PrCheckoutResult, 
         Provider::Unsupported => return Err(unsupported_provider_err(&h.host)),
     };
 
-    run_git_merged_output(
-        &p,
-        &[
-            "fetch",
-            "origin",
-            &format!("{ref_spec}:{local_branch}"),
-        ],
-    )
-    .or_else(|e| {
-        // branch may already exist; retry with force update
-        if e.contains("already exists") || e.contains("rejected") {
-            run_git_merged_output(
-                &p,
-                &[
-                    "fetch",
-                    "origin",
-                    &format!("+{ref_spec}:{local_branch}"),
-                ],
-            )
-        } else {
-            Err(e)
-        }
-    })?;
-    run_git_merged_output(&p, &["checkout", &local_branch])?;
-    Ok(PrCheckoutResult {
-        branch: local_branch,
+    off_runtime(move || {
+        run_git_merged_output(
+            &p,
+            &[
+                "fetch",
+                "origin",
+                &format!("{ref_spec}:{local_branch}"),
+            ],
+        )
+        .or_else(|e| {
+            // branch may already exist; retry with force update
+            if e.contains("already exists") || e.contains("rejected") {
+                run_git_merged_output(
+                    &p,
+                    &[
+                        "fetch",
+                        "origin",
+                        &format!("+{ref_spec}:{local_branch}"),
+                    ],
+                )
+            } else {
+                Err(e)
+            }
+        })?;
+        run_git_merged_output(&p, &["checkout", &local_branch])?;
+        Ok(PrCheckoutResult {
+            branch: local_branch,
+        })
     })
+    .await
 }
 
 // ========= GitHub Actions – Workflow Runs =========
@@ -2544,7 +2559,11 @@ pub async fn pr_resolve_thread(
 
 /// Returns sorted list of .yml/.yaml filenames inside .github/workflows/
 #[tauri::command]
-pub fn list_workflow_files(path: String) -> Result<Vec<String>, String> {
+pub async fn list_workflow_files(path: String) -> Result<Vec<String>, String> {
+    off_runtime(move || list_workflow_files_blocking(path)).await
+}
+
+fn list_workflow_files_blocking(path: String) -> Result<Vec<String>, String> {
     let p = repo_path(&path);
     let dir = p.join(".github").join("workflows");
     if !dir.is_dir() {
@@ -2562,7 +2581,11 @@ pub fn list_workflow_files(path: String) -> Result<Vec<String>, String> {
 
 /// Read a workflow file from .github/workflows/<filename>
 #[tauri::command]
-pub fn read_workflow_file(path: String, filename: String) -> Result<String, String> {
+pub async fn read_workflow_file(path: String, filename: String) -> Result<String, String> {
+    off_runtime(move || read_workflow_file_blocking(path, filename)).await
+}
+
+fn read_workflow_file_blocking(path: String, filename: String) -> Result<String, String> {
     let p = repo_path(&path);
     let safe = std::path::Path::new(&filename)
         .file_name()
@@ -2579,7 +2602,11 @@ pub fn read_workflow_file(path: String, filename: String) -> Result<String, Stri
 
 /// Write a workflow file back to .github/workflows/<filename>
 #[tauri::command]
-pub fn save_workflow_file(path: String, filename: String, content: String) -> Result<(), String> {
+pub async fn save_workflow_file(path: String, filename: String, content: String) -> Result<(), String> {
+    off_runtime(move || save_workflow_file_blocking(path, filename, content)).await
+}
+
+fn save_workflow_file_blocking(path: String, filename: String, content: String) -> Result<(), String> {
     let p = repo_path(&path);
     let safe = std::path::Path::new(&filename)
         .file_name()
@@ -2595,7 +2622,11 @@ pub fn save_workflow_file(path: String, filename: String, content: String) -> Re
 }
 
 #[tauri::command]
-pub fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, String> {
+pub async fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, String> {
+    off_runtime(move || pr_provider_capabilities_blocking(path)).await
+}
+
+fn pr_provider_capabilities_blocking(path: String) -> Result<ProviderCapabilities, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
     if h.provider == Provider::Unsupported {

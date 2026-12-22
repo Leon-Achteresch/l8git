@@ -116,7 +116,7 @@ pub(crate) fn open_worktree_file(repo: &PathBuf, file: &str) -> Result<File, Str
     open_guarded_file(&WorktreePathGuard::new(repo)?, file)
 }
 
-pub(super) fn open_guarded_file(guard: &WorktreePathGuard, file: &str) -> Result<File, String> {
+pub(crate) fn open_guarded_file(guard: &WorktreePathGuard, file: &str) -> Result<File, String> {
     open_guarded_path(guard, Path::new(&file_path(file)?), file)
 }
 
@@ -237,7 +237,7 @@ pub(crate) fn worktree_link_text(repo: &PathBuf, file: &str) -> Result<Vec<u8>, 
     guarded_link_text(&WorktreePathGuard::new(repo)?, file)
 }
 
-pub(super) fn guarded_link_text(guard: &WorktreePathGuard, file: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn guarded_link_text(guard: &WorktreePathGuard, file: &str) -> Result<Vec<u8>, String> {
     guarded_link_path(guard, Path::new(&file_path(file)?), file)
 }
 
@@ -355,7 +355,7 @@ pub(crate) fn git_file_blob_oid(
 }
 
 /// Read the tree entry for an already resolved commit and validated literal path.
-pub(super) fn commit_tree_blob_oid(
+pub(crate) fn commit_tree_blob_oid(
     command: std::process::Command,
     repo: &PathBuf,
     commit: &str,

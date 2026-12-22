@@ -574,13 +574,18 @@ pub fn describe_http_error(status: u16, body: &str, token: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         // A redirect would replay the Authorization header at whatever host the
         // response points to. Never follow one.
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| format!("Jira HTTP-Client: {e}"))
+        .map_err(|e| format!("Jira HTTP-Client: {e}"))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 fn basic_auth(credentials: &JiraCredentials) -> String {

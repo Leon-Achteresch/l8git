@@ -244,7 +244,7 @@ fn rerere_fixture_files(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 #[test]
 fn rerere_status_does_not_initialize_workbench_or_git_metadata() {
     let fixture = Fixture::new();
-    let git_dir = common_dir(&fixture.root).unwrap();
+    let git_dir = repo_common_dir(&fixture.root).unwrap();
     fs::remove_dir_all(git_dir.join("l8git-expansion")).unwrap();
     assert!(!git_dir.join("rr-cache").exists());
     for enabled in [None, Some(true), Some(false)] {

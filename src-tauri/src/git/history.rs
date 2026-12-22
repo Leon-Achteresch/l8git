@@ -81,11 +81,9 @@ fn follow_state(repo: &PathBuf) -> Option<String> {
     let refs = run_git(repo, &["show-ref", "--head"]).ok()?;
     let config = run_git(repo, &["config", "--null", "--list"]).ok()?;
     let mut state = format!("{refs}\0{config}");
-    let paths = run_git(repo, &["rev-parse", "--git-path", "shallow", "--git-path", "info/grafts"]).ok()?;
-    let mut paths = paths.lines();
-    for name in ["shallow", "info/grafts"] {
-        let path = PathBuf::from(paths.next()?);
-        let path = if path.is_absolute() { path } else { repo.join(path) };
+    let common = repo_common_dir(repo).ok()?;
+    let grafts = std::env::var_os("GIT_GRAFT_FILE").map_or_else(|| common.join("info/grafts"), |path| repo.join(path));
+    for (name, path) in [("shallow", common.join("shallow")), ("info/grafts", grafts)] {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) => Some((metadata.len(), metadata.modified().ok()?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -93,7 +91,7 @@ fn follow_state(repo: &PathBuf) -> Option<String> {
         };
         state.push_str(&format!("\0{name}:{metadata:?}"));
     }
-    paths.next().is_none().then_some(state)
+    Some(state)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use super::{
-    file_snapshot, patch_batch, repo_coordination_mutex, repo_mutation_mutex, run_git, spawn_git,
-    WorktreePathGuard,
+    active_operation, file_snapshot, git_dirs, patch_batch, repo_coordination_mutex,
+    repo_mutation_mutex, run_git, spawn_git, WorktreePathGuard,
 };
 use crate::cmd::git_command;
 use serde::{Deserialize, Serialize};
@@ -175,7 +175,7 @@ fn operation_guard(repo: &PathBuf) -> Result<(), String> {
     if !run_git(repo, &["ls-files", "--unmerged", "-z"])?.is_empty() {
         return Err("__SPLIT_OPERATION_IN_PROGRESS__".into());
     }
-    for marker in [
+    let markers = [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
@@ -183,17 +183,9 @@ fn operation_guard(repo: &PathBuf) -> Result<(), String> {
         "rebase-apply",
         "sequencer",
         "BISECT_START",
-    ] {
-        let path = one_record(success(git_output(
-            repo,
-            &["rev-parse", "--path-format=absolute", "--git-path", marker],
-            None,
-        )?)?)?;
-        match fs::symlink_metadata(path) {
-            Ok(_) => return Err("__SPLIT_OPERATION_IN_PROGRESS__".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
+    ];
+    if active_operation(repo, &markers)?.is_some() {
+        return Err("__SPLIT_OPERATION_IN_PROGRESS__".into());
     }
     Ok(())
 }
@@ -324,6 +316,13 @@ impl Drop for IndexLock {
 }
 
 fn index_path(repo: &PathBuf) -> Result<PathBuf, String> {
+    let index = git_dirs(repo)
+        .filter(|_| std::env::var_os("GIT_INDEX_FILE").is_none())
+        .map(|dirs| dirs.private.join("index"))
+        .filter(|index| fs::symlink_metadata(index).is_ok_and(|metadata| metadata.is_file()));
+    if let Some(index) = index {
+        return Ok(index);
+    }
     let path = one_record(success(git_output(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
