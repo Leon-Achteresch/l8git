@@ -1,21 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { PullRequest } from '@/lib/repo-store';
-import { armTurnAttention } from "@/lib/agents/turn-attention";
-import { armUsageLedger } from "@/lib/agents/usage-ledger";
+import { onAgentStoresLoaded } from "@/lib/agents/chat-store-lifecycle";
 import { toastError } from "@/lib/error-toast";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onAction, type ActiveNotification } from "@tauri-apps/plugin-notification";
 
-import { chatStoreFor } from "@/lib/agents/active-chat-store";
 import { useAgentProviderStore, type NativeAgentProvider } from "@/lib/agents/provider-store";
 import {
-  agentThreadEvents,
-  agentThreadSnapshots,
   isLongRunningOp,
-  notifyAgentEvent,
   notifyRemoteOpDone,
   refreshNotificationPermission,
-  type AgentThreadSnapshot,
   type NotificationTarget,
 } from "@/lib/notifications";
 import { useRemoteOps } from "@/lib/remote-ops";
@@ -25,25 +19,24 @@ import { useUiStore } from "@/lib/ui-store";
 
 const PROVIDERS: NativeAgentProvider[] = ["codex", "claude", "cursor", "opencode"];
 
-function armAgentEvents(): () => void {
-  const unsubscribes = PROVIDERS.map((provider) => {
-    const store = chatStoreFor(provider);
-    let previous: Record<string, AgentThreadSnapshot> = agentThreadSnapshots(
-      store.getState().conversations,
-      store.getState().requestsByThread,
-    );
-    return store.subscribe((state) => {
-      const next = agentThreadSnapshots(state.conversations, state.requestsByThread);
-      const events = agentThreadEvents(previous, next);
-      previous = next;
-      for (const event of events) {
-        const title = state.conversations[event.threadId]?.title?.trim() ?? "";
-        void notifyAgentEvent(provider, event, title);
-      }
-    });
+// Defer importing the four agent chat stores (~200 KB) until something in the
+// session actually loads them. No agent turn can run before those stores exist.
+function armLazyAgentNotifications(): () => void {
+  let disposed = false;
+  let disposeAgentWiring: (() => void) | undefined;
+  const offLoaded = onAgentStoresLoaded(() => {
+    void import("@/lib/agent-notifications-wiring")
+      .then((mod) => {
+        if (disposed) return;
+        disposeAgentWiring = mod.armAgentNotifications();
+      })
+      .catch((error) => console.error("[l8git] Agent notification wiring failed", error));
   });
   return () => {
-    for (const unsubscribe of unsubscribes) unsubscribe();
+    disposed = true;
+    offLoaded();
+    disposeAgentWiring?.();
+    disposeAgentWiring = undefined;
   };
 }
 
@@ -74,6 +67,7 @@ export async function navigateToTarget(target: NotificationTarget): Promise<void
   if (target.view === "agents") {
     if (!PROVIDERS.includes(target.provider as NativeAgentProvider)) return;
     const provider = target.provider as NativeAgentProvider;
+    const { chatStoreFor } = await import("@/lib/agents/active-chat-store");
     const store = chatStoreFor(provider).getState();
     const path = store.conversations[target.threadId]?.path
       ?? Object.values(store.threadsByPath ?? {}).flat().find((thread) => thread.id === target.threadId)?.path;
@@ -129,7 +123,7 @@ export function armNotifications(): () => void {
   if (armed) return () => {};
   armed = true;
   void refreshNotificationPermission();
-  const disposers = [armAgentEvents(), armRemoteActivityNotifications(), armClickHandling(), armTurnAttention(), armUsageLedger()];
+  const disposers = [armLazyAgentNotifications(), armRemoteActivityNotifications(), armClickHandling()];
   return () => {
     armed = false;
     for (const dispose of disposers) dispose();
