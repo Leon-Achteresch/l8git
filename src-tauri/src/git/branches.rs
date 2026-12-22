@@ -181,7 +181,14 @@ pub(super) fn list_branches(repo: &PathBuf) -> Result<Vec<Branch>, String> {
     )?;
     // Git can leave every upstream atom empty when a configured merge ref
     // has no local mapping. Only absence of the merge key proves no setup.
-    let config = run_git(repo, &["config", "--null", "--name-only", "--list"]).ok();
+    let undecided = out.lines().any(|line| {
+        let mut parts = line.splitn(6, sep).skip(1);
+        parts.next().is_some_and(|refname| refname.starts_with("refs/heads/"))
+            && parts.skip(1).all(|part| part.trim().is_empty())
+    });
+    let config = undecided
+        .then(|| run_git(repo, &["config", "--null", "--name-only", "--list"]).ok())
+        .flatten();
     let configured = config.as_ref().map(|keys| {
         keys.split('\0')
             .filter_map(|key| key.strip_prefix("branch.")?.strip_suffix(".merge"))
