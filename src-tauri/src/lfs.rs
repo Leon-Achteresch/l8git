@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::cmd::git_command;
+use crate::git::{tree_blob, TreeBlob};
 
 pub const LFS_UNAVAILABLE: &str = "__LFS_UNAVAILABLE__";
 const POINTER_HEADER: &str = "version https://git-lfs.github.com/spec/v1";
@@ -500,6 +501,41 @@ fn pointer_oid(value: &str) -> Option<&str> {
     .then_some(digest)
 }
 
+fn committed_pointer(
+    repo: &Path,
+    treeish: &str,
+    rel: &str,
+) -> Option<Result<Option<String>, String>> {
+    match tree_blob(
+        repo,
+        &format!("{treeish}^{{tree}}"),
+        rel,
+        POINTER_MAX_BYTES - 1,
+    )? {
+        TreeBlob::Missing | TreeBlob::TooLarge(_) => Some(Ok(None)),
+        TreeBlob::Found { root, bytes } => {
+            let text = crate::git::decode_git_text(bytes);
+            if parse_pointer(&text).is_none() {
+                return Some(Ok(None));
+            }
+            let args = [
+                "--literal-pathspecs",
+                "ls-tree",
+                "--full-tree",
+                "-z",
+                &root,
+                "--",
+                rel,
+            ];
+            let entry = crate::git::run_git(&repo.to_path_buf(), &args);
+            Some(entry.map(|entry| {
+                (entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "))
+                    .then_some(text)
+            }))
+        }
+    }
+}
+
 fn pointer_head(
     repo: &PathBuf,
     treeish: Option<&str>,
@@ -783,7 +819,6 @@ pub async fn lfs_pointer_info(
     treeish: Option<String>,
 ) -> Result<LfsPointer, String> {
     spawn_git(move || {
-        let repo = repository(&path)?;
         let rel = relative_path(&file_path)?;
         let tree = match treeish {
             Some(tree) => {
@@ -794,7 +829,13 @@ pub async fn lfs_pointer_info(
             }
             None => None,
         };
-        let head = pointer_head(&repo, tree.as_deref(), &rel)?;
+        let committed = tree
+            .as_deref()
+            .and_then(|tree| committed_pointer(Path::new(&path), tree, &rel));
+        let head = match committed {
+            Some(head) => head?,
+            None => pointer_head(&repository(&path)?, tree.as_deref(), &rel)?,
+        };
         let parsed = head.as_deref().and_then(parse_pointer);
         Ok(match parsed {
             Some((oid, size)) => LfsPointer {

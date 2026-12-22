@@ -342,6 +342,7 @@ mod file_snapshot;
 mod patch_batch;
 pub(crate) use patch_batch::git_input;
 pub use patch_batch::*;
+pub(crate) use file_reads::{tree_blob, TreeBlob};
 pub(crate) use file_reads::{
     commit_tree_blob_oid, file_path as literal_file_path, git_file_blob_oid, guarded_link_text,
     open_guarded_file, open_worktree_file,
