@@ -1,6 +1,4 @@
 import { useInboxRefresh } from "@/lib/use-inbox-refresh";
-import { useCheckReminderPoller } from "@/lib/github-ui/check-reminders";
-import { useBranchContextBridge } from "@/lib/github-ui/branch-context";
 import { createRootRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -19,6 +17,7 @@ import { deferredDialog } from "@/components/ui/deferred-dialog";
 
 const ContextReviewDialog = deferredDialog<{ open: boolean }>(() => import("@/components/ai/context-review-dialog").then(m => m.ContextReviewDialog));
 const HotkeysOverlay = deferredDialog(() => import("@/components/app/hotkeys-overlay").then(m => m.HotkeysOverlay));
+import { IdleBackground } from "@/components/app/idle-background";
 import { RemoteProgressDock } from "@/components/app/remote-progress-dock";
 
 const ReflogPage = lazy(() =>
@@ -49,8 +48,6 @@ export const Route = createRootRoute({
 
 function RootLayout() {
   useInboxRefresh();
-  useCheckReminderPoller();
-  useBranchContextBridge();
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri()) return;
     const seed = () => seedPreviewRepo();
@@ -133,6 +130,7 @@ function RootLayout() {
           </Suspense>
         )}
         <RemoteProgressDock />
+        <IdleBackground />
         <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
         {updateDialogRequested && (
           <Suspense fallback={null}>

@@ -72,3 +72,39 @@ test('remote progress appears for a running fetch, follows its events and disapp
   await page.evaluate(() => (window as unknown as { __fetch: { finish: () => void } }).__fetch.finish());
   await expect(card).toHaveCount(0);
 });
+
+test('pending check reminders are polled after startup, also while the window never paints', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0;
+    window.requestIdleCallback = () => 0;
+    const account = { provider: 'github', host: 'github.com', login: 'octo', name: null, avatarUrl: null };
+    localStorage.setItem('l8git.hub.v1', JSON.stringify({ state: { accounts: [account], activeKey: 'octo@github.com', pinned: [] }, version: 0 }));
+    const subject = JSON.stringify([JSON.stringify(['github', 'github.com', 'octo', 'acme/app']), 'pull', 7]);
+    localStorage.setItem('l8git-github-workspace-v1', JSON.stringify({ state: { reminders: { r: { subject, headSha: 'a'.repeat(40), checkName: 'build', when: 'completed', deliveredAt: null } } }, version: 0 }));
+  });
+  await page.goto('/?scene=palette');
+  await expect.poll(() => page.evaluate(() => (window.__L8GIT_TEST_CALLS__ ?? []).filter(call => call.command === 'pr_checks').map(call => call.args?.number)), { timeout: 15_000 }).toEqual([7]);
+});
+
+test('a branch switch before the deferred branch context has loaded still saves the view of the old branch', async ({ page }) => {
+  let release = () => {};
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/*github-background*', async route => { await released; await route.continue(); });
+  await page.goto('/?scene=palette');
+  await expect(page.getByTestId('repository-sidebar')).toBeVisible();
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      const result = await invoke(command, args);
+      return command === 'open_repo' ? { ...result as object, branch: 'feature/login' } : result;
+    };
+  });
+  await page.keyboard.press('ControlOrMeta+B');
+  await page.getByRole('combobox').fill('feature/login');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: en.branchMenu.pickAria })).toContainText('feature/login');
+  const contexts = () => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('l8git-github-workspace-v1') ?? '{}').state?.branchContexts ?? {}).map(key => JSON.parse(key)[1]));
+  expect(await contexts()).toEqual([]);
+  release();
+  await expect.poll(contexts).toEqual(['main']);
+});
