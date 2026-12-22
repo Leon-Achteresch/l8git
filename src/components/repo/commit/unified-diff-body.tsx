@@ -57,10 +57,12 @@ function useSyntaxLookup(
   const language = useMemo(() => languageFromPath(filePath), [filePath]);
   const code = useMemo(
     () =>
-      lines
-        .map((line) => (line.kind === "meta" || line.kind === "hunk" ? "" : line.text))
-        .join("\n"),
-    [lines],
+      language === "text"
+        ? ""
+        : lines
+            .map((line) => (line.kind === "meta" || line.kind === "hunk" ? "" : line.text))
+            .join("\n"),
+    [language, lines],
   );
   const tokens = useAgentCodeTokens(code, language, language !== "text");
   return useCallback((index: number) => tokens?.[index], [tokens]);
