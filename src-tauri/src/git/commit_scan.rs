@@ -36,13 +36,24 @@ impl ScanCommit {
     }
 }
 
-#[derive(Default)]
-struct Interner<K>(HashMap<K, u32>);
+type CommitKey = [u8; 32];
 
-impl<K: std::hash::Hash + Eq> Interner<K> {
-    fn id(&mut self, key: K) -> u32 {
+fn commit_key(hash: &str) -> CommitKey {
+    let digit = |byte: u8| (byte & 0xf) + 9 * (byte >> 6);
+    let mut key = [0; 32];
+    for (byte, pair) in key.iter_mut().zip(hash.as_bytes().as_chunks::<2>().0) {
+        *byte = digit(pair[0]) << 4 | digit(pair[1]);
+    }
+    key
+}
+
+#[derive(Default)]
+struct CommitIds(HashMap<CommitKey, u32>);
+
+impl CommitIds {
+    fn id(&mut self, hash: &str) -> u32 {
         let next = self.0.len() as u32;
-        *self.0.entry(key).or_insert(next)
+        *self.0.entry(commit_key(hash)).or_insert(next)
     }
 }
 
@@ -188,14 +199,22 @@ impl CommitScan {
         parsed
     }
 
-    fn parse(&self, input: impl BufRead, head: &str) -> Result<(), String> {
-        let mut ids = Interner::<String>::default();
-        let mut authors = Interner::<(String, String)>::default();
+    fn parse(&self, mut input: impl BufRead, head: &str) -> Result<(), String> {
+        let mut ids = CommitIds::default();
+        let mut authors = HashMap::<String, usize>::new();
         let mut batch: Vec<(u32, ScanCommit)> = Vec::with_capacity(PUBLISH_EVERY);
-        ids.id(head.to_string());
-        for line in input.split(b'\n') {
-            let line = line.map_err(|error| format!("Cannot read commit statistics: {error}"))?;
-            let line = line.strip_suffix(b"\r").unwrap_or(&line);
+        ids.id(head);
+        let mut buffer = Vec::new();
+        loop {
+            buffer.clear();
+            let read = input
+                .read_until(b'\n', &mut buffer)
+                .map_err(|error| format!("Cannot read commit statistics: {error}"))?;
+            if read == 0 {
+                break;
+            }
+            let line = buffer.strip_suffix(b"\n").unwrap_or(&buffer);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
             let line = String::from_utf8_lossy(line);
             let Some(header) = line.strip_prefix('\0') else {
                 if let Some((_, commit)) = batch.last_mut() {
@@ -207,19 +226,25 @@ impl CommitScan {
                 self.lock().publish(&mut batch);
                 self.advanced.notify_all();
             }
-            let mut fields = header.splitn(5, '\0');
-            let [Some(hash), Some(time), Some(parents), Some(name), Some(email)] =
+            let mut fields = header.splitn(4, '\0');
+            let [Some(hash), Some(time), Some(parents), Some(identity)] =
                 std::array::from_fn(|_| fields.next())
             else {
                 return Err("Incomplete Git commit statistics record".into());
             };
-            let known = authors.0.len();
-            let author = authors.id((name.to_string(), email.to_string())) as usize;
-            if author == known {
-                self.lock().authors.push((name.to_string(), email.to_string()));
-            }
+            let author = match authors.get(identity) {
+                Some(author) => *author,
+                None => {
+                    let (name, email) = identity
+                        .split_once('\0')
+                        .ok_or("Incomplete Git commit statistics record")?;
+                    self.lock().authors.push((name.to_string(), email.to_string()));
+                    authors.insert(identity.to_string(), authors.len());
+                    authors.len() - 1
+                }
+            };
             batch.push((
-                ids.id(hash.to_string()),
+                ids.id(hash),
                 ScanCommit {
                     time: time.parse().unwrap_or(0),
                     author,
@@ -227,7 +252,7 @@ impl CommitScan {
                     deletions: 0,
                     parents: parents
                         .split_whitespace()
-                        .map(|parent| ids.id(parent.to_string()))
+                        .map(|parent| ids.id(parent))
                         .collect(),
                 },
             ));
