@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 
 const ENABLED_OPTION = '[role="option"]:not([aria-disabled="true"])';
 
-const ListContext = createContext<{ id: string; selection: PaletteSelection } | null>(null);
+const ListContext = createContext<{ id: string; selection: PaletteSelection; onUserScroll: () => void } | null>(null);
 
 function usePaletteList() {
   const context = use(ListContext);
@@ -46,17 +46,35 @@ export function PaletteRoot({
 }) {
   const id = useId();
   const shownResults = useRef<string | null>(null);
-  const context = useMemo(() => ({ id, selection }), [id, selection]);
+  const lastScrollHeight = useRef(0);
+  const keepSelectedVisible = useRef(false);
+  const context = useMemo(() => ({
+    id,
+    selection,
+    onUserScroll: () => { keepSelectedVisible.current = false; },
+  }), [id, selection]);
 
   useLayoutEffect(() => {
     const list = document.getElementById(id);
     if (!list) return;
-    const wanted = selection.takePreferred() || (shownResults.current === results ? selection.get() : "");
+    const sameResults = shownResults.current === results;
+    const wanted = selection.takePreferred() || (sameResults ? selection.get() : "");
     shownResults.current = results;
-    if (wanted && document.getElementById(optionId(id, wanted))) {
-      selection.set(wanted);
-      return;
+    if (wanted) {
+      const current = document.getElementById(optionId(id, wanted));
+      if (current) {
+        selection.set(wanted);
+        if (sameResults && keepSelectedVisible.current) {
+          const scrollHeight = list.scrollHeight;
+          if (lastScrollHeight.current !== scrollHeight) {
+            lastScrollHeight.current = scrollHeight;
+            scrollToOption(current);
+          }
+        }
+        return;
+      }
     }
+    keepSelectedVisible.current = false;
     const first = list.querySelector<HTMLElement>(ENABLED_OPTION);
     selection.set(first?.dataset.value ?? "");
     if (list.dataset.scrolled) {
@@ -78,8 +96,10 @@ export function PaletteRoot({
     if (!target && move === "nextGroup") target = find("next");
     if (!target && move === "previousGroup") target = find("previous");
     if (!target) return;
+    keepSelectedVisible.current = true;
     selection.set(target.dataset.value ?? "");
     scrollToOption(target);
+    lastScrollHeight.current = document.getElementById(id)?.scrollHeight ?? 0;
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -159,7 +179,7 @@ export function PaletteInput({ onValueChange, ...props }: Omit<ComponentProps<"i
 }
 
 export function PaletteList({ label, children }: { label: string; children: ReactNode }) {
-  const { id } = usePaletteList();
+  const { id, onUserScroll } = usePaletteList();
   return (
     <div
       id={id}
@@ -167,6 +187,8 @@ export function PaletteList({ label, children }: { label: string; children: Reac
       role="listbox"
       aria-label={label}
       tabIndex={-1}
+      onWheel={onUserScroll}
+      onPointerDown={onUserScroll}
       onMouseDown={(event) => event.preventDefault()}
       onScroll={(event) => {
         event.currentTarget.dataset.scrolled = "true";

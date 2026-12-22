@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type SyntheticEvent,
 } from "react";
 import {
   Archive,
@@ -1370,7 +1371,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
   const actionRows = actionGroups.reduce((sum, group) => sum + group.items.length, 0);
   const totalRows = activeStep
     ? activeStep.kind === "pick" ? activeStep.options.length : 0
-    : leadingRows + actionRows + filteredBranches.length + filteredTags.length + filteredCommits.length + otherRepoCommits.groups.length;
+    : leadingRows + actionRows + filteredBranches.length + filteredTags.length + filteredCommits.length;
   const results = `${start.request.nonce}\n${stepToken}\n${commandsOnly}\n${query}`;
   const { limit, reveal } = useRowLimit(results, totalRows);
   let rowsLeft = limit - leadingRows;
@@ -1592,6 +1593,30 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const { t } = useTranslation();
   const activePath = useRepoStore((s) => s.activePath);
   const escapeRef = useRef<((event: globalThis.KeyboardEvent) => void) | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const setOpenTracked = useCallback<SetOpen>((next) => {
+    const resolved = typeof next === "function" ? next(openRef.current) : next;
+    openRef.current = resolved;
+    setOpen(resolved);
+  }, [setOpen]);
+  const ignoreKeyWhenClosed = useCallback((event: KeyboardEvent) => {
+    if (openRef.current) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Meta" || event.key === "Control" || event.key === "Alt" || event.key === "Shift") return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, []);
+  const ignoreClickWhenClosed = useCallback((event: SyntheticEvent) => {
+    if (openRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, []);
   const [start, setStart] = useState<PaletteStart>({ request, resumed: null });
   if (start.request !== request) setStart({ request, resumed: null });
   const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
@@ -1635,19 +1660,21 @@ export function AppCommandPalette({ open, setOpen, request }: {
     tool: setPendingTool,
     resume: (id, args) => {
       setStart(({ request }) => ({ request, resumed: { id, args } }));
-      setOpen(true);
+      setOpenTracked(true);
     },
-  }), [setOpen]);
+  }), [setOpenTracked]);
 
   return (
     <>
-      <Dialog shielded open={open} onOpenChange={setOpen}>
+      <Dialog shielded open={open} onOpenChange={setOpenTracked}>
         <DialogContent
           className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-3xl"
           showCloseButton={false}
           onEscapeKeyDown={(event) => escapeRef.current?.(event)}
+          onKeyDownCapture={ignoreKeyWhenClosed}
+          onClickCapture={ignoreClickWhenClosed}
         >
-          <PaletteBody setOpen={setOpen} start={start} dialogs={dialogs} escapeRef={escapeRef} />
+          <PaletteBody setOpen={setOpenTracked} start={start} dialogs={dialogs} escapeRef={escapeRef} />
         </DialogContent>
       </Dialog>
 

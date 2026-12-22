@@ -318,8 +318,8 @@ test('arrows, Home, End and Page keys move through the listbox and keep aria-act
   const list = page.getByRole('listbox');
   const options = list.getByRole('option');
   const enabled = list.locator('[role="option"]:not([aria-disabled="true"])');
-  const expectActive = async (index: number) => {
-    const option = enabled.nth(index);
+  const expectActive = async (target: number | 'last') => {
+    const option = target === 'last' ? enabled.last() : enabled.nth(target);
     await expect(option).toHaveAttribute('aria-selected', 'true');
     await expect(option).toBeInViewport();
     await expect(list.locator('[aria-selected="true"]')).toHaveCount(1);
@@ -338,9 +338,9 @@ test('arrows, Home, End and Page keys move through the listbox and keep aria-act
   await expectActive(1);
   await page.keyboard.press('End');
   expect(await options.count()).toBeGreaterThan(30);
-  await expectActive(await enabled.count() - 1);
+  await expectActive('last');
   await page.keyboard.press('ArrowDown');
-  await expectActive(await enabled.count() - 1);
+  await expectActive('last');
   await page.keyboard.press('Home');
   await expectActive(0);
   await page.keyboard.press('ArrowUp');
@@ -376,4 +376,29 @@ test('a query without results shows the empty state and clears aria-activedescen
   await expect(input(page)).not.toHaveAttribute('aria-activedescendant', /./);
   await page.keyboard.press('Enter');
   await expect(input(page)).toBeFocused();
+});
+
+test('Enter while closing does not re-run a command or execute after Escape', async ({ page }) => {
+  await openScene(page);
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  });
+
+  await openCommands(page);
+  await input(page).fill('pull');
+  await expect(selected(page)).toContainText('Pull');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await calls(page, 'git_pull')).toHaveLength(0);
+
+  await openCommands(page);
+  await input(page).fill('pull');
+  await expect(selected(page)).toContainText('Pull');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(async () => (await calls(page, 'git_pull')).length).toBe(1);
+  await page.waitForTimeout(150);
+  expect(await calls(page, 'git_pull')).toHaveLength(1);
 });
