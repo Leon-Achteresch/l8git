@@ -479,7 +479,7 @@ pub async fn hub_download(
     let host = norm_host(&host)?;
     let (path, file_name) = download_path(&full_name, &kind, id)?;
     let url = api_url(&host, Provider::GitHub, &path)?;
-    download_github_bytes(host, login, url, file_name, 64).await
+    download_github_bytes(host, login, url, file_name, MAX_DOWNLOAD_MIB).await
 }
 
 #[tauri::command]
@@ -498,12 +498,140 @@ pub async fn hub_screenshot_attachment(
     download_github_bytes(host, login, url, asset_id, 12).await
 }
 
+#[tauri::command]
+pub async fn hub_download_save(
+    host: String,
+    login: String,
+    full_name: String,
+    kind: String,
+    id: u64,
+    path: String,
+) -> Result<u64, String> {
+    let host = norm_host(&host)?;
+    let (api_path, _) = download_path(&full_name, &kind, id)?;
+    let url = api_url(&host, Provider::GitHub, &api_path)?;
+    let response = open_github_download(host, login, url).await?;
+    save_download(response, path, MAX_DOWNLOAD_MIB).await
+}
+
+#[tauri::command]
+pub async fn hub_job_log(
+    host: String,
+    login: String,
+    full_name: String,
+    id: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let host = norm_host(&host)?;
+    let (path, _) = download_path(&full_name, "job_logs", id)?;
+    let url = api_url(&host, Provider::GitHub, &path)?;
+    let response = open_github_download(host, login, url).await?;
+    job_log_bytes(response).await.map(tauri::ipc::Response::new)
+}
+
+const MAX_DOWNLOAD_MIB: usize = 64;
+const MAX_LOG_TEXT_BYTES: usize = 16 * 1024 * 1024;
+const QUEUED_CHUNKS: usize = 8;
+
+fn download_too_large(limit_mib: usize) -> String {
+    format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it")
+}
+
+fn download_type(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string()
+}
+
+async fn collect_download(mut response: reqwest::Response, limit: usize, too_large: &str) -> Result<Vec<u8>, String> {
+    let expected = response.content_length().unwrap_or(0);
+    if expected > limit as u64 {
+        return Err(too_large.into());
+    }
+    let mut bytes = Vec::with_capacity(expected as usize);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Download interrupted".to_string())?
+    {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(too_large.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn job_log_bytes(response: reqwest::Response) -> Result<Vec<u8>, String> {
+    if download_type(&response).to_ascii_lowercase().contains("zip") {
+        return Err("zip".into());
+    }
+    collect_download(response, MAX_LOG_TEXT_BYTES, "too-large").await
+}
+
+fn write_chunks(
+    path: String,
+    mut queue: tokio::sync::mpsc::Receiver<impl AsRef<[u8]>>,
+) -> Result<crate::exports::ExportFile, String> {
+    let mut export = crate::exports::ExportFile::create(path)?;
+    while let Some(chunk) = queue.blocking_recv() {
+        export.write(chunk.as_ref())?;
+    }
+    Ok(export)
+}
+
+async fn save_download(mut response: reqwest::Response, path: String, limit_mib: usize) -> Result<u64, String> {
+    let limit = (limit_mib * 1024 * 1024) as u64;
+    if response.content_length().is_some_and(|size| size > limit) {
+        return Err(download_too_large(limit_mib));
+    }
+    let (chunks, queue) = tokio::sync::mpsc::channel(QUEUED_CHUNKS);
+    let writer = tokio::task::spawn_blocking(move || write_chunks(path, queue));
+    let mut size = 0u64;
+    let received = loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                size += chunk.len() as u64;
+                if size > limit {
+                    break Err(download_too_large(limit_mib));
+                }
+                if chunks.send(chunk).await.is_err() {
+                    break Ok(());
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(_) => break Err("Download interrupted".to_string()),
+        }
+    };
+    drop(chunks);
+    let export = writer.await.map_err(|e| e.to_string())?;
+    received?;
+    let export = export?;
+    tokio::task::spawn_blocking(move || export.commit())
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(size)
+}
+
 async fn download_github_bytes(
     host: String, login: String, url: String, file_name: String, limit_mib: usize,
 ) -> Result<HubDownload, String> {
     use base64::Engine;
+    let response = open_github_download(host, login, url).await?;
+    let content_type = download_type(&response);
+    let bytes = collect_download(response, limit_mib * 1024 * 1024, &download_too_large(limit_mib)).await?;
+    Ok(HubDownload {
+        size: bytes.len(),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        content_type,
+        file_name,
+    })
+}
+
+async fn open_github_download(host: String, login: String, url: String) -> Result<reqwest::Response, String> {
     use std::time::Duration;
-    let limit = limit_mib * 1024 * 1024;
     let (h, l) = (host.clone(), login);
     let secret = tokio::task::spawn_blocking(move || load_secret(&h, &l))
         .await
@@ -567,37 +695,7 @@ async fn download_github_bytes(
             response.status().as_u16()
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|size| size > limit as u64)
-    {
-        return Err(format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it"));
-    }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Download interrupted".to_string())?
-    {
-        if bytes.len().saturating_add(chunk.len()) > limit {
-            return Err(
-                format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it"),
-            );
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(HubDownload {
-        size: bytes.len(),
-        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        content_type,
-        file_name,
-    })
+    Ok(response)
 }
 
 #[derive(Serialize, Debug)]
@@ -1367,5 +1465,88 @@ mod tests {
     fn parses_gh_status_logins() {
         let s = "github.com\n  ✓ Logged in to github.com account alice (keyring)\n  - Active account: true\n  ✓ Logged in to github.com account bob (GH_TOKEN)\n";
         assert_eq!(parse_gh_logins(s), vec!["alice", "bob"]);
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use crate::pr::http_fixture::{reply, Fixture};
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("l8git-download-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn file(&self) -> String {
+            self.0.join("artifact.zip").to_string_lossy().into()
+        }
+
+        fn names(&self) -> Vec<String> {
+            std::fs::read_dir(&self.0).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into()).collect()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn get(server: &Fixture) -> reqwest::Response {
+        reqwest::Client::builder().no_proxy().build().unwrap().get(&server.url).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn saved_downloads_replace_the_target_with_the_exact_bytes() {
+        let body = (0..600_000u32).map(|n| char::from(b'a' + (n % 23) as u8)).collect::<String>();
+        let sent = body.clone();
+        let server = Fixture::start(move |_, _| reply(200, "", &sent));
+        let folder = Folder::new("exact");
+        std::fs::write(folder.file(), "old").unwrap();
+        let size = save_download(get(&server).await, folder.file(), 1).await.unwrap();
+        assert_eq!(size, body.len() as u64);
+        assert_eq!(std::fs::read_to_string(folder.file()).unwrap(), body);
+        assert_eq!(folder.names(), ["artifact.zip"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(folder.file()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_downloads_keep_the_old_file_and_leave_no_temporary_file() {
+        let big = "x".repeat(1024 * 1024 + 1);
+        let declared = reply(200, "", &big);
+        let chunked = [b"HTTP/1.1 200 Fixture\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec(), format!("{:x}\r\n{big}\r\n0\r\n\r\n", big.len()).into_bytes()].concat();
+        let cut_off = b"HTTP/1.1 200 Fixture\r\nContent-Length: 1000\r\n\r\nshort".to_vec();
+        for (response, expected) in [(declared, "1 MiB"), (chunked, "1 MiB"), (cut_off, "interrupted")] {
+            let server = Fixture::start(move |_, _| response.clone());
+            let folder = Folder::new("failed");
+            std::fs::write(folder.file(), "old").unwrap();
+            let error = save_download(get(&server).await, folder.file(), 1).await.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(std::fs::read_to_string(folder.file()).unwrap(), "old");
+            assert_eq!(folder.names(), ["artifact.zip"]);
+        }
+        let server = Fixture::start(|_, _| reply(200, "", "body"));
+        assert!(save_download(get(&server).await, "relative.zip".into(), 1).await.is_err());
+        assert!(save_download(get(&server).await, "/missing-l8git-folder/a.zip".into(), 1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn job_logs_arrive_as_plain_bytes_and_refuse_archives_and_oversized_text() {
+        let server = Fixture::start(|_, _| reply(200, "Content-Type: text/plain\r\n", "\u{feff}line ä\n"));
+        assert_eq!(job_log_bytes(get(&server).await).await.unwrap(), "\u{feff}line ä\n".as_bytes());
+        let server = Fixture::start(|_, _| reply(200, "Content-Type: application/ZIP\r\n", "PK"));
+        assert_eq!(job_log_bytes(get(&server).await).await.unwrap_err(), "zip");
+        let server = Fixture::start(|_, _| format!("HTTP/1.1 200 Fixture\r\nContent-Length: {}\r\n\r\n", MAX_LOG_TEXT_BYTES + 1).into_bytes());
+        assert_eq!(job_log_bytes(get(&server).await).await.unwrap_err(), "too-large");
     }
 }
