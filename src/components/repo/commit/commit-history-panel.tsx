@@ -446,10 +446,11 @@ export function CommitHistoryPanel({
       <RebaseStatusBanner path={path} />
       <StackGraphLegend path={path} />
       {/* Keep the list and its scroll viewport mounted as details come and go. */}
+      <div className="relative min-h-0 flex-1">
       <ResizablePanelGroup
         orientation={stackInspect ? 'vertical' : 'horizontal'}
         id={stackInspect ? 'history-split-v' : 'history-split'}
-        className='min-h-0 flex-1'
+        className='absolute inset-0'
         defaultLayout={stackInspect ? undefined : defaultLayout}
         onLayoutChanged={layout => {
           if (stackInspect || !('inspect' in layout)) return;
@@ -487,6 +488,7 @@ export function CommitHistoryPanel({
           </>
         )}
       </ResizablePanelGroup>
+      </div>
       {rebaseBase ? (
         <RebaseInteractiveEditor
           open
