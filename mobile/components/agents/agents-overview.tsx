@@ -3,13 +3,13 @@ import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { FolderGit2, GitPullRequestArrow, ListFilter, Plug, Plus, ShieldAlert, WifiOff } from 'lucide-react-native';
 import * as React from 'react';
-import { Platform, RefreshControl, ScrollView, View } from 'react-native';
-import Animated, { LinearTransition } from 'react-native-reanimated';
+import { FlatList, Platform, RefreshControl, View } from 'react-native';
 
 import { AgentAttentionSection } from '~/components/agents/agent-attention-section';
 import { AgentConnectionStrip } from '~/components/agents/agent-connection-strip';
 import { AgentFilterRow } from '~/components/agents/agent-filter-row';
-import { AgentRepoGroupCard } from '~/components/agents/agent-repo-group';
+import { AgentRepoGroupHeader, AgentRepoGroupPath } from '~/components/agents/agent-repo-group';
+import { AgentThreadRow } from '~/components/agents/agent-thread-row';
 import { NewThreadSheet } from '~/components/agents/new-thread-sheet';
 import {
   DEFAULT_AGENT_FILTERS,
@@ -19,9 +19,11 @@ import {
   groupEntriesByRepo,
   isDefaultFilters,
   needsAttention,
+  overviewRows,
   totalCostUsd,
   totalTokens,
   type AgentOverviewFilters,
+  type AgentOverviewRow,
   type AgentRepoGroup,
 } from '~/components/agents/overview-model';
 import { EmptyState } from '~/components/empty-state';
@@ -41,6 +43,8 @@ import { useAgentOverview } from '~/lib/agents/use-agent-overview';
 import { useConnections } from '~/lib/connections';
 import { useHostRepoPaths, useRepoRegistry } from '~/lib/repo/registry';
 import { palette } from '~/lib/theme';
+
+const rowKey = (row: AgentOverviewRow) => row.key;
 
 export function AgentsOverview() {
   const router = useRouter();
@@ -70,8 +74,8 @@ export function AgentsOverview() {
     [entries, filters]
   );
   const attention = React.useMemo(() => attentionEntries(filtered), [filtered]);
-  const groups = React.useMemo(
-    () => groupEntriesByRepo(filtered.filter((entry) => !needsAttention(entry))),
+  const rows = React.useMemo(
+    () => overviewRows(groupEntriesByRepo(filtered.filter((entry) => !needsAttention(entry)))),
     [filtered]
   );
 
@@ -107,6 +111,32 @@ export function AgentsOverview() {
   const openGroupComposer = React.useCallback(
     (group: AgentRepoGroup) => openComposer({ hostId: group.hostId, path: group.path }),
     [openComposer]
+  );
+
+  const renderRow = React.useCallback(
+    ({ item }: { item: AgentOverviewRow }) => {
+      if (item.type === 'group') {
+        return (
+          <AgentRepoGroupHeader
+            group={item.group}
+            showHost={showHost}
+            onNewThread={openGroupComposer}
+          />
+        );
+      }
+      if (item.type === 'path') {
+        return <AgentRepoGroupPath path={item.path} />;
+      }
+      return (
+        <AgentThreadRow
+          entry={item.entry}
+          first={item.first}
+          last={item.last}
+          onOpen={openThread}
+        />
+      );
+    },
+    [openGroupComposer, openThread, showHost]
   );
 
   const onCreated = React.useCallback(
@@ -184,10 +214,15 @@ export function AgentsOverview() {
         </View>
       ) : null}
 
-      <ScrollView
+      <FlatList
         className="flex-1"
-        contentContainerClassName="gap-4 px-5 pb-24 pt-1"
+        contentContainerClassName="px-5 pb-24 pt-1"
         showsVerticalScrollIndicator={false}
+        data={pairedHosts === 0 || trackedRepos === 0 ? [] : rows}
+        keyExtractor={rowKey}
+        renderItem={renderRow}
+        initialNumToRender={12}
+        windowSize={7}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -196,87 +231,76 @@ export function AgentsOverview() {
             colors={[palette.foreground]}
             progressBackgroundColor={palette.card}
           />
-        }>
-        <AgentConnectionStrip connection={connection} />
+        }
+        ListHeaderComponent={
+          <View className="gap-4">
+            <AgentConnectionStrip connection={connection} />
 
-        {pairedHosts === 0 ? (
-          <EmptyState
-            icon={Plug}
-            title="No host paired"
-            description="Scan the QR code from l8gitd pair to reach the agents running on your machine."
-            action={
-              <Button size="sm" variant="secondary" onPress={() => router.push('/settings')}>
-                <Text>Pair a host</Text>
-              </Button>
-            }
-          />
-        ) : trackedRepos === 0 ? (
-          <EmptyState
-            icon={FolderGit2}
-            title="No repositories tracked"
-            description="Agents work inside a repository. Add one from the Repos tab and it shows up here."
-            action={
-              <Button size="sm" variant="secondary" onPress={() => router.push('/repos')}>
-                <Text>Browse repos</Text>
-              </Button>
-            }
-          />
-        ) : entries.length === 0 && onlineHosts === 0 ? (
-          <EmptyState
-            icon={WifiOff}
-            title="All hosts offline"
-            description="Reconnecting in the background. Pull down to retry now."
-          />
-        ) : entries.length === 0 ? (
-          <EmptyState
-            illustration="agent"
-            title="No agent threads yet"
-            description={`Start a thread on ${
-              connection.hostName ?? 'this host'
-            } and Codex, Claude, OpenCode and Cursor sessions all land in this dashboard.`}
-            action={
-              <Button size="sm" onPress={() => openComposer()}>
-                <Icon as={Plus} size={14} className="text-primary-foreground" />
-                <Text>New thread</Text>
-              </Button>
-            }
-          />
-        ) : filtered.length === 0 ? (
-          <EmptyState
-            icon={ListFilter}
-            title="No threads match"
-            description="Loosen the filters to see the rest of your agent sessions."
-            action={
-              <Button
-                size="sm"
-                variant="outline"
-                onPress={() => setFilters(DEFAULT_AGENT_FILTERS)}>
-                <Text>Clear filters</Text>
-              </Button>
-            }
-          />
-        ) : (
-          <Animated.View layout={LinearTransition.duration(220)} className="gap-4">
-            <AgentAttentionSection
-              entries={attention}
-              showHost={showHost}
-              onOpen={openThread}
-            />
-            {groups.map((group, index) => (
-              <AgentRepoGroupCard
-                key={group.key}
-                group={group}
-                showHost={showHost}
-                index={index}
-                onOpen={openThread}
-                onNewThread={openGroupComposer}
+            {pairedHosts === 0 ? (
+              <EmptyState
+                icon={Plug}
+                title="No host paired"
+                description="Scan the QR code from l8gitd pair to reach the agents running on your machine."
+                action={
+                  <Button size="sm" variant="secondary" onPress={() => router.push('/settings')}>
+                    <Text>Pair a host</Text>
+                  </Button>
+                }
               />
-            ))}
-          </Animated.View>
-        )}
+            ) : trackedRepos === 0 ? (
+              <EmptyState
+                icon={FolderGit2}
+                title="No repositories tracked"
+                description="Agents work inside a repository. Add one from the Repos tab and it shows up here."
+                action={
+                  <Button size="sm" variant="secondary" onPress={() => router.push('/repos')}>
+                    <Text>Browse repos</Text>
+                  </Button>
+                }
+              />
+            ) : entries.length === 0 && onlineHosts === 0 ? (
+              <EmptyState
+                icon={WifiOff}
+                title="All hosts offline"
+                description="Reconnecting in the background. Pull down to retry now."
+              />
+            ) : entries.length === 0 ? (
+              <EmptyState
+                illustration="agent"
+                title="No agent threads yet"
+                description={`Start a thread on ${
+                  connection.hostName ?? 'this host'
+                } and Codex, Claude, OpenCode and Cursor sessions all land in this dashboard.`}
+                action={
+                  <Button size="sm" onPress={() => openComposer()}>
+                    <Icon as={Plus} size={14} className="text-primary-foreground" />
+                    <Text>New thread</Text>
+                  </Button>
+                }
+              />
+            ) : filtered.length === 0 ? (
+              <EmptyState
+                icon={ListFilter}
+                title="No threads match"
+                description="Loosen the filters to see the rest of your agent sessions."
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onPress={() => setFilters(DEFAULT_AGENT_FILTERS)}>
+                    <Text>Clear filters</Text>
+                  </Button>
+                }
+              />
+            ) : (
+              <AgentAttentionSection entries={attention} showHost={showHost} onOpen={openThread} />
+            )}
 
-        <View style={{ height: bottomInset + 72 }} />
-      </ScrollView>
+            <View />
+          </View>
+        }
+        ListFooterComponent={<View style={{ height: bottomInset + 72 }} />}
+      />
 
       <NewThreadSheet
         visible={composerOpen}

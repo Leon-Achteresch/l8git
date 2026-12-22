@@ -2,14 +2,14 @@ import { formatUsd } from '@desktop/lib/agents/token-cost';
 import { CircleAlert, FolderGit2, GitBranch } from 'lucide-react-native';
 import * as React from 'react';
 import { View } from 'react-native';
+import { shallow } from 'zustand/shallow';
 
 import { ProviderMark } from '~/components/agents/provider-badge';
 import { providerMeta } from '~/components/agents/agent-meta';
 import { AgentStatusChip } from '~/components/agents/agent-status-chip';
 import { agentTimestampMs, formatTokens } from '~/components/agents/overview-model';
-import { relativeTime } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
-import { useNow } from '~/components/shared/use-now';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import type { HostAgentEntry } from '~/lib/agents/overview-aggregator';
@@ -19,6 +19,22 @@ function MetaDot() {
   return <Text className="text-muted-foreground/50 text-2xs">·</Text>;
 }
 
+type AgentThreadRowProps = {
+  entry: HostAgentEntry;
+  showRepo?: boolean;
+  showHost?: boolean;
+  first?: boolean;
+  last?: boolean;
+  onOpen: (entry: HostAgentEntry) => void;
+};
+
+function sameThreadRow(
+  { entry: prevEntry, ...prev }: AgentThreadRowProps,
+  { entry: nextEntry, ...next }: AgentThreadRowProps
+): boolean {
+  return shallow(prevEntry, nextEntry) && shallow(prev, next);
+}
+
 export const AgentThreadRow = React.memo(function AgentThreadRow({
   entry,
   showRepo = false,
@@ -26,20 +42,13 @@ export const AgentThreadRow = React.memo(function AgentThreadRow({
   first = false,
   last = false,
   onOpen,
-}: {
-  entry: HostAgentEntry;
-  showRepo?: boolean;
-  showHost?: boolean;
-  first?: boolean;
-  last?: boolean;
-  onOpen: (entry: HostAgentEntry) => void;
-}) {
+}: AgentThreadRowProps) {
   const meta = providerMeta(entry.provider);
   const attention = entry.status === 'awaitingApproval';
   const failed = entry.status === 'failed';
   const tokens = formatTokens(entry.tokens);
   const cost = entry.costUsd && entry.costUsd > 0 ? formatUsd(entry.costUsd) : null;
-  const stamp = relativeTime(agentTimestampMs(entry.updatedAt), useNow());
+  const stamp = useRelativeTime(agentTimestampMs(entry.updatedAt));
 
   return (
     <PressableRow
@@ -152,4 +161,4 @@ export const AgentThreadRow = React.memo(function AgentThreadRow({
       </View>
     </PressableRow>
   );
-});
+}, sameThreadRow);
