@@ -5,8 +5,8 @@ import type { Commit } from "@/lib/repo-store";
 import type { GraphRow } from "@/lib/graph";
 import { CommitGraphShapes } from "./commit-graph-cell";
 
-const paths = (row: GraphRow, top: number) =>
-  [...renderToStaticMarkup(createElement(CommitGraphShapes, { row, maxLanes: 2, originColors: new Map(), colWidth: 32, top, rowHeight: 28 })).matchAll(/ d="([^"]+)"/g)].map((m) => m[1]);
+const markup = (row: GraphRow, top: number) =>
+  renderToStaticMarkup(createElement(CommitGraphShapes, { row, maxLanes: 2, originColors: new Map(), colWidth: 32, top, rowHeight: 28 }));
 
 describe("CommitGraphShapes", () => {
   const commit = { hash: "c", parents: ["p"], tags: [] } as unknown as Commit;
@@ -22,10 +22,12 @@ describe("CommitGraphShapes", () => {
   };
 
   it("draws the row at its offset in the shared SVG, with a passing lane as one path", () => {
-    expect(paths(row, 100)).toEqual([
-      "M 10.5 100 L 10.5 114", // commit lane into the dot
-      "M 21.5 100 L 21.5 128", // lane 1 passes straight through
-      "M 10.5 114 L 10.5 128", // commit lane out of the dot
+    const svg = markup(row, 100);
+    expect(svg).toMatch(/^<g transform="translate\(0 100\)">/);
+    expect([...svg.matchAll(/ d="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      "M 10.5 0 L 10.5 14", // commit lane into the dot
+      "M 21.5 0 L 21.5 28", // lane 1 passes straight through
+      "M 10.5 14 L 10.5 28", // commit lane out of the dot
     ]);
   });
 });

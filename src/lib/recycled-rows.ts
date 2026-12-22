@@ -1,12 +1,38 @@
+import { defaultRangeExtractor, type Range } from "@tanstack/react-virtual";
 import {
   type FocusEvent,
   type MouseEvent,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
+
+const MAX_SPARE_ROWS = 3;
+
+export function steadyRange(range: Range, previousCount: number): number[] {
+  const rows = defaultRangeExtractor(range);
+  const spare = previousCount - rows.length;
+  if (rows.length === 0 || spare > MAX_SPARE_ROWS) return rows;
+  for (let i = 0; i < spare; i++) {
+    const next = rows[rows.length - 1] + 1;
+    if (next < range.count) rows.push(next);
+    else if (rows[0] > 0) rows.unshift(rows[0] - 1);
+    else break;
+  }
+  return rows;
+}
+
+export function useSteadyRange() {
+  const count = useRef(0);
+  return useCallback((range: Range) => {
+    const rows = steadyRange(range, count.current);
+    count.current = rows.length;
+    return rows;
+  }, []);
+}
 
 export function useRecycledRows(list: RefObject<HTMLElement | null>, attribute: string) {
   const focused = useRef<{ element: HTMLElement; row: string } | null>(null);

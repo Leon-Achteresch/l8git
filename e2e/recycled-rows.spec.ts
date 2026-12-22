@@ -95,6 +95,25 @@ test('recycled pull request rows open the request they show and drop stale focus
     .toEqual([Number(number)]);
 });
 
+test('recycled pull request rows show the reviewers and labels of their own request', async ({ page }) => {
+  const rows = await openPrs(page);
+  const shown = () => rows.evaluateAll(nodes => Object.fromEntries(nodes.map(node => [
+    node.getAttribute('data-pr-number'),
+    [node.className, ...[...node.querySelectorAll('*')].flatMap(element => [
+      element.nodeName, element.getAttribute('class'), element.getAttribute('title'), element.children.length ? '' : element.textContent,
+    ])].join('|'),
+  ])));
+  const before = await shown();
+  await scrollBy(rows.first(), 78 * 60);
+  const far = await shown();
+  expect(Object.keys(far).filter(number => number in before)).toEqual([]);
+  for (let step = 0; step < 20; step++) await scrollBy(rows.first(), -78 * 3);
+  const after = await shown();
+  const both = Object.keys(before).filter(number => number in after);
+  expect(both.length).toBeGreaterThan(8);
+  for (const number of both) expect(after[number]).toBe(before[number]);
+});
+
 test('pull request rows fill their computed height at every text scale', async ({ page }) => {
   for (const scale of [0.85, 1, 1.25]) {
     await page.addInitScript(uiScale => localStorage.setItem('l8git-workspace-prefs', JSON.stringify({ state: { uiScale }, version: 0 })), scale);
@@ -105,6 +124,29 @@ test('pull request rows fill their computed height at every text scale', async (
     }));
     for (const gap of spare) expect(Math.abs(gap)).toBeLessThan(2);
   }
+});
+
+test('recycled diff lines take the look of their own line without fading from the previous one', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openInspect(page);
+  const lines = page.locator('[data-index]').filter({ hasText: 'computeSomething' });
+  await expect(lines.nth(12)).toBeVisible({ timeout: 15_000 });
+  const shown = () => lines.evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+    const line = node.querySelector<HTMLElement>('.whitespace-pre')!;
+    const style = getComputedStyle(line);
+    return [node.getAttribute('data-index'), [
+      node.textContent, (node as HTMLElement).offsetTop, line.className, style.backgroundColor, style.color, style.borderLeftColor,
+      ...[...line.querySelectorAll('span')].map(span => span.className),
+    ].join('|')];
+  })));
+  const before = await shown();
+  await scrollBy(lines.first(), 20 * 301);
+  expect(Object.keys(await shown()).filter(index => index in before)).toEqual([]);
+  await scrollBy(lines.first(), -20 * 301);
+  const after = await shown();
+  const both = Object.keys(before).filter(index => index in after);
+  expect(both.length).toBeGreaterThan(12);
+  for (const index of both) expect(after[index]).toBe(before[index]);
 });
 
 test('scrolling a diff never moves a text selection onto other lines', async ({ page }) => {

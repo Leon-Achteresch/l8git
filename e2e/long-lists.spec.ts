@@ -111,3 +111,63 @@ test('switching files in the split diff disposes the editor before its models', 
   await expect(line).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('branch folders far below the view stay unrendered until they are scrolled to, focused or reopened', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await openApp(page);
+  const sidebar = page.getByTestId('repository-sidebar');
+  const rows = sidebar.locator('[data-branch-name]');
+  await expect(sidebar.locator('[data-branch-name="feature/topic-0000"]')).toBeVisible();
+  const settled = async () => {
+    let previous = -1;
+    await expect.poll(async () => {
+      const count = await rows.count();
+      const same = count === previous;
+      previous = count;
+      return same;
+    }, { intervals: [500] }).toBe(true);
+    return previous;
+  };
+  expect(await settled()).toBeLessThan(200);
+
+  const folder = sidebar.getByRole('button', { name: /^chore\s*50$/ });
+  const first = sidebar.locator('[data-branch-name="chore/topic-0002"]');
+  await expect(first).toHaveCount(0);
+  await folder.focus();
+  await expect(first).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+
+  await folder.click();
+  await expect(first).toHaveCount(0);
+  await folder.click();
+  await expect(first).toBeAttached({ timeout: 100 });
+
+  const last = sidebar.locator('[data-branch-name="origin/user/bob/remote-1197"]');
+  await expect.poll(async () => {
+    await sidebar.getByRole('button', { name: /^Tags/ }).evaluate(tags => tags.scrollIntoView({ block: 'end' }));
+    return last.count();
+  }).toBe(1);
+  await expect(last).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('commit details fill the panel beside the history and follow a resized window', async ({ page }) => {
+  await page.goto('/?scene=performance-inspect&lang=en');
+  await page.locator('[data-commit-hash]').first().click();
+  const group = page.getByRole('group', { name: 'Changed files' });
+  await expect(group).toBeVisible();
+  const boxes = async () => {
+    const [history, details] = await Promise.all([page.locator('#commits').boundingBox(), page.locator('#inspect').boundingBox()]);
+    return { history: history!, details: details!, files: (await group.boundingBox())! };
+  };
+  for (const height of [860, 640]) {
+    await page.setViewportSize({ width: 1280, height });
+    await expect.poll(async () => Math.round((await boxes()).details.y + (await boxes()).details.height)).toBeLessThanOrEqual(height);
+    const { history, details, files } = await boxes();
+    expect(details.height).toBeCloseTo(history.height, 0);
+    expect(details.height).toBeGreaterThan(height / 2);
+    expect(Math.abs(files.y + files.height - (details.y + details.height))).toBeLessThan(12);
+  }
+});

@@ -225,7 +225,7 @@ export function CommitInspectDetail({
         onClose={onClose}
         loading={loading}
       />
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1">
         {loading ? (
           <div className="flex h-full flex-col items-center justify-center gap-4">
             <SpinIcon icon={Loader2} className="h-8 w-8 text-primary" />
@@ -244,7 +244,7 @@ export function CommitInspectDetail({
             <Button variant="outline" size="sm" onClick={() => void loadInspect()}>{t("common.retry")}</Button>
           </div>
         ) : (
-          <div className="flex h-full min-h-0 min-w-0 flex-col">
+          <div className="absolute inset-0 flex flex-col">
             {payload?.header ? (
               <CommitInspectMessage message={payload.header} />
             ) : null}
