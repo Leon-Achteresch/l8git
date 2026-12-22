@@ -21,9 +21,20 @@ pub struct RemoteRepo {
 
 const HTTP_CLIENT_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
+type SharedClient = Mutex<Option<(Instant, reqwest::Client)>>;
+
 pub(crate) fn http_client() -> Result<reqwest::Client, String> {
-    static SHARED: Mutex<Option<(Instant, reqwest::Client)>> = Mutex::new(None);
-    let mut shared = SHARED.lock().unwrap_or_else(|error| error.into_inner());
+    static SHARED: SharedClient = Mutex::new(None);
+    shared_client(&SHARED, reqwest::redirect::Policy::default())
+}
+
+pub(crate) fn http_client_without_redirects() -> Result<reqwest::Client, String> {
+    static SHARED: SharedClient = Mutex::new(None);
+    shared_client(&SHARED, reqwest::redirect::Policy::none())
+}
+
+fn shared_client(shared: &SharedClient, redirects: reqwest::redirect::Policy) -> Result<reqwest::Client, String> {
+    let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
     if let Some((created, client)) = shared.as_ref() {
         if created.elapsed() < HTTP_CLIENT_LIFETIME {
             return Ok(client.clone());
@@ -32,6 +43,7 @@ pub(crate) fn http_client() -> Result<reqwest::Client, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .pool_idle_timeout(Duration::from_secs(30))
+        .redirect(redirects)
         .build()
         .map_err(|e| format!("HTTP-Client: {e}"))?;
     *shared = Some((Instant::now(), client.clone()));
