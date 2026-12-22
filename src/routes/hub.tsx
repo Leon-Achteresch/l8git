@@ -64,12 +64,16 @@ function HubPage() {
                 />
               </Suspense>
             ) : view === "repo" && repo ? (
-              <Suspense fallback={<PanelLoading />}>
-                <HubRepoPage key={`${account.login}@${account.host}/${repo}`} account={account} fullName={repo} />
+              <>
+                <Suspense fallback={<PanelLoading />}>
+                  <HubRepoPage key={`${account.login}@${account.host}/${repo}`} account={account} fullName={repo} />
+                </Suspense>
                 {issue && account.provider === "github" && (
-                  <IssueDetailSheet key={`${repo}#${issue}`} account={account} fullName={repo} number={issue} onClose={() => nav("repo", repo)} onChanged={refresh} />
+                  <Suspense fallback={null}>
+                    <IssueDetailSheet key={`${repo}#${issue}`} account={account} fullName={repo} number={issue} onClose={() => nav("repo", repo)} onChanged={refresh} />
+                  </Suspense>
                 )}
-              </Suspense>
+              </>
             ) : view === "prs" || view === "reviews" ? (
               <PullsView key={view} account={account} initial={view === "reviews" ? "review" : "authored"} />
             ) : view === "starred" || view === "repos" ? (

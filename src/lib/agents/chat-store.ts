@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { markAgentStoresLoaded } from "@/lib/agents/chat-store-lifecycle";
 import type {
   AgentAccount,
   AgentAccountUsage,
@@ -366,3 +367,5 @@ useAgentChatStore.subscribe((state) => {
 });
 
 onAppSuspend(flushAgentSessionCatalog);
+
+markAgentStoresLoaded();

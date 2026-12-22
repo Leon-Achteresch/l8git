@@ -548,8 +548,17 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     let covered = catalog
         .as_ref()
         .is_some_and(|(catalog, _)| roots.iter().any(|root| catalog.starts_with(root)));
-    let probe_interval =
-        if covered { COVERED_CATALOG_PROBE_INTERVAL } else { CATALOG_PROBE_INTERVAL };
+    // On Windows (\\?\ canonical prefix) and symlinked Linux repos, catalog_path
+    // is canonicalized while .git may be watched under the non-canonical repo_path,
+    // so create events for a newly created .git/worktrees directory may not match
+    // is_catalog_change. Only stretch the probe interval when event paths align.
+    let events_match = cfg!(target_os = "macos")
+        || catalog.as_ref().is_some_and(|(catalog, _)| catalog.starts_with(&repo_path));
+    let probe_interval = if covered && events_match {
+        COVERED_CATALOG_PROBE_INTERVAL
+    } else {
+        CATALOG_PROBE_INTERVAL
+    };
     let outside = catalog.as_ref().filter(|_| !covered).and_then(|(catalog, _)| {
         let common = catalog.parent()?.to_path_buf();
         let private = crate::git::private_git_dir(&repo_path).ok()?;

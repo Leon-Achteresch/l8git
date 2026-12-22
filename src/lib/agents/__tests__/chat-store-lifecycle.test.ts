@@ -25,4 +25,15 @@ describe("chat-store-lifecycle", () => {
     onAgentStoresLoaded(late);
     expect(late).toHaveBeenCalledTimes(1);
   });
+
+  it("signals loaded when the Codex chat-store is imported directly (e.g. from issue or CI actions)", async () => {
+    vi.resetModules();
+    const { onAgentStoresLoaded } = await import("@/lib/agents/chat-store-lifecycle");
+    const listener = vi.fn();
+    onAgentStoresLoaded(listener);
+    expect(listener).not.toHaveBeenCalled();
+
+    await import("@/lib/agents/chat-store");
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
 });

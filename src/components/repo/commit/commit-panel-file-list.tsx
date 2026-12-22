@@ -290,6 +290,7 @@ function VirtualFileListInner({
     [searchQuery, collapsed, collapsedFolders, treeView, uiScale],
   );
 
+  const scrollRestoredRef = useRef(0);
   const isEmpty =
     conflictRows.length === 0 && stagedRows.length === 0 && unstagedRows.length === 0;
 
@@ -405,6 +406,7 @@ function VirtualFileListInner({
           activePath={activePath}
           uiScale={uiScale}
           scrollContext={scrollContext}
+          scrollRestoredRef={scrollRestoredRef}
           collapsed={collapsed}
           collapsedFolders={collapsedFolders}
           isFiltered={isFiltered}
@@ -444,6 +446,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   activePath,
   uiScale,
   scrollContext,
+  scrollRestoredRef,
   collapsed,
   collapsedFolders,
   isFiltered,
@@ -475,6 +478,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   activePath: string;
   uiScale: number;
   scrollContext: string;
+  scrollRestoredRef: { current: number };
   collapsed: ReadonlySet<SectionId>;
   collapsedFolders: ReadonlySet<string>;
   isFiltered: boolean;
@@ -554,7 +558,6 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   // ID 68: restore the incoming branch's list scroll once its rows are present.
   const branchRestore = useBranchRestore((s) => s.request);
   const currentBranch = useRepoStore((s) => s.repos[activePath]?.branch ?? null);
-  const scrollRestoredRef = useRef(0);
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el || !branchRestore || branchRestore.scrollTop == null || scrollRestoredRef.current === branchRestore.id) return;

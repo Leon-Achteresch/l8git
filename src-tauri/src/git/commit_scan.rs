@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DAY: i64 = 86_400;
-const MAX_SHARED_DAYS: u32 = 10_000;
+pub(super) const MAX_SHARED_DAYS: u32 = 10_000;
 const PUBLISH_EVERY: usize = 128;
 
 pub(super) struct ScanCommit {

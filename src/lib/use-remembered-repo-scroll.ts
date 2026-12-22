@@ -28,16 +28,27 @@ export function useRememberedRepoScroll(
       restored.current = { element, scope };
       remember();
     }
-    // Debounce scroll-position reads during active scrolling so we do not force
-    // a synchronous layout reflow on every frame right after virtualized rows move.
-    // Unmount flushes immediately so tab/repo switches always keep the exact offset.
+    // Throttle scroll-position reads during active scrolling (with a trailing
+    // flush once scrolling settles) so we neither force synchronous layout
+    // reflow on every scroll frame nor starve saving during long scrolls.
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const onScroll = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
+    let pendingTrailing = false;
+    const flushTimer = () => {
+      timer = null;
+      if (element.isConnected && hasRepoViewState(path) && element.scrollHeight > element.clientHeight) {
         remember();
-      }, SCROLL_SAVE_DEBOUNCE_MS);
+      }
+      if (pendingTrailing) {
+        pendingTrailing = false;
+        timer = setTimeout(flushTimer, SCROLL_SAVE_DEBOUNCE_MS);
+      }
+    };
+    const onScroll = () => {
+      if (timer !== null) {
+        pendingTrailing = true;
+        return;
+      }
+      timer = setTimeout(flushTimer, SCROLL_SAVE_DEBOUNCE_MS);
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
@@ -45,6 +56,7 @@ export function useRememberedRepoScroll(
         clearTimeout(timer);
         timer = null;
       }
+      pendingTrailing = false;
       // A switch can unmount the viewport before its final scroll event arrives.
       // An empty reload may already have clamped the viewport to zero.
       if (element.isConnected && hasRepoViewState(path) && element.scrollHeight > element.clientHeight) remember();

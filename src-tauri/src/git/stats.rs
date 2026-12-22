@@ -1,4 +1,4 @@
-use super::commit_scan::{CommitScan, Progress, ScanCommit};
+use super::commit_scan::{CommitScan, MAX_SHARED_DAYS, Progress, ScanCommit};
 use super::*;
 use std::{
     sync::{
@@ -67,6 +67,10 @@ fn start_or_reuse_scan(path: &str, head: String, days: u32) -> Arc<CommitScan> {
 }
 
 fn shared_scan(path: &str, days: u32) -> Result<Arc<CommitScan>, String> {
+    if days > MAX_SHARED_DAYS {
+        let head = agg_head_oid(&PathBuf::from(path))?;
+        return Ok(CommitScan::start(PathBuf::from(path), head, days));
+    }
     static ROUNDS: OnceLock<Mutex<HashMap<String, Arc<ScanRound>>>> = OnceLock::new();
     let rounds = ROUNDS.get_or_init(Default::default);
     let lock = || rounds.lock().unwrap_or_else(PoisonError::into_inner);
