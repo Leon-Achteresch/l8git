@@ -246,7 +246,7 @@ pub use search::*;
 mod history;
 pub use history::*;
 mod git_dirs;
-pub(crate) use git_dirs::{active_operation, git_dirs, operation_head, private_git_dir};
+pub(crate) use git_dirs::{active_operation, git_dirs, is_worktree_root, operation_head, private_git_dir};
 mod coordination;
 pub(crate) use coordination::{repo_common_dir, repo_coordination_mutex};
 mod commit_split;

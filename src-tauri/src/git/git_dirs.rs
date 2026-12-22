@@ -89,6 +89,24 @@ fn valid_head(directory: &Path) -> bool {
     }
 }
 
+fn may_move_worktree(config_line: &[u8]) -> bool {
+    let line = config_line.trim_ascii();
+    let key = line
+        .iter()
+        .position(|byte| !byte.is_ascii_alphanumeric() && *byte != b'-')
+        .map_or(line, |end| &line[..end]);
+    match (key, line.first()) {
+        (b"worktree", _) => true,
+        (b"bare", _) => !line.iter().filter(|byte| !byte.is_ascii_whitespace()).eq(b"bare=false"),
+        (b"", None | Some(b'#' | b';')) => false,
+        (b"", _) if line.starts_with(b"[branch \"") && !line[1..].contains(&b'[') => false,
+        (b"", _) => [&b"worktree"[..], b"bare"]
+            .iter()
+            .any(|name| memchr::memmem::find(line, name).is_some()),
+        _ => false,
+    }
+}
+
 impl GitDirs {
     fn from_private(private: PathBuf) -> Option<Self> {
         let link = private.join("commondir");
@@ -105,6 +123,16 @@ impl GitDirs {
             && missing(&self.common.join("reftable"))
             && fs::read(self.common.join("config")).is_ok_and(|config| {
                 memchr::memmem::find(&config.to_ascii_lowercase(), b"refstorage").is_none()
+            })
+    }
+
+    fn default_worktree(&self) -> bool {
+        missing(&self.private.join("config.worktree"))
+            && fs::read(self.common.join("config")).is_ok_and(|config| {
+                !config
+                    .to_ascii_lowercase()
+                    .split(|byte| *byte == b'\n')
+                    .any(may_move_worktree)
             })
     }
 
@@ -137,6 +165,10 @@ pub(crate) fn git_dirs(repo: &Path) -> Option<GitDirs> {
         && dirs.common.join("refs").is_dir()
         && owned_by_user(&[&canonical(repo)?, &entry, &dirs.private]))
     .then_some(dirs)
+}
+
+pub(crate) fn is_worktree_root(repo: &Path) -> bool {
+    git_dirs(repo).is_some_and(|dirs| dirs.default_worktree())
 }
 
 pub(crate) fn private_git_dir(repo: &Path) -> Result<PathBuf, String> {
@@ -330,6 +362,44 @@ pub(super) mod tests {
             assert_eq!(operation_head(&linked, "CHERRY_PICK_HEAD"), Ok(Some(picked)), "{format}");
             assert_eq!(active_operation(&main, &markers), Ok(None), "{format}");
         }
+    }
+
+    #[test]
+    fn worktree_roots_match_git_or_are_left_to_it() {
+        let sandbox = Sandbox::new();
+        let (main, linked) = (sandbox.main(), sandbox.0.join("linked"));
+        assert!(sandbox.init(&[]));
+        sandbox.commit(&main, "one");
+        sandbox.git(&main, &["worktree", "add", "-q", "-b", "bare-worktree", linked.to_str().unwrap()]);
+        for root in [&main, &linked] {
+            assert!(is_worktree_root(root));
+            let top = sandbox.git(root, &["rev-parse", "--show-toplevel"]);
+            assert_eq!(canonical(Path::new(&top)), canonical(root));
+        }
+        fs::create_dir(main.join("nested")).unwrap();
+        assert!(!is_worktree_root(&main.join("nested")));
+        assert!(!is_worktree_root(&sandbox.0));
+
+        let file = main.join(".git/config");
+        let config = fs::read_to_string(&file).unwrap();
+        for harmless in ["[branch \"worktree\"]\n\tmerge = refs/heads/bare\n", "# worktree = /x\n"] {
+            fs::write(&file, format!("{config}{harmless}")).unwrap();
+            assert!(is_worktree_root(&main), "{harmless}");
+        }
+        for moved in [
+            "[core]\n\tworkTree = ../linked\n",
+            "[core] worktree = ../linked\n",
+            "[branch \"x\"][core] worktree = ../linked\n",
+            "[core]\n\tbare = true\n",
+            "[core]\n\tbare\n",
+            "\u{feff}[core] worktree = ../linked\n",
+        ] {
+            fs::write(&file, format!("{config}{moved}")).unwrap();
+            assert!(!is_worktree_root(&main), "{moved}");
+        }
+        fs::write(&file, &config).unwrap();
+        fs::write(main.join(".git/config.worktree"), "").unwrap();
+        assert!(!is_worktree_root(&main));
     }
 
     #[cfg(unix)]
