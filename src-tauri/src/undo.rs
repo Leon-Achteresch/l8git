@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::cmd::git_command;
 use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
-use crate::git::{active_operation, private_git_dir, repo_mutation_mutex, resolve_git_commit};
+use crate::git::{active_operation, is_full_hash, private_git_dir, repo_mutation_mutex, resolve_git_commit};
 
 const ANALYSIS_DEPTH: u32 = 250;
 const DEFAULT_LIMIT: u32 = 50;
@@ -64,8 +64,10 @@ struct Analysis {
     action: String,
     mode: UndoMode,
     target_hash: String,
+    target_short_hash: String,
     description_key: String,
     reflog_snapshot: String,
+    logged_head: ReflogEntry,
 }
 
 async fn spawn_git<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -413,13 +415,15 @@ fn description_key(action: &str, supported: bool) -> String {
     format!("undo.action.{key}")
 }
 
-fn unsupported(action: &str, reflog_snapshot: String) -> Analysis {
+fn unsupported(logged_head: ReflogEntry, reflog_snapshot: String) -> Analysis {
     Analysis {
-        action: action.to_string(),
+        action: logged_head.action.clone(),
         mode: UndoMode::None,
         target_hash: String::new(),
-        description_key: description_key(action, false),
+        target_short_hash: String::new(),
+        description_key: description_key(&logged_head.action, false),
         reflog_snapshot,
+        logged_head,
     }
 }
 
@@ -478,13 +482,13 @@ fn analyze(repo: &Path) -> Result<Analysis, String> {
     };
 
     let Some(index) = target_index else {
-        return Ok(unsupported(&action, reflog_snapshot));
+        return Ok(unsupported(head.clone(), reflog_snapshot));
     };
     let Some(target) = entries.get(index) else {
-        return Ok(unsupported(&action, reflog_snapshot));
+        return Ok(unsupported(head.clone(), reflog_snapshot));
     };
     let Some(hash) = resolve_commit(repo, &target.hash) else {
-        return Ok(unsupported(&action, reflog_snapshot));
+        return Ok(unsupported(head.clone(), reflog_snapshot));
     };
 
     Ok(Analysis {
@@ -492,7 +496,9 @@ fn analyze(repo: &Path) -> Result<Analysis, String> {
         action,
         mode,
         target_hash: hash,
+        target_short_hash: target.short_hash.clone(),
         reflog_snapshot,
+        logged_head: head.clone(),
     })
 }
 
@@ -508,8 +514,12 @@ fn undo_snapshot(
     repo: &PathBuf,
     analysis: &Analysis,
 ) -> Result<(String, String, Option<String>), String> {
-    let current_hash = resolve_git_commit(repo, "HEAD")?;
-    let name = head_name(repo);
+    let (current_hash, name) = std::thread::scope(|scope| {
+        let name = scope.spawn(|| head_name(repo));
+        (resolve_git_commit(repo, "HEAD"), name.join())
+    });
+    let current_hash = current_hash?;
+    let name = name.map_err(|_| "branch name thread panicked")?;
     let snapshot = serde_json::to_string(&(
         &current_hash,
         &name,
@@ -557,25 +567,29 @@ pub async fn undo_preview(path: String) -> Result<UndoPreview, String> {
             .lock()
             .map_err(|_| coded!(UndoLockPoisoned))?;
         let analysis = analyze(&repo)?;
-        let (snapshot, current_hash, name) = undo_snapshot(&repo, &analysis)?;
         let supported = analysis.mode != UndoMode::None;
-        let (target_short_hash, target_subject) = if supported {
-            (
-                short_hash(&repo, &analysis.target_hash),
-                commit_subject(&repo, &analysis.target_hash),
-            )
-        } else {
-            (String::new(), String::new())
-        };
+        let (current, target_subject) = std::thread::scope(|scope| {
+            let subject = supported.then(|| scope.spawn(|| commit_subject(&repo, &analysis.target_hash)));
+            (undo_snapshot(&repo, &analysis), subject.map(|subject| subject.join()))
+        });
+        let (snapshot, current_hash, name) = current?;
+        let target_subject = target_subject
+            .transpose()
+            .map_err(|_| "commit subject thread panicked")?
+            .unwrap_or_default();
         Ok(UndoPreview {
             action: analysis.action,
             supported,
             target_hash: analysis.target_hash,
-            target_short_hash,
+            target_short_hash: analysis.target_short_hash,
             target_subject,
             description_key: analysis.description_key,
             snapshot,
-            current_short_hash: short_hash(&repo, &current_hash),
+            current_short_hash: if analysis.logged_head.hash == current_hash {
+                analysis.logged_head.short_hash
+            } else {
+                short_hash(&repo, &current_hash)
+            },
             current_hash,
             head_name: name,
             mode: mode_name(analysis.mode).into(),
@@ -752,10 +766,17 @@ pub async fn commit_full_message(path: String, hash: String) -> Result<String, S
         if rev.is_empty() {
             return Err(required(Label::Commit));
         }
+        let message = |revision: &str| run_git_raw(&repo, &["log", "-1", "--format=%B", revision]);
+        if is_full_hash(&rev) {
+            let (ok, out) = message(&format!("{rev}^{{commit}}"));
+            if ok {
+                return Ok(out);
+            }
+        }
         let Some(target) = resolve_commit(&repo, &rev) else {
             return Err(coded!(GitUnknownCommit, commit = rev));
         };
-        let (ok, out) = run_git_raw(&repo, &["log", "-1", "--format=%B", &target]);
+        let (ok, out) = message(&target);
         if !ok {
             return Err(map_error(out));
         }
