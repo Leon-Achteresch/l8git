@@ -58,12 +58,14 @@ export function ShellLayoutCard() {
                     src={preview(id, "light")}
                     alt=""
                     loading="lazy"
+                    decoding="async"
                     className="size-full object-cover object-left-top dark:hidden"
                   />
                   <img
                     src={preview(id, "dark")}
                     alt=""
                     loading="lazy"
+                    decoding="async"
                     className="hidden size-full object-cover object-left-top dark:block"
                   />
                   {active && (

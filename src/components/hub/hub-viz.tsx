@@ -1,5 +1,5 @@
 import { area, curveMonotoneX, line } from "d3-shape";
-import { memo, useId, useMemo } from "react";
+import { memo, useId, useMemo, useState } from "react";
 
 import type { CheckState, ContributionDay, HubLanguage } from "@/lib/hub/types";
 import { cn } from "@/lib/utils";
@@ -123,10 +123,12 @@ export const ContributionSkyline = memo(function ContributionSkyline({
   days: ContributionDay[];
   label: (d: ContributionDay) => string;
 }) {
+  const [hovered, setHovered] = useState<ContributionDay | null>(null);
+
   const model = useMemo(() => {
-    const CS = 11; // column step
-    const BW = 8; // block width
-    const DX = 3.2; // depth step per weekday row
+    const CS = 11;
+    const BW = 8;
+    const DX = 3.2;
     const DY = 5;
     const MAXH = 46;
     const weeks: (ContributionDay | null)[][] = [];
@@ -140,10 +142,24 @@ export const ContributionSkyline = memo(function ContributionSkyline({
       }
     }
     if (col.length) weeks.push(col);
-    // sqrt keeps one huge day from flattening everything else.
     const max = Math.sqrt(Math.max(1, ...days.map((d) => d.count)));
-    const blocks: { key: string; top: string; front: string; side: string; level: number; day: ContributionDay }[] = [];
+    const dx = DX * 0.9;
+    const dy = DY * 0.9;
+    const rows: {
+      y: number;
+      empty: string;
+      levels: { level: number; side: string; front: string; top: string }[];
+    }[] = [];
+    const hitBoxes: { day: ContributionDay; x0: number; x1: number; y0: number; y1: number }[] = [];
+
     for (let y = 0; y < 7; y++) {
+      let empty = "";
+      const byLevel = [
+        { side: "", front: "", top: "" },
+        { side: "", front: "", top: "" },
+        { side: "", front: "", top: "" },
+        { side: "", front: "", top: "" },
+      ];
       for (let x = 0; x < weeks.length; x++) {
         const day = weeks[x][y];
         if (!day) continue;
@@ -151,37 +167,64 @@ export const ContributionSkyline = memo(function ContributionSkyline({
         const X = x * CS + (6 - y) * DX;
         const Y = MAXH + 8 + y * DY;
         const t = Y - h;
-        const dx = DX * 0.9;
-        const dy = DY * 0.9;
-        blocks.push({
-          key: day.date,
-          day,
-          level: day.count === 0 ? 0 : Math.min(4, 1 + Math.floor((Math.sqrt(day.count) / max) * 3.999)),
-          top: `M${X} ${t}h${BW}l${dx} ${-dy}h${-BW}z`,
-          front: `M${X} ${t}h${BW}v${h}h${-BW}z`,
-          side: `M${X + BW} ${Y}v${-h}l${dx} ${-dy}v${h}z`,
-        });
+        const level = day.count === 0 ? 0 : Math.min(4, 1 + Math.floor((Math.sqrt(day.count) / max) * 3.999));
+        const top = `M${X} ${t}h${BW}l${dx} ${-dy}h${-BW}z`;
+        if (level === 0) {
+          empty += top;
+        } else {
+          const bucket = byLevel[level - 1];
+          bucket.side += `M${X + BW} ${Y}v${-h}l${dx} ${-dy}v${h}z`;
+          bucket.front += `M${X} ${t}h${BW}v${h}h${-BW}z`;
+          bucket.top += top;
+        }
+        hitBoxes.push({ day, x0: X, x1: X + BW + dx, y0: t - dy, y1: Y });
       }
+      const levels = byLevel
+        .map((bucket, idx) => ({ level: idx + 1, ...bucket }))
+        .filter((bucket) => bucket.top.length > 0);
+      if (empty || levels.length > 0) rows.push({ y, empty, levels });
     }
-    return { blocks, w: weeks.length * CS + 7 * DX + 4, h: MAXH + 8 + 7 * DY + 2 };
+    return { rows, hitBoxes, w: weeks.length * CS + 7 * DX + 4, h: MAXH + 8 + 7 * DY + 2 };
   }, [days]);
 
+  const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const vx = ((e.clientX - rect.left) / rect.width) * model.w;
+    const vy = ((e.clientY - rect.top) / rect.height) * model.h;
+    let found: ContributionDay | null = null;
+    for (let i = model.hitBoxes.length - 1; i >= 0; i--) {
+      const b = model.hitBoxes[i];
+      if (vx >= b.x0 && vx <= b.x1 && vy >= b.y0 && vy <= b.y1) {
+        found = b.day;
+        break;
+      }
+    }
+    setHovered((prev) => (prev?.date === found?.date ? prev : found));
+  };
+
   return (
-    <svg viewBox={`0 0 ${model.w} ${model.h}`} className="h-auto w-full" role="img" shapeRendering="geometricPrecision">
-      {model.blocks.map((b) =>
-        b.level === 0 ? (
-          <path key={b.key} d={b.top} fill="var(--muted-foreground)" fillOpacity={0.14}>
-            <title>{label(b.day)}</title>
-          </path>
-        ) : (
-          <g key={b.key} fillOpacity={0.35 + b.level * 0.16}>
-            <title>{label(b.day)}</title>
-            <path d={b.side} style={SIDE} />
-            <path d={b.front} style={FRONT} />
-            <path d={b.top} style={TOP} />
-          </g>
-        ),
-      )}
+    <svg
+      viewBox={`0 0 ${model.w} ${model.h}`}
+      className="h-auto w-full"
+      role="img"
+      shapeRendering="geometricPrecision"
+      onPointerMove={onPointerMove}
+      onPointerLeave={() => setHovered(null)}
+    >
+      {hovered && <title>{label(hovered)}</title>}
+      {model.rows.map((row) => (
+        <g key={row.y}>
+          {row.empty && <path d={row.empty} fill="var(--muted-foreground)" fillOpacity={0.14} />}
+          {row.levels.map((bucket) => (
+            <g key={bucket.level} fillOpacity={0.35 + bucket.level * 0.16}>
+              <path d={bucket.side} style={SIDE} />
+              <path d={bucket.front} style={FRONT} />
+              <path d={bucket.top} style={TOP} />
+            </g>
+          ))}
+        </g>
+      ))}
     </svg>
   );
 });

@@ -285,15 +285,10 @@ function applyToActiveTurn(
   };
 }
 
-/**
- * Cursor streams text twice: as deltas and again as one canonical frame. The
- * canonical frame is a superset of what we already appended, so it replaces
- * the buffer instead of doubling it.
- */
-function mergeText(previous: string, incoming: string): string {
+function mergeText(previous: string, incoming: string, isDelta: boolean): string {
   if (!incoming) return previous;
   if (!previous) return incoming;
-  if (previous === incoming || previous.endsWith(incoming)) return previous;
+  if (isDelta) return `${previous}${incoming}`;
   if (incoming.startsWith(previous)) return incoming;
   return `${previous}${incoming}`;
 }
@@ -340,7 +335,10 @@ function applyTextDelta(conversation: AgentConversation, event: UnknownRecord): 
         ],
       };
     }
-    return replaceItem(turn, { ...open, text: mergeText(stringValue(open.text), text) });
+    return replaceItem(turn, {
+      ...open,
+      text: mergeText(stringValue(open.text), text, typeof event.timestamp_ms === "number"),
+    });
   });
 }
 

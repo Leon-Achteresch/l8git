@@ -94,4 +94,30 @@ describe("cursor stream batching", () => {
     expect(activeItems()).toMatchObject([{ type: "agentMessage", text: "last words" }]);
     expect(cursorChatStore.getState().conversations[THREAD].activeTurnId).toBeNull();
   });
+
+  it("preserves repeated suffix deltas and still deduplicates the final canonical frame", () => {
+    const delta = (text: string, timestamp_ms: number) => ({ ...assistant(text), timestamp_ms });
+    handlers.onEvent(delta("ba", 1));
+    handlers.onEvent(delta("a", 2));
+    handlers.onEvent(delta("a", 3));
+    handlers.onEvent(delta(" ", 4));
+    handlers.onEvent(delta(" ", 5));
+    handlers.onEvent(delta("10", 6));
+    handlers.onEvent(delta("0", 7));
+    handlers.onEvent(delta("0", 8));
+    handlers.onEvent(assistant("baaa  1000"));
+    vi.advanceTimersByTime(100);
+
+    expect(activeItems()).toMatchObject([{ type: "agentMessage", text: "baaa  1000" }]);
+  });
+
+  it("preserves repeated identical timed deltas and untimed suffix deltas", () => {
+    const delta = (text: string, timestamp_ms: number) => ({ ...assistant(text), timestamp_ms });
+    handlers.onEvent(delta("ha", 1));
+    handlers.onEvent(delta("ha", 2));
+    handlers.onEvent(assistant("a"));
+    vi.advanceTimersByTime(100);
+
+    expect(activeItems()).toMatchObject([{ type: "agentMessage", text: "hahaa" }]);
+  });
 });

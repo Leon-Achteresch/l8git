@@ -23,17 +23,26 @@ import { ContributionSkyline } from "./hub-viz";
 
 const REPO_PAIR_REM = 5.25;
 
+const prKey = (p: HubPr) => p.id;
+const renderPrRow = (p: HubPr) => <PrRow pr={p} showRepo />;
+
 function PrList({ q }: { q: HubQuery<HubPr[]> }) {
   const { t } = useTranslation();
   const refresh = useHubStore((s) => s.refresh);
   if (q.error) return <ErrorRow error={q.error} onRetry={refresh} />;
   if (!q.data) return <SkeletonRows n={5} />;
   if (q.data.length === 0) return <EmptyRow>{t("hub.pulls.empty")}</EmptyRow>;
-  // Chunked: rows render only near the viewport. The extra border continues the dividers across chunks.
   return (
-    <ChunkedList as="div" className="overflow-x-clip [&>*+*>*]:border-t [&>*+*>*]:border-border/40" rowsClassName="divide-y divide-border/40" gap="0px" rowRem={3.375}>
-      {q.data.map((p) => <PrRow key={p.id} pr={p} showRepo />)}
-    </ChunkedList>
+    <ChunkedList
+      as="div"
+      className="overflow-x-clip [&>*+*>*]:border-t [&>*+*>*]:border-border/40"
+      rowsClassName="divide-y divide-border/40"
+      gap="0px"
+      rowRem={3.375}
+      items={q.data}
+      getKey={prKey}
+      renderItem={renderPrRow}
+    />
   );
 }
 
@@ -186,6 +195,17 @@ export function ReposView({ account, starred }: { account: HubAccount; starred?:
     for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2));
     return rows;
   }, [list]);
+  const pairKey = useCallback((pair: HubRepo[]) => pair[0].fullName, []);
+  const renderPair = useCallback(
+    (pair: HubRepo[]) => (
+      <div className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
+        {pair.map((r) => (
+          <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
+        ))}
+      </div>
+    ),
+    [nav],
+  );
   return (
     <div>
       <PageHead
@@ -214,15 +234,16 @@ export function ReposView({ account, starred }: { account: HubAccount; starred?:
         ) : list.length === 0 ? (
           <EmptyRow>{t("hub.repos.empty")}</EmptyRow>
         ) : (
-          <ChunkedList as="div" className="overflow-x-clip" rowsClassName="" gap="0px" rowRem={REPO_PAIR_REM}>
-            {pairs.map((pair) => (
-              <div key={pair[0].fullName} className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
-                {pair.map((r) => (
-                  <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
-                ))}
-              </div>
-            ))}
-          </ChunkedList>
+          <ChunkedList
+            as="div"
+            className="overflow-x-clip"
+            rowsClassName=""
+            gap="0px"
+            rowRem={REPO_PAIR_REM}
+            items={pairs}
+            getKey={pairKey}
+            renderItem={renderPair}
+          />
         )}
       </div>
       {!starred && <NewRepoDialog account={account} open={creating} onOpenChange={setCreating} />}
