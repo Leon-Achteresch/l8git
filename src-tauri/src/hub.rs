@@ -6,6 +6,7 @@
 use crate::coded;
 use crate::error::{required, Label};
 use serde::{Deserialize, Serialize};
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::Value;
 
 use crate::credentials::HttpsCredential;
@@ -39,7 +40,34 @@ struct StoredSecret {
 #[derive(Serialize)]
 pub struct HubResponse {
     status: u16,
-    data: Value,
+    data: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+struct GraphqlReply<'a> {
+    #[serde(borrow)]
+    data: Option<&'a RawValue>,
+    #[serde(borrow)]
+    errors: Option<&'a RawValue>,
+}
+
+fn reply_data(text: &str) -> serde_json::Result<Box<RawValue>> {
+    if text.trim().is_empty() {
+        return Ok(RawValue::NULL.to_owned());
+    }
+    serde_json::from_str(text).or_else(|_| to_raw_value(text))
+}
+
+fn failed_graphql(reply: &str) -> Option<Vec<Value>> {
+    if !reply.starts_with('{') {
+        return None;
+    }
+    match serde_json::from_str(reply).ok()? {
+        GraphqlReply { data: None, errors: Some(errors) } => {
+            serde_json::from_str(errors.get()).ok().filter(|errors: &Vec<Value>| !errors.is_empty())
+        }
+        _ => None,
+    }
 }
 
 fn norm_host(host: &str) -> Result<String, String> {
@@ -161,20 +189,15 @@ async fn send(
             .unwrap_or_else(|| crate::pr::trunc_chars(text.trim(), 300));
         return Err(format!("{host} {}: {msg}", status.as_u16()));
     }
-    let text = res.text().await.map_err(|e| format!("{host}: {e}"))?;
-    let data = if text.trim().is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_str(&text).unwrap_or(Value::String(text))
-    };
-    if let Some(errors) = data["errors"].as_array().filter(|e| !e.is_empty()) {
+    let body = res.bytes().await.map_err(|e| format!("{host}: {e}"))?;
+    let data = reply_data(&String::from_utf8_lossy(&body)).map_err(|e| format!("{host}: {e}"))?;
+    drop(body);
+    if let Some(errors) = failed_graphql(data.get()) {
         // GraphQL reports partial failures with 200; surface them when nothing came back.
-        if data["data"].is_null() {
-            return Err(match errors[0]["message"].as_str() {
-                Some(msg) => format!("{host}: {msg}"),
-                None => coded!(HubGraphqlFailed, host = host),
-            });
-        }
+        return Err(match errors[0]["message"].as_str() {
+            Some(msg) => format!("{host}: {msg}"),
+            None => coded!(HubGraphqlFailed, host = host),
+        });
     }
     Ok(HubResponse { status: status.as_u16(), data })
 }
@@ -219,7 +242,8 @@ async fn viewer(host: &str, provider: Provider, secret: &StoredSecret) -> Result
     } else {
         "/user"
     };
-    let v = send(host, provider, secret, "GET", path, None).await?.data;
+    let reply = send(host, provider, secret, "GET", path, None).await?;
+    let v: Value = serde_json::from_str(reply.data.get()).map_err(|e| format!("{host}: {e}"))?;
     let s = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     let (login, name, avatar) = match provider {
         Provider::GitLab => (s("username"), s("name"), s("avatar_url")),
@@ -1469,6 +1493,38 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn replies_reach_the_renderer_unchanged_and_plain_text_becomes_a_string() {
+        for (body, data) in [
+            ("{\"b\": 1, \"a\": [1.50, null]}", "{\"b\": 1, \"a\": [1.50, null]}"),
+            (" [1] \n", "[1]"),
+            ("", "null"),
+            (" \n", "null"),
+            ("not json", "\"not json\""),
+            ("{\"cut\": ", "\"{\\\"cut\\\": \""),
+        ] {
+            assert_eq!(reply_data(body).unwrap().get(), data, "{body}");
+        }
+    }
+
+    #[test]
+    fn graphql_errors_only_fail_a_reply_without_data() {
+        let failed = |reply: &str| failed_graphql(reply).map(|errors| errors[0]["message"].clone());
+        assert_eq!(failed(r#"{"data":null,"errors":[{"message":"no"}]}"#), Some("no".into()));
+        assert_eq!(failed(r#"{"errors":[{"type":"X"}],"extra":1}"#), Some(Value::Null));
+        for reply in [
+            r#"{"data":{"a":1},"errors":[{"message":"no"}]}"#,
+            r#"{"data":null,"errors":[]}"#,
+            r#"{"errors":"text"}"#,
+            r#"{"data":null}"#,
+            r#"[{"errors":[1]}]"#,
+            "null",
+            "\"errors\"",
+        ] {
+            assert_eq!(failed(reply), None, "{reply}");
+        }
+    }
 
     #[test]
     fn api_url_stays_on_account_host() {
