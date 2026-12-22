@@ -75,4 +75,27 @@ describe("tokenizeAgentCode worker lifetime", () => {
     void tokenizeAgentCode("b", "typescript");
     expect(FakeWorker.created).toHaveLength(2);
   });
+
+  it("rejects open requests when the worker fails to boot and returns plain tokens afterwards", async () => {
+    vi.stubGlobal("Worker", FakeWorker);
+    const { tokenizeAgentCode } = await import("@/lib/agents/agent-code-highlighter");
+
+    const first = tokenizeAgentCode("a", "typescript");
+    FakeWorker.created[0].onerror?.();
+    await expect(first).rejects.toThrow("highlighter worker failed");
+
+    await expect(tokenizeAgentCode("b", "typescript")).resolves.toEqual([[{ content: "b", offset: 0 }]]);
+    expect(FakeWorker.created).toHaveLength(1);
+  });
+
+  it("returns unstyled lines without worker support", async () => {
+    vi.stubGlobal("Worker", undefined);
+    const { tokenizeAgentCode } = await import("@/lib/agents/agent-code-highlighter");
+
+    await expect(tokenizeAgentCode("const a = 1;\n\nb", "typescript")).resolves.toEqual([
+      [{ content: "const a = 1;", offset: 0 }],
+      [],
+      [{ content: "b", offset: 0 }],
+    ]);
+  });
 });
