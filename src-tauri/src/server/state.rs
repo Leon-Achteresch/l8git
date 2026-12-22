@@ -319,10 +319,10 @@ impl ConnectionHandle {
 
     pub fn send_response(&self, id: i64, result: Result<Vec<u8>, String>) -> bool {
         self.send(match result {
-            Ok(data) => {
-                let mut frame = format!(r#"{{"type":"res","id":{id},"ok":true,"data":"#).into_bytes();
-                frame.reserve_exact(data.len() + 1);
-                frame.extend_from_slice(&data);
+            Ok(mut frame) => {
+                let head = format!(r#"{{"type":"res","id":{id},"ok":true,"data":"#);
+                frame.reserve_exact(head.len() + 1);
+                frame.splice(0..0, head.bytes());
                 frame.push(b'}');
                 frame.into()
             }

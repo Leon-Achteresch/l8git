@@ -49,41 +49,40 @@ fn full_oid(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64) && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn previous_path(raw: &str) -> Option<String> {
-    let path = if raw.starts_with('"') {
-        let quoted = raw.strip_prefix('"')?.strip_suffix('"')?;
-        let mut bytes = quoted.bytes();
-        let mut decoded = Vec::new();
-        while let Some(byte) = bytes.next() {
-            decoded.push(match byte {
-                b'"' => return None,
-                b'\\' => match bytes.next()? {
-                    b'\\' => b'\\',
-                    b'"' => b'"',
-                    b'a' => 7,
-                    b'b' => 8,
-                    b't' => b'\t',
-                    b'n' => b'\n',
-                    b'v' => 11,
-                    b'f' => 12,
-                    b'r' => b'\r',
-                    first @ b'0'..=b'3' => {
-                        let second = bytes.next()?;
-                        let third = bytes.next()?;
-                        if !(b'0'..=b'7').contains(&second) || !(b'0'..=b'7').contains(&third) {
-                            return None;
-                        }
-                        (first - b'0') * 64 + (second - b'0') * 8 + (third - b'0')
+pub(crate) fn unquote_path(raw: &str) -> Option<String> {
+    let mut bytes = raw.strip_prefix('"')?.strip_suffix('"')?.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        decoded.push(match byte {
+            b'"' => return None,
+            b'\\' => match bytes.next()? {
+                b'\\' => b'\\',
+                b'"' => b'"',
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                first @ b'0'..=b'3' => {
+                    let second = bytes.next()?;
+                    let third = bytes.next()?;
+                    if !(b'0'..=b'7').contains(&second) || !(b'0'..=b'7').contains(&third) {
+                        return None;
                     }
-                    _ => return None,
-                },
-                _ => byte,
-            });
-        }
-        String::from_utf8(decoded).ok()?
-    } else {
-        raw.to_owned()
-    };
+                    (first - b'0') * 64 + (second - b'0') * 8 + (third - b'0')
+                }
+                _ => return None,
+            },
+            _ => byte,
+        });
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn previous_path(raw: &str) -> Option<String> {
+    let path = if raw.starts_with('"') { unquote_path(raw)? } else { raw.to_owned() };
     // Keep the exact Git path. Reject provenance that the file API would
     // normalize or that this platform cannot address losslessly.
     (file_reads::file_path(&path).ok()? == path).then_some(path)

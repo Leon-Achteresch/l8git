@@ -21,7 +21,7 @@ pub struct RemoteRepo {
 
 const HTTP_CLIENT_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
-type SharedClient = Mutex<Option<(Instant, reqwest::Client)>>;
+pub(crate) type SharedClient = Mutex<Option<(Instant, reqwest::Client)>>;
 
 pub(crate) fn http_client() -> Result<reqwest::Client, String> {
     static SHARED: SharedClient = Mutex::new(None);
@@ -56,7 +56,7 @@ pub(crate) async fn read_capped(mut response: reqwest::Response, limit: usize) -
     Ok(Some(body))
 }
 
-fn shared_client(shared: &SharedClient, redirects: reqwest::redirect::Policy) -> Result<reqwest::Client, String> {
+pub(crate) fn shared_client(shared: &SharedClient, redirects: reqwest::redirect::Policy) -> Result<reqwest::Client, String> {
     let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
     if let Some((created, client)) = shared.as_ref() {
         if created.elapsed() < HTTP_CLIENT_LIFETIME {

@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use base64::Engine as _;
-use chacha20poly1305::aead::{Aead, AeadInPlace, KeyInit};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use rand::RngCore;
@@ -135,26 +135,30 @@ pub struct Opener {
 }
 
 impl Opener {
-    pub fn open(&mut self, frame: &[u8]) -> Result<Vec<u8>, String> {
-        if frame.len() < 12 + 16 {
+    pub fn open(&mut self, mut frame: Vec<u8>) -> Result<Vec<u8>, String> {
+        if frame.len() < 12 + TAG_LEN {
             return Err("frame too short".into());
         }
         let expected = nonce_bytes(self.counter);
-        if frame[..12] != expected {
+        let (nonce, sealed) = frame.split_at_mut(12);
+        if *nonce != expected {
             return Err("unexpected frame counter".into());
         }
-        let plaintext = self
-            .cipher
-            .decrypt(Nonce::from_slice(&expected), &frame[12..])
+        let (plaintext, tag) = sealed.split_at_mut(sealed.len() - TAG_LEN);
+        self.cipher
+            .decrypt_in_place_detached(Nonce::from_slice(&expected), b"", plaintext, Tag::from_slice(tag))
             .map_err(|_| "frame authentication failed".to_string())?;
+        let end = 12 + plaintext.len();
         self.counter = self
             .counter
             .checked_add(1)
             .ok_or_else(|| "nonce counter exhausted".to_string())?;
-        Ok(plaintext)
+        frame.truncate(end);
+        frame.drain(..12);
+        Ok(frame)
     }
 
-    pub fn open_json(&mut self, frame: &[u8]) -> Result<serde_json::Value, String> {
+    pub fn open_json(&mut self, frame: Vec<u8>) -> Result<serde_json::Value, String> {
         let raw = self.open(frame)?;
         serde_json::from_slice(&raw).map_err(|e| format!("frame is not valid JSON: {e}"))
     }
@@ -337,11 +341,11 @@ mod tests {
             let up = serde_json::json!({"type":"req","id":i,"cmd":"repo_status","args":{}});
             let frame = client.sealer.seal_json(&up).unwrap();
             assert_eq!(frame[..8], i.to_le_bytes());
-            assert_eq!(server.opener.open_json(&frame).unwrap(), up);
+            assert_eq!(server.opener.open_json(frame).unwrap(), up);
 
             let down = serde_json::json!({"type":"res","id":i,"ok":true,"data":{"branch":"main"}});
             let frame = server.sealer.seal_json(&down).unwrap();
-            assert_eq!(client.opener.open_json(&frame).unwrap(), down);
+            assert_eq!(client.opener.open_json(frame).unwrap(), down);
         }
     }
 
@@ -359,8 +363,8 @@ mod tests {
         let mut frame = client.sealer.seal(b"{\"type\":\"ping\",\"t\":1}").unwrap();
         let last = frame.len() - 1;
         frame[last] ^= 0x01;
-        assert!(server.opener.open(&frame).is_err());
-        assert!(server.opener.open(&[0u8; 4]).is_err());
+        assert!(server.opener.open(frame).is_err());
+        assert!(server.opener.open(vec![0u8; 4]).is_err());
     }
 
     #[test]
@@ -370,11 +374,11 @@ mod tests {
         let second = client.sealer.seal(b"{\"t\":1}").unwrap();
         let third = client.sealer.seal(b"{\"t\":2}").unwrap();
 
-        assert!(server.opener.open(&first).is_ok());
-        assert!(server.opener.open(&first).is_err());
-        assert!(server.opener.open(&third).is_err());
-        assert!(server.opener.open(&second).is_ok());
-        assert!(server.opener.open(&third).is_ok());
+        assert!(server.opener.open(first.clone()).is_ok());
+        assert!(server.opener.open(first).is_err());
+        assert!(server.opener.open(third.clone()).is_err());
+        assert!(server.opener.open(second).is_ok());
+        assert!(server.opener.open(third).is_ok());
     }
 
     #[test]

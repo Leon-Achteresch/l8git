@@ -157,13 +157,16 @@ pub(super) async fn bb_commits(
     Ok(out)
 }
 
-fn diff_header_path(line: &str) -> &str {
-    line.trim_end()
-        .trim_start_matches("diff --git ")
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or("")
-        .trim_start_matches("b/")
+fn quoted_new_path(names: &str) -> Option<String> {
+    let at = names.find(" \"b/")?;
+    crate::git::unquote_path(&names[at + 1..])?.strip_prefix("b/").map(str::to_owned)
+}
+
+fn diff_header_path(line: &str) -> String {
+    let names = line.trim_end().trim_start_matches("diff --git ");
+    quoted_new_path(names).unwrap_or_else(|| {
+        names.split_whitespace().nth(1).unwrap_or("").trim_start_matches("b/").to_owned()
+    })
 }
 
 fn starts_file_diff(section: &str, target_path: &str) -> bool {
@@ -171,6 +174,9 @@ fn starts_file_diff(section: &str, target_path: &str) -> bool {
     let Some(names) = lines.next().and_then(|line| line.strip_prefix("diff --git ")) else {
         return false;
     };
+    if names.ends_with('"') {
+        return quoted_new_path(names).as_deref() == Some(target_path);
+    }
     let Some(old) = names.strip_suffix(target_path).and_then(|rest| rest.strip_suffix(" b/")) else {
         return false;
     };
@@ -203,7 +209,7 @@ pub fn split_unified_diff_by_file(diff_text: &str) -> Vec<(String, String)> {
             if let Some(entry) = current.take() {
                 out.push(entry);
             }
-            current = Some((diff_header_path(line).to_string(), line.to_string()));
+            current = Some((diff_header_path(line), line.to_string()));
         } else if let Some(entry) = current.as_mut() {
             entry.1.push_str(line);
         }
@@ -533,6 +539,36 @@ mod tests {
         for (path, expected) in [("Plan b/notes.txt", Some(plan)), ("notes.txt", Some(notes)), ("new name.txt", Some(moved)), ("name.txt", None), ("old.txt", None)] {
             assert_eq!(file_diff(&diff, path), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn file_diff_finds_the_names_git_writes_in_quotes() {
+        let names = ["we\"ird.txt", "back\\slash.txt", "tab\there.txt", "ä ö.txt", "a \"b/c.txt", "plain.txt"];
+        let headers = [
+            r#""a/we\"ird.txt" "b/we\"ird.txt""#,
+            r#""a/back\\slash.txt" "b/back\\slash.txt""#,
+            r#""a/tab\there.txt" "b/tab\there.txt""#,
+            r#""a/\303\244 \303\266.txt" "b/\303\244 \303\266.txt""#,
+            r#""a/a \"b/c.txt" "b/a \"b/c.txt""#,
+            "a/plain.txt b/plain.txt",
+        ];
+        let sections = headers.iter().enumerate().map(|(n, names)| format!("diff --git {names}\n@@ -1 +1 @@\n-{n}\n+x\n")).collect::<Vec<_>>();
+        let diff = sections.concat();
+        for (name, section) in names.iter().zip(&sections) {
+            assert_eq!(file_diff(&diff, name), Some(section.as_str()), "{name}");
+        }
+        assert_eq!(split_unified_diff_by_file(&diff).iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), names);
+        for missing in ["ird.txt", "we\\\"ird.txt", "c.txt", "b/c.txt", "\"b/we\\\"ird.txt\"", ""] {
+            assert_eq!(file_diff(&diff, missing), None, "{missing}");
+        }
+
+        let to_quoted = "diff --git a/plain.txt \"b/we\\\"ird.txt\"\nsimilarity index 90%\nrename from plain.txt\nrename to \"we\\\"ird.txt\"\n@@ -1 +1 @@\n-a\n+b\n";
+        let to_plain = "diff --git \"a/we\\\"ird.txt\" b/plain.txt\nsimilarity index 90%\nrename from \"we\\\"ird.txt\"\nrename to plain.txt\n@@ -1 +1 @@\n-a\n+b\n";
+        assert_eq!(file_diff(to_quoted, "we\"ird.txt"), Some(to_quoted));
+        assert_eq!(file_diff(to_quoted, "plain.txt"), None);
+        assert_eq!(file_diff(to_plain, "plain.txt"), Some(to_plain));
+        assert_eq!(file_diff(to_plain, "we\"ird.txt"), None);
+        assert_eq!(file_diff("diff --git \"a/x\\q\" \"b/x\\q\"\n@@ -1 +1 @@\n", "x\\q"), None);
     }
 
     #[tokio::test]
