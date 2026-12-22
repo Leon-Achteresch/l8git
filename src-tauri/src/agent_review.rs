@@ -1007,8 +1007,8 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(
-            result.as_str(),
-            Some(resolve_git_commit(&repo.worktree, "HEAD").unwrap().as_str())
+            serde_json::from_str::<String>(result.get()).unwrap(),
+            resolve_git_commit(&repo.worktree, "HEAD").unwrap()
         );
         assert_eq!(
             git(&repo.worktree, &["show", "HEAD:f.txt"]),

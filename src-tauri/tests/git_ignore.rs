@@ -320,6 +320,7 @@ async fn ipc_dispatch_preserves_the_contract_and_rejects_missing_or_unsafe_argum
     let result = dispatch::dispatch("git_check_ignore", args, &ctx)
         .await
         .unwrap();
+    let result: serde_json::Value = serde_json::from_str(result.get()).unwrap();
     assert_eq!(
         result,
         json!({ "file": " name 日本語.log", "ignored": true, "rule": { "source": ".gitignore", "line": 1, "pattern": "*.log" } })

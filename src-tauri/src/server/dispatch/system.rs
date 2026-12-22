@@ -2,7 +2,7 @@ pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Option<Result<Box<serde_json::value::RawValue>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
@@ -102,17 +102,21 @@ pub async fn dispatch(
 
 #[cfg(test)]
 mod tests {
-    use super::dispatch;
     use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
     use serde_json::{json, Value};
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
-    fn ctx(cmd: &str) -> (DispatchCtx, mpsc::Receiver<Value>) {
+    fn ctx(cmd: &str) -> (DispatchCtx, mpsc::Receiver<axum::body::Bytes>) {
         let state = ServerState::new("host".into(), [3u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(crate::server::state::OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
         (DispatchCtx::new(state, conn, 9, cmd), rx)
+    }
+
+    async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Option<Result<Value, String>> {
+        let reply = super::dispatch(cmd, args, ctx).await?;
+        Some(reply.map(|raw| serde_json::from_str(raw.get()).unwrap()))
     }
 
     #[tokio::test]

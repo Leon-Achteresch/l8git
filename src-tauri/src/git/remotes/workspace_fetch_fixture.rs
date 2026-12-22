@@ -429,15 +429,17 @@ pub(super) mod test_repos;
 mod tests {
     use super::test_repos::TestRepo;
     use super::*;
-    use crate::server::{
-        dispatch::dispatch,
-        state::{ConnectionHandle, DispatchCtx, ServerState},
-    };
+    use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
     use serde_json::{json, Value};
 
     const COMMAND: &str = "__test_workspace_fetch";
     const WORKSPACE: &str = "fixture-workspace";
     const FETCH_REFSPEC: &str = "+refs/heads/*:refs/remotes/origin/*";
+
+    async fn dispatch(cmd: &str, args: Value, ctx: &DispatchCtx) -> Result<Value, String> {
+        let raw = crate::server::dispatch::dispatch(cmd, args, ctx).await?;
+        serde_json::from_str(raw.get()).map_err(|error| error.to_string())
+    }
 
     struct Fixture {
         ctx: DispatchCtx,

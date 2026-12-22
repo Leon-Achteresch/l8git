@@ -1,15 +1,12 @@
 use std::future::Future;
 
-use serde_json::Value;
 use tokio::sync::oneshot;
 
 pub const CANCELED: &str = "__REMOTE_CANCELED__";
 
-pub type Outcome = Result<Value, String>;
-
-pub fn run<F>(future: F, canceled: oneshot::Receiver<()>) -> Outcome
+pub fn run<T, F>(future: F, canceled: oneshot::Receiver<()>) -> Result<T, String>
 where
-    F: Future<Output = Outcome>,
+    F: Future<Output = Result<T, String>>,
 {
     let handle = match tokio::runtime::Handle::try_current() {
         Ok(handle) => handle,
