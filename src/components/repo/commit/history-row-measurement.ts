@@ -40,6 +40,7 @@ export function createHistoryRowObserver(
   environment: ObserverEnvironment = browserObservation,
 ) {
   const owners = new Map<HTMLElement, RowOwner>();
+  const knownHeights = new Map<HTMLElement, number>();
   const pending = new Map<HTMLElement, { owner: RowOwner; height: number }>();
   let observer: ReturnType<ObserverEnvironment["createObserver"]> | null = null;
   let observationEpoch = 0;
@@ -67,6 +68,7 @@ export function createHistoryRowObserver(
         const height = Math.round(
           entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height,
         );
+        knownHeights.set(element, height);
         pending.set(element, { owner, height });
       }
       if (pending.size > 0 && frame === null)
@@ -81,18 +83,37 @@ export function createHistoryRowObserver(
         if (element.isConnected) getObserver().observe(element);
       }
     },
-    bind(element: HTMLElement, index: number, key: HistoryRowKey) {
+    bind(
+      element: HTMLElement,
+      index: number,
+      key: HistoryRowKey,
+      expectedHeight?: number,
+    ) {
       const previous = owners.get(element);
       if (previous?.index === index && previous.key === key) return;
-      // Re-observe even when heights match. The new logical item still needs
-      // its own natural measurement rather than the previous item's estimate.
-      if (previous) observer?.unobserve(element);
       pending.delete(element);
       owners.set(element, { index, key });
+      // When a pooled slot stays observed and its last delivered height already
+      // matches what the virtualizer expects for the new logical row, skip the
+      // unobserve/observe churn: if the new row wraps or expands, the existing
+      // ResizeObserver fires automatically; if it stays the same height, the
+      // virtualizer's size is already exact.
+      const known = knownHeights.get(element);
+      if (
+        previous &&
+        observer &&
+        known !== undefined &&
+        expectedHeight !== undefined &&
+        known === Math.round(expectedHeight)
+      ) {
+        return;
+      }
+      if (previous) observer?.unobserve(element);
       getObserver().observe(element);
     },
     unbind(element: HTMLElement) {
       owners.delete(element);
+      knownHeights.delete(element);
       pending.delete(element);
       observer?.unobserve(element);
     },
@@ -104,6 +125,7 @@ export function createHistoryRowObserver(
       observationEpoch++;
       // Retain live bindings for React StrictMode's effect cleanup/setup cycle.
       // Actual unmount refs remove their own bindings with unbind().
+      knownHeights.clear();
       pending.clear();
     },
   };

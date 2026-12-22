@@ -45,8 +45,11 @@ export function assignChunks(
  * only after its scrollbar mounts, so it is recognized by its attribute.
  */
 function scrollRoot(list: HTMLElement): HTMLElement | null {
+  // Fast pass: Radix ScrollArea viewports need no getComputedStyle / scrollHeight layout read.
   for (let el = list.parentElement; el; el = el.parentElement) {
     if (el.hasAttribute("data-radix-scroll-area-viewport")) return el;
+  }
+  for (let el = list.parentElement; el; el = el.parentElement) {
     // The chunks' bleed alone can overflow a parent that just grows by a few pixels.
     if (/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 16) return el;
   }
@@ -61,14 +64,7 @@ function scrollRoot(list: HTMLElement): HTMLElement | null {
  * Only chunks within a viewport of the visible area render with the list; the others render (and
  * stay) once scrolled near or once focus reaches a neighbouring chunk, so Tab still walks every row.
  */
-export function ChunkedList({
-  className,
-  rowsClassName,
-  gap,
-  rowRem,
-  as: List = "ul",
-  children,
-}: {
+type ChunkedListBaseProps = {
   className: string;
   /** Row spacing inside a chunk (e.g. `space-y-0.5`). */
   rowsClassName: string;
@@ -77,16 +73,66 @@ export function ChunkedList({
   rowRem: number;
   /** `div` for rows that are not list items. */
   as?: "ul" | "div";
-  children: ReactNode;
-}) {
+};
+
+export type ChunkedListProps<T = never> =
+  | (ChunkedListBaseProps & {
+      children: ReactNode;
+      items?: undefined;
+      getKey?: undefined;
+      renderItem?: undefined;
+    })
+  | (ChunkedListBaseProps & {
+      items: readonly T[];
+      getKey: (item: T, index: number) => Key;
+      renderItem: (item: T, index: number) => ReactNode;
+      children?: undefined;
+    });
+
+export function ChunkedList<T = never>({
+  className,
+  rowsClassName,
+  gap,
+  rowRem,
+  as: List = "ul",
+  children,
+  items,
+  getKey,
+  renderItem,
+}: ChunkedListProps<T>) {
   const Chunk = List === "ul" ? "li" : "div";
   const membership = useRef<ReadonlyMap<Key, number>>(new Map());
   const nextId = useRef(0);
   // Always chunked, even for a few rows: switching structure at a threshold would remount every row.
-  const rows = Children.toArray(children);
-  const byKey = new Map(rows.map((row, i) => [isValidElement(row) && row.key != null ? row.key : i, row]));
+  // When `items` + `renderItem` are provided, off-screen chunks never even construct React elements.
+  let keys: Key[];
+  let renderByKey: (key: Key) => ReactNode;
+  if (items && getKey && renderItem) {
+    keys = new Array<Key>(items.length);
+    const itemByKey = new Map<Key, { item: T; index: number }>();
+    for (let i = 0; i < items.length; i++) {
+      const k = getKey(items[i], i);
+      keys[i] = k;
+      itemByKey.set(k, { item: items[i], index: i });
+    }
+    renderByKey = (key) => {
+      const entry = itemByKey.get(key);
+      return entry ? renderItem(entry.item, entry.index) : null;
+    };
+  } else {
+    const rows = Children.toArray(children);
+    const byKey = new Map<Key, ReactNode>();
+    keys = new Array<Key>(rows.length);
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const k = isValidElement(row) && row.key != null ? row.key : i;
+      keys[i] = k;
+      byKey.set(k, row);
+    }
+    renderByKey = (key) => byKey.get(key);
+  }
   // A discarded render only burns ids; membership is committed with the DOM.
-  const { chunks, membership: next } = assignChunks([...byKey.keys()], membership.current, () => nextId.current++);
+  const { chunks, membership: next } = assignChunks(keys, membership.current, () => nextId.current++);
   useLayoutEffect(() => {
     membership.current = next;
   });
@@ -110,8 +156,13 @@ export function ChunkedList({
       if (full) observer.current?.io.disconnect();
       return;
     }
-    const root = scrollRoot(list);
-    if (observer.current?.root !== root) {
+    // Reuse the existing observer root on incremental chunk reveals instead of
+    // re-walking ancestors (and triggering getComputedStyle/scrollHeight) on every scroll frame.
+    const root =
+      !full && observer.current && (!observer.current.root || observer.current.root.isConnected)
+        ? observer.current.root
+        : scrollRoot(list);
+    if (!observer.current || observer.current.root !== root) {
       observer.current?.io.disconnect();
       const io = new IntersectionObserver(
         (entries) => {
@@ -209,7 +260,7 @@ export function ChunkedList({
         >
           {isRendered(chunk.id) && (
             <List role="none" className={rowsClassName} style={{ pointerEvents: "auto" }}>
-              {chunk.keys.map((key) => byKey.get(key))}
+              {chunk.keys.map((key) => renderByKey(key))}
             </List>
           )}
         </Chunk>

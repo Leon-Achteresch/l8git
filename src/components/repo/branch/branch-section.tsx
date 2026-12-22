@@ -11,7 +11,7 @@ import { laneColor } from "@/lib/graph";
 import type { Branch } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { Plus } from "lucide-react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ChunkedList } from "@/components/ui/chunked-list";
 import { BranchRow } from "./branch-row";
@@ -56,6 +56,19 @@ export function BranchSection({
   );
 
   const isEmpty = grouping.flat.length === 0 && grouping.groups.length === 0;
+  const branchKey = useCallback((b: Branch) => b.name, []);
+  const renderBranch = useCallback(
+    (b: Branch) => (
+      <BranchRow
+        key={b.name}
+        path={path}
+        branch={b}
+        laneColor={laneColor(b.name)}
+        onDelete={onDelete}
+      />
+    ),
+    [path, onDelete],
+  );
 
   return (
     <section className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden">
@@ -103,17 +116,15 @@ export function BranchSection({
       ) : (
         <>
           {grouping.flat.length > 0 && (
-            <ChunkedList className="mb-0.5 min-w-0" rowsClassName="space-y-0.5" gap="0.125rem" rowRem={BRANCH_ROW_REM}>
-              {grouping.flat.map((b) => (
-                <BranchRow
-                  key={b.name}
-                  path={path}
-                  branch={b}
-                  laneColor={laneColor(b.name)}
-                  onDelete={onDelete}
-                />
-              ))}
-            </ChunkedList>
+            <ChunkedList
+              className="mb-0.5 min-w-0"
+              rowsClassName="space-y-0.5"
+              gap="0.125rem"
+              rowRem={BRANCH_ROW_REM}
+              items={grouping.flat}
+              getKey={branchKey}
+              renderItem={renderBranch}
+            />
           )}
 
           {grouping.groups.length > 0 && (
@@ -136,17 +147,15 @@ export function BranchSection({
                     </span>
                   </AccordionTrigger>
                   <AccordionContent className="pb-0 pt-0 [&>div]:pb-1 [&>div]:pt-0.5">
-                    <ChunkedList className="min-w-0 pl-1" rowsClassName="space-y-0.5" gap="0.125rem" rowRem={BRANCH_ROW_REM}>
-                      {g.branches.map((b) => (
-                        <BranchRow
-                          key={b.name}
-                          path={path}
-                          branch={b}
-                          laneColor={laneColor(b.name)}
-                          onDelete={onDelete}
-                        />
-                      ))}
-                    </ChunkedList>
+                    <ChunkedList
+                      className="min-w-0 pl-1"
+                      rowsClassName="space-y-0.5"
+                      gap="0.125rem"
+                      rowRem={BRANCH_ROW_REM}
+                      items={g.branches}
+                      getKey={branchKey}
+                      renderItem={renderBranch}
+                    />
                   </AccordionContent>
                 </AccordionItem>
               ))}

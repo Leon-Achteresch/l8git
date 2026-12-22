@@ -183,6 +183,58 @@ describe("pooled history row observations", () => {
     ]);
   });
 
+  it("skips unobserve/observe when a recycled slot already matches expectedHeight, and still catches growth", () => {
+    let observeCalls = 0;
+    let unobserveCalls = 0;
+    const callbacks: ((entries: readonly ResizeObserverEntry[]) => void)[] = [];
+    const frames = new Map<number, () => void>();
+    const measured: { index: number; height: number; key: string | number | bigint }[] = [];
+    let frameId = 0;
+    const observer = createHistoryRowObserver(
+      (index, height, key) => measured.push({ index, height, key }),
+      {
+        createObserver: (cb) => {
+          callbacks.push(cb);
+          return {
+            observe: () => { observeCalls++; },
+            unobserve: () => { unobserveCalls++; },
+            disconnect: () => {},
+          };
+        },
+        requestFrame: (cb) => { frames.set(++frameId, cb); return frameId; },
+        cancelFrame: (id) => { frames.delete(id); },
+      },
+    );
+    const deliver = (target: HTMLElement, height: number) => {
+      callbacks[callbacks.length - 1]!([{ target, contentRect: { height }, borderBoxSize: [{ blockSize: height }] } as unknown as ResizeObserverEntry]);
+    };
+    const flush = () => {
+      const queued = [...frames.values()];
+      frames.clear();
+      queued.forEach((cb) => cb());
+    };
+    const element = row();
+    observer.bind(element, 0, "commit-0", 30);
+    expect(observeCalls).toBe(1);
+    deliver(element, 30);
+    flush();
+
+    // Recycling to another 30px-estimated row skips unobserve/observe.
+    observer.bind(element, 1, "commit-1", 30);
+    expect(observeCalls).toBe(1);
+    expect(unobserveCalls).toBe(0);
+
+    // If commit-1 actually wraps to 52px, the still-active observer delivers it.
+    deliver(element, 52);
+    flush();
+    expect(measured[measured.length - 1]).toEqual({ index: 1, height: 52, key: "commit-1" });
+
+    // Now known height is 52, recycling to a 30px-estimated row MUST re-observe.
+    observer.bind(element, 2, "commit-2", 30);
+    expect(unobserveCalls).toBe(1);
+    expect(observeCalls).toBe(2);
+  });
+
   it("scales rem geometry while keeping the fixed margins at 150 percent", () => {
     expect(estimateHistoryRowHeight(1)).toBe(30);
     expect(estimateHistoryRowHeight(1.5)).toBe(44);

@@ -20,6 +20,32 @@ import { useRowT } from "@/lib/i18n";
 import { StatusIcon } from "./commit-panel-status-icon";
 import { previousPathForRow, type ChangeRow } from "./commit-panel-types";
 
+// Cache interpolated label templates per translator identity so pooled file rows
+// avoid re-running i18next's interpolation parser on every scroll frame.
+const toggleLabelPartsCache = new WeakMap<
+  ReturnType<typeof useRowT>,
+  { stage: [string, string]; unstage: [string, string] }
+>();
+
+function formatToggleLabel(t: ReturnType<typeof useRowT>, checked: boolean, path: string): string {
+  let parts = toggleLabelPartsCache.get(t);
+  if (!parts) {
+    const split = (key: string): [string, string] => {
+      const marker = "\u0000";
+      const raw = t(key, { path: marker });
+      const idx = raw.indexOf(marker);
+      return idx === -1 ? [raw, ""] : [raw.slice(0, idx), raw.slice(idx + 1)];
+    };
+    parts = {
+      stage: split("commitActions.stageFile"),
+      unstage: split("commitActions.unstageFile"),
+    };
+    toggleLabelPartsCache.set(t, parts);
+  }
+  const [prefix, suffix] = checked ? parts.unstage : parts.stage;
+  return suffix ? `${prefix}${path}${suffix}` : `${prefix}${path}`;
+}
+
 function FileRowInner({
   row,
   selected,
@@ -39,7 +65,7 @@ function FileRowInner({
   const rowRef = useRef<HTMLDivElement>(null);
   useSkipTransitionOnRecycle(rowRef, row.id);
   const checked = row.sector === "staged";
-  const toggleLabel = t(checked ? "commitActions.unstageFile" : "commitActions.stageFile", { path: row.path });
+  const toggleLabel = formatToggleLabel(t, checked, row.path);
   const separator = row.path.lastIndexOf("/");
   const fileName = row.path.slice(separator + 1);
   const previousPath = previousPathForRow(row);

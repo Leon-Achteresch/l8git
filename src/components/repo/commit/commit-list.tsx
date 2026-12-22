@@ -340,7 +340,10 @@ export function CommitList({
     [flatItems, rows],
   );
 
-  const scrollContext = JSON.stringify([viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale]);
+  const scrollContext = useMemo(
+    () => JSON.stringify([viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale]),
+    [viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale],
+  );
   const virtualizer = useVirtualizer({
     count: flatItems.length,
     initialOffset: () => readRepoScroll(path, "historyScroll", scrollContext),
@@ -710,6 +713,7 @@ export function CommitList({
             onPointerCancelCapture={() => {
               contextPointerIntentRef.current = null;
             }}
+            className="@container"
             style={{
               height: virtualizer.getTotalSize(),
               position: "relative",

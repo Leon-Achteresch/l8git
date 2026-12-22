@@ -12,19 +12,14 @@ export function StaggerCard({
 }) {
   return (
     <m.div
-      initial={{ opacity: 0, y: 22, rotateX: -14, filter: "blur(10px)" }}
-      animate={{ opacity: 1, y: 0, rotateX: 0, filter: "blur(0px)" }}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
       transition={{
         type: "spring",
-        stiffness: 240,
-        damping: 26,
-        mass: 0.9,
-        delay: 0.05 + index * 0.07,
-      }}
-      style={{
-        transformPerspective: 900,
-        transformOrigin: "top center",
-        willChange: "transform, opacity, filter",
+        stiffness: 300,
+        damping: 28,
+        mass: 0.75,
+        delay: Math.min(index, 6) * 0.04,
       }}
       className={className}
     >

@@ -1,15 +1,26 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useDeferredValue, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useDeferredValue, useState, type CSSProperties } from "react";
 
 import { useHubNav, type HubView } from "@/components/hub/hub-bits";
-import { HubConnectDialog } from "@/components/hub/hub-connect-dialog";
-import { HubRepoPage } from "@/components/hub/hub-repo";
 import { HubSidebar } from "@/components/hub/hub-sidebar";
 import { HomeView, HubWelcome, InboxView, PullsView, ReposView } from "@/components/hub/hub-views";
-import { IssueDetailSheet } from "@/components/repo/github/issue-detail-sheet";
-import { PullRequestInspectDetail } from "@/components/repo/pr/pull-request-inspect-detail";
+import { deferredDialog } from "@/components/ui/deferred-dialog";
+import { PanelLoading } from "@/components/ui/panel-loading";
 import { accountKey, hubRepoPath, useActiveAccount, useHubStore } from "@/lib/hub/store";
 import { useHubQuery } from "@/lib/hub/use-hub-query";
+
+const HubConnectDialog = deferredDialog(() =>
+  import("@/components/hub/hub-connect-dialog").then((m) => m.HubConnectDialog),
+);
+const HubRepoPage = lazy(() =>
+  import("@/components/hub/hub-repo").then((m) => ({ default: m.HubRepoPage })),
+);
+const IssueDetailSheet = lazy(() =>
+  import("@/components/repo/github/issue-detail-sheet").then((m) => ({ default: m.IssueDetailSheet })),
+);
+const PullRequestInspectDetail = lazy(() =>
+  import("@/components/repo/pr/pull-request-inspect-detail").then((m) => ({ default: m.PullRequestInspectDetail })),
+);
 
 const VIEWS: HubView[] = ["home", "inbox", "prs", "reviews", "starred", "repos", "repo", "pr"];
 
@@ -43,20 +54,22 @@ function HubPage() {
           <HubSidebar account={account} view={view} repo={repo} sidebar={sidebar} onConnect={() => setConnecting(true)} />
           <main className="min-w-0 flex-1 overflow-y-auto">
             {!ready ? null : view === "pr" && repo && pr ? (
-              <PullRequestInspectDetail
-                key={`${accountKey(account)}/${repo}#${pr}`}
-                path={hubRepoPath(account, repo)}
-                number={pr}
-                onClose={() => nav("repo", repo)}
-                onMutated={refresh}
-              />
+              <Suspense fallback={<PanelLoading />}>
+                <PullRequestInspectDetail
+                  key={`${accountKey(account)}/${repo}#${pr}`}
+                  path={hubRepoPath(account, repo)}
+                  number={pr}
+                  onClose={() => nav("repo", repo)}
+                  onMutated={refresh}
+                />
+              </Suspense>
             ) : view === "repo" && repo ? (
-              <>
+              <Suspense fallback={<PanelLoading />}>
                 <HubRepoPage key={`${account.login}@${account.host}/${repo}`} account={account} fullName={repo} />
                 {issue && account.provider === "github" && (
                   <IssueDetailSheet key={`${repo}#${issue}`} account={account} fullName={repo} number={issue} onClose={() => nav("repo", repo)} onChanged={refresh} />
                 )}
-              </>
+              </Suspense>
             ) : view === "prs" || view === "reviews" ? (
               <PullsView key={view} account={account} initial={view === "reviews" ? "review" : "authored"} />
             ) : view === "starred" || view === "repos" ? (

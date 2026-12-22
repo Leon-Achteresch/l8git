@@ -55,8 +55,9 @@ const EMPTY_STRING_ARRAY: readonly string[] = [];
 const EMPTY_COAUTHORS: ReturnType<typeof parseCoAuthors> = [];
 const MAX_VISIBLE_BRANCHES = 2;
 
+// `@container` lives once on the CommitList `<ul>` instead of on every recycled row.
 const ROW_BASE_CLASS =
-  "@container relative mx-1.5 my-px flex cursor-pointer items-stretch rounded-md outline-none transition-[background-color,box-shadow] duration-150 focus-visible:outline-none";
+  "relative mx-1.5 my-px flex cursor-pointer items-stretch rounded-md outline-none transition-[background-color,box-shadow] duration-150 focus-visible:outline-none";
 
 const BISECT_CLASSES: Record<BisectRole, string> = {
   bad: "bg-git-removed/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-removed before:content-['']",

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   Archive,
@@ -265,6 +266,42 @@ const EMPTY_FLOW_ENTRIES: GitFlowEntry[] = [];
 const EMPTY_RANKED: RankedAction[] = [];
 const EMPTY_INLINE: InlineArgMatch[] = [];
 
+// Isolate cmdk's active selection state from the ~1,800-line AppCommandPalette
+// so arrow-key navigation and cmdk's post-keystroke auto-selection do not
+// re-render the entire palette tree.
+function PaletteCommandShell({
+  selectionRef,
+  setSelectionRef,
+  onKeyDown,
+  children,
+}: {
+  selectionRef: { current: string };
+  setSelectionRef: { current: ((value: string) => void) | null };
+  onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}) {
+  const [selection, setSelection] = useState(() => selectionRef.current);
+  const updateSelection = useCallback((next: string) => {
+    selectionRef.current = next;
+    setSelection((prev) => (prev === next ? prev : next));
+  }, [selectionRef]);
+  setSelectionRef.current = updateSelection;
+  useEffect(() => () => {
+    if (setSelectionRef.current === updateSelection) setSelectionRef.current = null;
+  }, [setSelectionRef, updateSelection]);
+  return (
+    <Command
+      className="flex min-h-0 flex-col"
+      shouldFilter={false}
+      value={selection}
+      onValueChange={updateSelection}
+      onKeyDown={onKeyDown}
+    >
+      {children}
+    </Command>
+  );
+}
+
 export function AppCommandPalette({ open, setOpen, request }: {
   open: boolean;
   setOpen: (open: boolean | ((previous: boolean) => boolean)) => void;
@@ -302,7 +339,12 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const recentCommands = usePaletteHistory((s) => s.recent);
   const recordCommand = usePaletteHistory((s) => s.record);
   const [flowState, setFlowState] = useState<FlowState | null>(null);
-  const [selection, setSelection] = useState("");
+  const selectionRef = useRef("");
+  const shellSetSelectionRef = useRef<((value: string) => void) | null>(null);
+  const setSelection = useCallback((next: string) => {
+    selectionRef.current = next;
+    shellSetSelectionRef.current?.(next);
+  }, []);
   const flowByIdRef = useRef(new Map<string, PaletteFlow>());
   const [remotes, setRemotes] = useState<string[]>([]);
   const mode = request?.mode ?? "search";
@@ -369,10 +411,14 @@ export function AppCommandPalette({ open, setOpen, request }: {
       const store = useRepoStore.getState();
       void Promise.allSettled([store.reloadMergeState(activePath), store.reloadRebaseState(activePath), store.reloadCherryPickState(activePath)]);
       let stale = false;
-      setRemotes([]);
+      setRemotes((prev) => (prev.length === 0 ? prev : []));
       void invoke<{ name: string }[]>("list_git_remotes", { path: activePath })
-        .then((rows) => { if (!stale) setRemotes(rows.map((row) => row.name)); })
-        .catch(() => { if (!stale) setRemotes([]); });
+        .then((rows) => {
+          if (stale) return;
+          const next = rows.map((row) => row.name);
+          setRemotes((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
+        })
+        .catch(() => { if (!stale) setRemotes((prev) => (prev.length === 0 ? prev : [])); });
       return () => { stale = true; };
     }
   }, [open, activePath, loadTools, reloadStashes]);
@@ -1075,9 +1121,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
   // When a flow is resumed while the palette was closed, flowById populates on the
   // opening render; preselect its first step option (e.g. Cancel on force-delete).
   useEffect(() => {
-    if (!open || !activeStep || selection) return;
+    if (!open || !activeStep || selectionRef.current) return;
     setSelection(firstStepValue(activeStep, stepToken, query));
-  }, [open, activeStep, stepToken, query, selection]);
+  }, [open, activeStep, stepToken, query, setSelection]);
 
   const runFlow = useCallback((flow: PaletteFlow, args: string[], alt: boolean) => {
     setOpen(false);
@@ -1344,11 +1390,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
       const isModifier = IS_MAC ? e.metaKey : e.ctrlKey;
       if (!isModifier || e.key !== "Enter") return;
       e.preventDefault();
-      if (!flowState && selection.startsWith("branch:")) {
-        performCheckout(selection.slice("branch:".length));
+      if (!flowState && selectionRef.current.startsWith("branch:")) {
+        performCheckout(selectionRef.current.slice("branch:".length));
         return;
       }
-      const target = altTarget(selection);
+      const target = altTarget(selectionRef.current);
       if (target?.start) {
         startFlow(target.flow.id);
         return;
@@ -1358,7 +1404,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
         runFlow(target.flow, target.args, true);
       }
     },
-    [altTarget, flowState, goBack, performCheckout, query, recordCommand, runFlow, selection, startFlow],
+    [altTarget, flowState, goBack, performCheckout, query, recordCommand, runFlow, startFlow],
   );
 
   useEffect(() => {
@@ -1433,11 +1479,9 @@ export function AppCommandPalette({ open, setOpen, request }: {
         description={commandsOnly || flowState ? t("palette.commandsDescription") : t("appSearch.dialogDescription")}
         className="sm:max-w-3xl"
       >
-        <Command
-          className="flex min-h-0 flex-col"
-          shouldFilter={false}
-          value={selection}
-          onValueChange={setSelection}
+        <PaletteCommandShell
+          selectionRef={selectionRef}
+          setSelectionRef={shellSetSelectionRef}
           onKeyDown={handleCommandKeyDown}
         >
           {breadcrumb && (
@@ -1678,7 +1722,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               </>
             )}
           </div>
-        </Command>
+        </PaletteCommandShell>
       </CommandDialog>
 
       {/* Each dialog enters the tree on its first open and stays, so closing
