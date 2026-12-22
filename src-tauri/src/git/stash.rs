@@ -285,18 +285,23 @@ pub async fn git_stash_show(
     spawn_git(move || {
         let repo = PathBuf::from(&path);
         let trees = stash_trees(&repo, index, expected_hash.as_deref())?;
-        let header = run_git(
-            &repo,
-            &[
-                "show",
-                "--no-color",
-                "--no-patch",
-                "--stat=200",
-                "--format=fuller",
-                &trees.commit,
-            ],
-        )?;
-        let files = stash_changed_files(&repo, &trees)?;
+        let (header, files) = std::thread::scope(|scope| {
+            let files = scope.spawn(|| stash_changed_files(&repo, &trees));
+            let header = run_git(
+                &repo,
+                &[
+                    "show",
+                    "--no-color",
+                    "--no-patch",
+                    "--stat=200",
+                    "--format=fuller",
+                    &trees.commit,
+                ],
+            );
+            (header, files.join())
+        });
+        let header = header?;
+        let files = files.map_err(|_| "stash files thread panicked")??;
         Ok(StashInspectResponse {
             header: header.trim().to_string(),
             files,
