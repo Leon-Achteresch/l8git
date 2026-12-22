@@ -22,10 +22,20 @@ import {
 } from "@/lib/unified-diff";
 import { codePieces } from "@/lib/diff-code-pieces";
 import { includeRow } from "@/lib/virtual-focus-row";
+import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
 import { diffWords, pairChangedLines, type WordDiffSegment } from "@/lib/word-diff";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Minus, Plus, Trash2 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { codeTokenClass, useAgentCodeTokens } from "@/components/agents/ui/agent-code";
 import type { AgentCodeToken } from "@/lib/agents/agent-code-types";
@@ -174,17 +184,18 @@ function diffLineNode(
   segments: WordDiffSegment[] | null,
   tokens: AgentCodeToken[] | undefined,
   lineWrap: string,
+  ref?: RefObject<HTMLDivElement | null>,
 ) {
   if (line.kind === "meta" || line.kind === "hunk") {
     return (
-      <div className={`${lineWrap} bg-muted/5 text-muted-foreground/70`}>
+      <div ref={ref} className={`${lineWrap} bg-muted/5 text-muted-foreground/70`}>
         {line.text}
       </div>
     );
   }
   if (line.kind === "ctx") {
     return (
-      <div className={`${lineWrap} text-foreground/80 transition-colors hover:bg-muted/10`}>
+      <div ref={ref} className={`${lineWrap} text-foreground/80 transition-colors hover:bg-muted/10`}>
         <CodeText text={line.text} segments={null} kind="ctx" tokens={tokens} />
       </div>
     );
@@ -192,6 +203,7 @@ function diffLineNode(
   if (line.kind === "add") {
     return (
       <div
+        ref={ref}
         className={`${lineWrap} border-l-[3px] border-git-added bg-git-added-subtle/40 text-git-added transition-colors hover:bg-git-added-subtle/60`}
       >
         <CodeText text={line.text} segments={segments} kind="add" tokens={tokens} />
@@ -200,6 +212,7 @@ function diffLineNode(
   }
   return (
     <div
+      ref={ref}
       className={`${lineWrap} border-l-[3px] border-git-removed bg-git-removed-subtle/40 text-git-removed transition-colors hover:bg-git-removed-subtle/60`}
     >
       <CodeText text={line.text} segments={segments} kind="del" tokens={tokens} />
@@ -219,7 +232,9 @@ const DiffLineRow = memo(function DiffLineRow({
   tokens: AgentCodeToken[] | undefined;
   lineNumbers?: boolean;
 }) {
-  if (!lineNumbers) return diffLineNode(line, segments, tokens, fitLine);
+  const ref = useRef<HTMLDivElement>(null);
+  useSkipTransitionOnRecycle(ref, line);
+  if (!lineNumbers) return diffLineNode(line, segments, tokens, fitLine, ref);
   return (
     <div className="flex w-max min-w-full">
       <span
@@ -229,7 +244,7 @@ const DiffLineRow = memo(function DiffLineRow({
         <span className="w-10 pr-2 text-right">{line.oldLineNo ?? ""}</span>
         <span className="w-10 pr-2 text-right">{line.newLineNo ?? ""}</span>
       </span>
-      {diffLineNode(line, segments, tokens, fillLine)}
+      {diffLineNode(line, segments, tokens, fillLine, ref)}
     </div>
   );
 });
@@ -285,16 +300,15 @@ function VirtualDiffRows({
               data-index={vi.index}
               style={{
                 position: "absolute",
-                top: 0,
+                top: vi.start,
                 left: 0,
                 right: 0,
                 height: lineHeight,
-                transform: `translateY(${vi.start}px)`,
               }}
               data-moved={movedLines?.has(vi.index) || undefined}
               className={movedLines?.has(vi.index) ? "diff-moved-line" : undefined}
             >
-              <DiffLineRow key={line.kind} line={line} segments={wordDiffAt(vi.index)} tokens={syntaxAt(vi.index)} lineNumbers={lineNumbers} />
+              <DiffLineRow line={line} segments={wordDiffAt(vi.index)} tokens={syntaxAt(vi.index)} lineNumbers={lineNumbers} />
             </div>
           );
         })}
