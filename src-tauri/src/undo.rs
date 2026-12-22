@@ -200,7 +200,7 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
         .filter(|path| !path.is_empty())
         .collect();
     let mut blocked = Vec::new();
-    let mut directories = HashSet::new();
+    let mut directories: HashSet<&str> = HashSet::new();
     for file in target_files.split('\0').filter(|path| !path.is_empty()) {
         // Git tree paths must remain within the repository when checked on disk.
         let relative = Path::new(file);
@@ -210,16 +210,11 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
         {
             return Err(coded!(UndoPathUnchecked, path = file));
         }
-        let mut prefix = PathBuf::new();
-        for component in relative.components() {
-            prefix.push(component);
-            let name = prefix
-                .to_str()
-                .ok_or_else(|| coded!(UndoNonUtf8Paths))?;
+        for name in file.match_indices('/').map(|(end, _)| &file[..end]).chain([file]) {
             if directories.contains(name) {
                 continue;
             }
-            let metadata = match std::fs::symlink_metadata(repo.join(&prefix)) {
+            let metadata = match std::fs::symlink_metadata(repo.join(name)) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
                 Err(error) => {
@@ -250,7 +245,7 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
                             .map(str::to_string),
                     );
                 } else {
-                    directories.insert(name.to_string());
+                    directories.insert(name);
                 }
                 continue;
             }
@@ -1105,7 +1100,6 @@ mod tests {
         assert!(undo_preview(repo.str_path()).await.is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn hard_reset_collisions_find_every_untracked_path_in_shared_folders() {
         let repo = TestRepo::new();
