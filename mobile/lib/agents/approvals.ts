@@ -88,17 +88,20 @@ export function collectApprovals(
   return approvals;
 }
 
+export function countRequests(input: Pick<ProviderOverviewInput, 'requestsByThread'>): number {
+  let total = 0;
+  for (const requests of Object.values(input.requestsByThread)) {
+    total += requests?.length ?? 0;
+  }
+  return total;
+}
+
 export function countSnapshotApprovals(providers: {
   [key: string]: ProviderOverviewInput | undefined;
 }): number {
   let total = 0;
   for (const input of Object.values(providers)) {
-    if (!input) {
-      continue;
-    }
-    for (const requests of Object.values(input.requestsByThread)) {
-      total += requests?.length ?? 0;
-    }
+    total += input ? countRequests(input) : 0;
   }
   return total;
 }
@@ -147,7 +150,12 @@ export function usePendingApprovals(): PendingApproval[] {
 }
 
 export function usePendingApprovalCount(): number {
-  return usePendingApprovals().length;
+  const hostId = useAgentBinding((state) => state.hostId);
+  const codex = useChatStore('codex', countRequests, 0);
+  const claude = useChatStore('claude', countRequests, 0);
+  const cursor = useChatStore('cursor', countRequests, 0);
+  const opencode = useChatStore('opencode', countRequests, 0);
+  return hostId ? codex + claude + cursor + opencode : 0;
 }
 
 export function useStaleApprovalHosts(): StaleApprovalHost[] {

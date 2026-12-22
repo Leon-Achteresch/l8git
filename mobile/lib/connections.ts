@@ -567,6 +567,10 @@ export function useHostRuntime(hostId: string | null | undefined): HostRuntime {
   );
 }
 
+export function useHostOnline(hostId: string | null | undefined): boolean {
+  return useConnections((state) => (hostId ? state.runtime[hostId]?.status === 'online' : false));
+}
+
 export function useHostMeta(hostId: string | null | undefined): HostMeta | null {
   return useConnections((state) => state.hosts.find((host) => host.hostId === hostId) ?? null);
 }

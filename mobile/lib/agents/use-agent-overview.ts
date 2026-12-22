@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { useConnections } from '~/lib/connections';
+import { useConnections, useOnlineHostIds } from '~/lib/connections';
 
 import {
   aggregateAgentOverview,
@@ -25,15 +25,15 @@ interface HostDescriptor {
 
 function useHostDescriptors(): HostDescriptor[] {
   const hosts = useConnections((state) => state.hosts);
-  const runtime = useConnections((state) => state.runtime);
+  const onlineHostIds = useOnlineHostIds();
   return React.useMemo(
     () =>
       hosts.map((host) => ({
         hostId: host.hostId,
         hostName: host.name,
-        online: runtime[host.hostId]?.status === 'online',
+        online: onlineHostIds.includes(host.hostId),
       })),
-    [hosts, runtime]
+    [hosts, onlineHostIds]
   );
 }
 
