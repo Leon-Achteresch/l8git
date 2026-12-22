@@ -228,6 +228,12 @@ pub(crate) fn run_git_merged_output(repo: &PathBuf, args: &[&str]) -> Result<Str
     run_git_merged_output_at(Some(repo), args, None, ())
 }
 
+pub(crate) fn release_repo_caches(repo: &str) {
+    status::release_status_cache(repo);
+    history::release_history_cache(repo);
+    search::release_search_cache(repo);
+}
+
 async fn spawn_git<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(f)
         .await
@@ -278,16 +284,32 @@ pub(crate) fn resolve_git_commit_with(command: std::process::Command, repo: &Pat
     .map(|hash| hash.trim().to_string())
 }
 
+fn plain_git_dir(repo: &Path) -> Option<PathBuf> {
+    let directory = repo.join(".git");
+    let is_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    (std::env::var_os("GIT_DIR").is_none()
+        && is_dir(&directory)
+        && is_dir(&directory.join("objects"))
+        && is_dir(&directory.join("refs"))
+        && directory.join("HEAD").is_file())
+    .then_some(directory)
+}
+
 pub(crate) fn repo_mutation_mutex(
     repo: &PathBuf,
 ) -> Result<std::sync::Arc<std::sync::Mutex<()>>, String> {
     static LOCKS: std::sync::OnceLock<
         std::sync::Mutex<HashMap<PathBuf, std::sync::Weak<std::sync::Mutex<()>>>>,
     > = std::sync::OnceLock::new();
-    let directory = run_git(repo, &["rev-parse", "--absolute-git-dir"])?;
-    let key = PathBuf::from(directory.strip_suffix('\n').unwrap_or(&directory))
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let key = match plain_git_dir(repo) {
+        Some(directory) => directory,
+        None => {
+            let directory = run_git(repo, &["rev-parse", "--absolute-git-dir"])?;
+            PathBuf::from(directory.strip_suffix('\n').unwrap_or(&directory))
+        }
+    }
+    .canonicalize()
+    .map_err(|e| e.to_string())?;
     let mut locks = LOCKS
         .get_or_init(Default::default)
         .lock()

@@ -2590,3 +2590,31 @@ async fn activity_buckets_are_cached_until_head_moves() {
     assert_eq!(summary["leaders"], contributors);
     assert_eq!(summary["other_commits"], 0);
 }
+
+#[tokio::test]
+async fn status_leaves_a_stat_dirty_index_alone_and_counts_only_real_changes() {
+    let repo = TestRepo::new("status-index");
+    repo.write("same.txt", "same\n");
+    repo.write("dir/odd [1] !.txt", "one\n");
+    repo.write("dir/odd 1 x.txt", "one\n");
+    repo.commit_all("base");
+    repo.write("dir/odd [1] !.txt", "one\ntwo\nthree\n");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(repo.path.join("same.txt"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let index = repo.path.join(".git/index");
+    let before = (std::fs::read(&index).unwrap(), std::fs::metadata(&index).unwrap().modified().unwrap());
+    for path in [repo.s(), repo.path.join("dir").to_string_lossy().into_owned()] {
+        let status = json(&git::repo_full_status(path).await.unwrap());
+        let entries = status["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["path"], "dir/odd [1] !.txt");
+        assert_eq!(entries[0]["additions_unstaged"], 2);
+    }
+    let after = (std::fs::read(&index).unwrap(), std::fs::metadata(&index).unwrap().modified().unwrap());
+    assert!(before == after, "status must not rewrite the index");
+}

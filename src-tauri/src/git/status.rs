@@ -191,37 +191,65 @@ fn sniff_cache() -> &'static std::sync::Mutex<HashMap<PathBuf, SniffCache>> {
     CACHE.get_or_init(Default::default)
 }
 
+pub(super) fn release_status_cache(repo: &str) {
+    if let Ok(mut cache) = sniff_cache().lock() {
+        cache.remove(Path::new(repo));
+    }
+}
+
+fn numstat(repo: &PathBuf, args: &[&str]) -> HashMap<String, NumStat> {
+    run_git(repo, args)
+        .map(|out| parse_numstat(&out))
+        .unwrap_or_default()
+}
+
+const NUMSTAT_PATHSPEC_BYTES: usize = 12 * 1024;
+
+fn unstaged_numstat(repo: &PathBuf, paths: &[String]) -> HashMap<String, NumStat> {
+    if paths.is_empty() {
+        return HashMap::new();
+    }
+    let pathspecs: Vec<String> = if paths.iter().map(String::len).sum::<usize>() <= NUMSTAT_PATHSPEC_BYTES
+        && !paths.iter().any(|path| path.contains(char::REPLACEMENT_CHARACTER))
+    {
+        paths.iter().map(|path| format!(":(top,literal){path}")).collect()
+    } else {
+        Vec::new()
+    };
+    let mut args = vec!["-c", "diff.autoRefreshIndex=false", "diff", "--numstat", "-z", "--"];
+    args.extend(pathspecs.iter().map(String::as_str));
+    numstat(repo, &args)
+}
+
 fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<FullStatus, String> {
     let mut args = STATUS_PATH_ARGS.to_vec();
     if include_upstream {
         args.extend(["--branch", "--ahead-behind"]);
     }
-    let numstat = |args: &[&str]| {
-        run_git(repo, args)
-            .map(|s| parse_numstat(&s))
-            .unwrap_or_default()
-    };
-    let (out, staged_numstat, unstaged_numstat) = std::thread::scope(|scope| {
-        let unstaged = scope.spawn(|| numstat(&["diff", "--numstat", "-z"]));
-        let status = run_git(repo, &args)?;
-        let mut records = status.split_terminator('\0').peekable();
-        if include_upstream {
-            records.next_if(|record| record.starts_with("## "));
+    let out = run_git(repo, &args)?;
+    let mut any_staged = false;
+    let mut unstaged_paths = Vec::new();
+    let mut records = out.split_terminator('\0').peekable();
+    if include_upstream {
+        records.next_if(|record| record.starts_with("## "));
+    }
+    for entry in status_paths(records).filter(|entry| !entry.untracked) {
+        any_staged |= entry.index_status != " ";
+        if entry.worktree_status != " " {
+            unstaged_paths.push(entry.path);
+            unstaged_paths.extend(entry.previous_path);
         }
-        let any_staged = status_paths(records)
-            .any(|entry| !entry.untracked && entry.index_status != " " && entry.index_status != "?");
-        let staged = if any_staged {
-            numstat(&["diff", "--cached", "--numstat", "-z"])
-        } else {
-            HashMap::new()
-        };
-        Ok::<_, String>((
-            status,
-            staged,
-            unstaged
-                .join()
-                .map_err(|_| "unstaged diff thread panicked")?,
-        ))
+    }
+    let (staged_numstat, unstaged_numstat) = std::thread::scope(|scope| {
+        let staged = any_staged.then(|| {
+            scope.spawn(|| numstat(repo, &["diff", "--cached", "--numstat", "-z"]))
+        });
+        let unstaged = unstaged_numstat(repo, &unstaged_paths);
+        let staged = staged
+            .map(|staged| staged.join().map_err(|_| "staged diff thread panicked"))
+            .transpose()?
+            .unwrap_or_default();
+        Ok::<_, String>((staged, unstaged))
     })?;
 
     let previous = sniff_cache().lock().ok().and_then(|mut cache| cache.remove(repo)).unwrap_or_default();

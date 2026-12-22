@@ -38,7 +38,7 @@ fn discard_files_impl(
         }
         // Check the entire reviewed batch before the first destructive action.
         for (file, expected) in files.iter().zip(expected) {
-            if file_snapshot::fingerprint(repo, file)? != *expected {
+            if file_snapshot::guarded_fingerprint(&guard, repo, file)? != *expected {
                 return Err(format!("__FILE_CHANGED__|{file}"));
             }
         }

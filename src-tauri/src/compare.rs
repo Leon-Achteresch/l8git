@@ -84,8 +84,13 @@ fn resolve_compare_commit(repo: &PathBuf, revision: &str) -> Result<String, Stri
 
 fn comparison_refs(repo: &PathBuf, base: &str, head: &str, mode: &str) -> Result<(String, String, Option<String>), String> {
     validate_mode(mode)?;
-    let base = resolve_compare_commit(repo, base)?;
-    let head = resolve_compare_commit(repo, head)?;
+    let (base, head) = std::thread::scope(|scope| {
+        let base = scope.spawn(|| resolve_compare_commit(repo, base));
+        let head = resolve_compare_commit(repo, head);
+        (base.join(), head)
+    });
+    let base = base.map_err(|_| "base revision thread panicked")??;
+    let head = head?;
     let merge_base = run_git(repo, &["merge-base", &base, &head]).ok().map(|hash| hash.trim().to_string()).filter(|hash| !hash.is_empty());
     if mode == "merge-base" && merge_base.is_none() {
         return Err("__COMPARE_NO_COMMON_ANCESTOR__".into());
@@ -93,27 +98,22 @@ fn comparison_refs(repo: &PathBuf, base: &str, head: &str, mode: &str) -> Result
     Ok((base, head, merge_base))
 }
 
-fn parse_names(output: &str) -> Result<Vec<CompareFile>, String> {
-    let mut fields = output.split('\0').peekable();
+fn parse_changes(output: &str) -> Result<Vec<CompareFile>, String> {
+    let mut fields = output.split_terminator('\0').peekable();
     let mut files = Vec::new();
-    while let Some(status) = fields.next() {
-        if status.is_empty() { continue; }
-        let kind = status.chars().next().ok_or("Invalid diff status")?;
+    let mut indexes = HashMap::new();
+    while let Some(record) = fields.next_if(|field| field.starts_with(':')) {
+        let kind = record.rsplit(' ').next().and_then(|status| status.chars().next()).ok_or("Invalid diff status")?;
         let first = fields.next().ok_or("Incomplete diff file record")?;
         let (previous_path, path) = if kind == 'R' || kind == 'C' {
             (Some(first.to_string()), fields.next().ok_or("Incomplete diff rename record")?)
         } else { (None, first) };
         if path.is_empty() { return Err("Empty diff file path".into()); }
+        indexes.insert(path, files.len());
         files.push(CompareFile { path: path.to_string(), previous_path, status: kind.to_string(), additions: 0, deletions: 0, binary: false });
     }
-    Ok(files)
-}
-
-fn parse_stats(output: &str) -> Result<HashMap<String, (u64, u64, bool)>, String> {
-    let mut fields = output.split('\0');
-    let mut stats = HashMap::new();
+    let mut missing = indexes.len();
     while let Some(record) = fields.next() {
-        if record.is_empty() { continue; }
         let mut parts = record.splitn(3, '\t');
         let adds = parts.next().ok_or("Missing additions")?;
         let dels = parts.next().ok_or("Missing deletions")?;
@@ -122,12 +122,17 @@ fn parse_stats(output: &str) -> Result<HashMap<String, (u64, u64, bool)>, String
             let _old = fields.next().ok_or("Missing old rename path")?;
             path = fields.next().ok_or("Missing new rename path")?;
         }
-        let binary = adds == "-" || dels == "-";
-        let additions = if binary { 0 } else { adds.parse().map_err(|_| "Invalid additions count")? };
-        let deletions = if binary { 0 } else { dels.parse().map_err(|_| "Invalid deletions count")? };
-        stats.insert(path.to_string(), (additions, deletions, binary));
+        let Some(index) = indexes.remove(path) else { continue };
+        missing -= 1;
+        let file = &mut files[index];
+        file.binary = adds == "-" || dels == "-";
+        if !file.binary {
+            file.additions = adds.parse().map_err(|_| "Invalid additions count")?;
+            file.deletions = dels.parse().map_err(|_| "Invalid deletions count")?;
+        }
     }
-    Ok(stats)
+    if missing > 0 { return Err("Incomplete comparison statistics".into()); }
+    Ok(files)
 }
 
 fn validate_file(file: &str) -> Result<(), String> {
@@ -140,22 +145,19 @@ fn validate_file(file: &str) -> Result<(), String> {
 fn summary(repo: PathBuf, base: String, head: String, mode: String) -> Result<CompareSummary, String> {
     let (base_hash, head_hash, merge_base) = comparison_refs(&repo, &base, &head, &mode)?;
     let diff_base = if mode == "merge-base" { merge_base.as_deref().unwrap() } else { &base_hash };
-    let names = run_git(&repo, &["diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--find-renames", "-l1000", diff_base, &head_hash, "--"])?;
-    let stats = run_git(&repo, &["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--find-renames", "-l1000", diff_base, &head_hash, "--"])?;
-    let stats = parse_stats(&stats)?;
-    let mut files = parse_names(&names)?;
-    for file in &mut files {
-        let (adds, dels, binary) = stats.get(&file.path).copied().ok_or("Incomplete comparison statistics")?;
-        file.additions = adds;
-        file.deletions = dels;
-        file.binary = binary;
-    }
+    let range = format!("{base_hash}...{head_hash}");
+    let (changes, counts) = std::thread::scope(|scope| {
+        let counts = scope.spawn(|| run_git(&repo, &["rev-list", "--left-right", "--count", &range, "--"]));
+        let changes = run_git(&repo, &["diff", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-z", "--find-renames", "-l1000", diff_base, &head_hash, "--"]);
+        (changes, counts.join())
+    });
+    let mut files = parse_changes(&changes?)?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let additions = files.iter().map(|file| file.additions).sum();
     let deletions = files.iter().map(|file| file.deletions).sum();
     let total_files = files.len();
     files.truncate(MAX_FILES);
-    let counts = run_git(&repo, &["rev-list", "--left-right", "--count", &format!("{base_hash}...{head_hash}"), "--"])?;
+    let counts = counts.map_err(|_| "comparison count thread panicked")??;
     let mut counts = counts.split_whitespace();
     let behind = counts.next().ok_or("Missing comparison count")?.parse().map_err(|_| "Invalid comparison count")?;
     let ahead = counts.next().ok_or("Missing comparison count")?.parse().map_err(|_| "Invalid comparison count")?;
@@ -212,4 +214,26 @@ pub async fn repo_compare_commits(path: String, base: String, head: String, mode
 #[tauri::command]
 pub async fn repo_compare_file_diff(path: String, base: String, head: String, mode: Option<String>, file: String, previous_file: Option<String>) -> Result<CompareFileDiff, String> {
     tokio::task::spawn_blocking(move || file_patch(PathBuf::from(path), base, head, mode.unwrap_or_else(|| "direct".into()), file, previous_file)).await.map_err(|error| format!("Comparison task failed: {error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_changes;
+
+    #[test]
+    fn combined_raw_and_numstat_output_keeps_unusual_names_apart() {
+        let output = ":100644 100644 a b M\0:odd\t1\n.txt\0:100644 100644 a b R090\0old name\0new name\0:000000 100644 0 b A\0pic.png\0\
+            3\t1\t:odd\t1\n.txt\x002\t0\t\0old name\0new name\0-\t-\tpic.png\0";
+        let files = parse_changes(output).unwrap();
+        let summary: Vec<_> = files.iter()
+            .map(|file| (file.path.as_str(), file.previous_path.as_deref(), file.status.as_str(), file.additions, file.deletions, file.binary))
+            .collect();
+        assert_eq!(summary, [
+            (":odd\t1\n.txt", None, "M", 3, 1, false),
+            ("new name", Some("old name"), "R", 2, 0, false),
+            ("pic.png", None, "A", 0, 0, true),
+        ]);
+        assert!(parse_changes(":100644 100644 a b M\0missing stats\0").is_err());
+        assert!(parse_changes("").unwrap().is_empty());
+    }
 }

@@ -3,8 +3,32 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[cfg(target_os = "macos")]
+fn shimmed_git() -> Option<&'static std::path::Path> {
+    use std::path::{Path, PathBuf};
+    static GIT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    GIT.get_or_init(|| {
+        let path = std::env::var_os("PATH")?;
+        let first = std::env::split_paths(&path)
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())?;
+        if first != Path::new("/usr/bin/git") {
+            return None;
+        }
+        let output = cli_command("/usr/bin/xcrun").args(["-f", "git"]).output().ok()?;
+        let git = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim_end());
+        (output.status.success() && git.is_absolute()).then_some(git)
+    })
+    .as_deref()
+    .filter(|git| git.is_file())
+}
+
 pub(crate) fn git_command() -> Command {
-    let mut cmd = cli_command("git");
+    #[cfg(target_os = "macos")]
+    let program = shimmed_git().unwrap_or_else(|| std::path::Path::new("git"));
+    #[cfg(not(target_os = "macos"))]
+    let program = "git";
+    let mut cmd = cli_command(program);
     cmd.env("LC_ALL", "C").env("LANG", "C");
     cmd
 }
@@ -44,6 +68,15 @@ pub(crate) fn apply_no_window(cmd: &mut Command) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn git_runs_without_the_xcode_launcher_and_reports_the_same_version() {
+        let version = |mut command: std::process::Command| command.arg("--version").output().unwrap().stdout;
+        let direct = super::git_command();
+        assert_ne!(direct.get_program(), "/usr/bin/git");
+        assert_eq!(version(direct), version(super::cli_command("git")));
+    }
+
     /// Ein blankes `Command::new` in den CLI-Modulen öffnet auf Windows wieder
     /// ein Konsolenfenster pro Kindprozess (die Agent-CLIs sind .cmd-Shims).
     #[test]
