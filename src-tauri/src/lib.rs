@@ -22,6 +22,7 @@ pub mod jira_mcp;
 pub mod jira_policy;
 pub mod lfs;
 mod media;
+mod ordered_writer;
 pub mod error;
 pub mod pathsafe;
 pub mod pr;
