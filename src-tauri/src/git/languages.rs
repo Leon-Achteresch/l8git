@@ -1,16 +1,25 @@
+use super::stats::{agg_cache_get, agg_cache_put, agg_head_oid, AggCache};
 use super::{run_git, spawn_git};
 use serde::Serialize;
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{LazyLock, Mutex},
+};
 
-#[derive(Serialize)]
+static STATS_CACHE: LazyLock<Mutex<AggCache<Vec<LanguageStat>>>> = LazyLock::new(Default::default);
+
+type Language = (&'static str, &'static str);
+
+#[derive(Clone, Serialize)]
 pub struct LanguageStat {
-    pub language: String,
-    pub color: String,
+    pub language: &'static str,
+    pub color: &'static str,
     pub bytes: u64,
     pub percent: f64,
 }
 
-fn ext_to_language(ext: &str) -> Option<(&'static str, &'static str)> {
+fn ext_to_language(ext: &str) -> Option<Language> {
 match ext {
         "1" => Some(("Roff", "#ecdebe")),
         "1in" => Some(("Roff", "#ecdebe")),
@@ -1247,9 +1256,9 @@ match ext {
     }
 }
 
-fn language_for_path(path: &str) -> Option<(&'static str, &'static str)> {
+fn language_extension(path: &str) -> Option<&str> {
     let name = path.rsplit('/').next()?;
-    let extension = match name {
+    Some(match name {
         "CMakeLists.txt" => "cmake",
         "Gemfile" | "Rakefile" => "rb",
         "Justfile" | "justfile" => "just",
@@ -1260,51 +1269,60 @@ fn language_for_path(path: &str) -> Option<(&'static str, &'static str)> {
                 .iter().any(|known| name.eq_ignore_ascii_case(known)) => name,
             None => return None,
         },
-    };
-    if extension.bytes().any(|b| b.is_ascii_uppercase()) {
-        ext_to_language(&extension.to_ascii_lowercase())
-    } else {
-        ext_to_language(extension)
+    })
+}
+
+fn language_stats(listing: &str) -> Vec<LanguageStat> {
+    let mut languages: HashMap<&str, Option<Language>> = HashMap::new();
+    let mut byte_map: HashMap<Language, u64> = HashMap::new();
+    let mut total_bytes: u64 = 0;
+
+    for record in listing.split_terminator('\0') {
+        let Some((metadata, path)) = record.split_once('\t') else {
+            continue;
+        };
+        let Some(size) = metadata.split_whitespace().nth(3).and_then(|v| v.parse::<u64>().ok()) else {
+            continue;
+        };
+        let Some(extension) = language_extension(path) else { continue };
+        let known = languages
+            .entry(extension)
+            .or_insert_with(|| ext_to_language(&extension.to_ascii_lowercase()));
+        let Some(language) = *known else { continue };
+        *byte_map.entry(language).or_default() += size;
+        total_bytes += size;
     }
+
+    if total_bytes == 0 {
+        return Vec::new();
+    }
+
+    let mut stats: Vec<LanguageStat> = byte_map
+        .into_iter()
+        .map(|((language, color), bytes)| LanguageStat {
+            language,
+            color,
+            bytes,
+            percent: (bytes as f64 / total_bytes as f64) * 100.0,
+        })
+        .collect();
+    stats.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.language.cmp(b.language)));
+    stats
 }
 
 #[tauri::command]
 pub async fn repo_language_stats(path: String) -> Result<Vec<LanguageStat>, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let out = run_git(&repo, &["ls-tree", "-r", "-l", "-z", "HEAD"])?;
-
-        let mut byte_map: HashMap<&'static str, (u64, &'static str)> = HashMap::new();
-        let mut total_bytes: u64 = 0;
-
-        for record in out.split_terminator('\0') {
-            let Some((metadata, path)) = record.split_once('\t') else {
-                continue;
-            };
-            let Some(size) = metadata.split_whitespace().nth(3).and_then(|v| v.parse::<u64>().ok()) else {
-                continue;
-            };
-            let Some((lang, color)) = language_for_path(path) else { continue };
-            let entry = byte_map.entry(lang).or_insert((0, color));
-            entry.0 += size;
-            total_bytes += size;
+        let head = agg_head_oid(&repo).ok();
+        if let Some(stats) = head.as_deref().and_then(|head| agg_cache_get(&STATS_CACHE, &path, head)) {
+            return Ok(stats);
         }
-
-        if total_bytes == 0 {
-            return Ok(Vec::new());
+        let listing = run_git(&repo, &["ls-tree", "-r", "-l", "-z", head.as_deref().unwrap_or("HEAD")])?;
+        let stats = language_stats(&listing);
+        if let Some(head) = head {
+            agg_cache_put(&STATS_CACHE, path, head, stats.clone());
         }
-
-        let mut stats: Vec<LanguageStat> = byte_map
-            .into_iter()
-            .map(|(language, (bytes, color))| LanguageStat {
-                language: language.to_string(),
-                color: color.to_string(),
-                bytes,
-                percent: (bytes as f64 / total_bytes as f64) * 100.0,
-            })
-            .collect();
-
-        stats.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.language.cmp(&b.language)));
         Ok(stats)
     }).await
 }

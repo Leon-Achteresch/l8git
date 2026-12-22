@@ -2601,6 +2601,19 @@ async fn language_stats_handle_quoted_names_and_nested_build_files() {
     assert_eq!(bytes("Python"), 2);
     assert_eq!(stats[0].language, "CMake");
     assert!((stats.iter().map(|s| s.percent).sum::<f64>() - 100.0).abs() < 1e-8);
+
+    let again = git::repo_language_stats(repo.s()).await.unwrap();
+    assert_eq!(json(&again), json(&stats));
+    repo.write("more.RS", "fn main() {}");
+    repo.commit_all("rust");
+    let moved = git::repo_language_stats(repo.s()).await.unwrap();
+    assert_eq!((moved[0].language, moved[0].bytes), ("Rust", 12));
+}
+
+#[tokio::test]
+async fn language_stats_report_a_repository_without_commits() {
+    let repo = TestRepo::new("languages-unborn");
+    assert!(git::repo_language_stats(repo.s()).await.is_err());
 }
 
 #[tokio::test]

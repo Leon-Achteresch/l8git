@@ -25,7 +25,7 @@ pub struct ActivityBucket {
     pub deletions: u32,
 }
 
-struct AggEntry<T> {
+pub(super) struct AggEntry<T> {
     head: String,
     recorded: Instant,
     value: T,
@@ -37,7 +37,7 @@ impl<T> AggEntry<T> {
     }
 }
 
-type AggCache<T> = HashMap<String, AggEntry<T>>;
+pub(super) type AggCache<T> = HashMap<String, AggEntry<T>>;
 
 const AGG_CACHE_MAX: usize = 8;
 // The sliding --since window changes even while HEAD stays fixed.
@@ -113,13 +113,13 @@ fn window_commits(progress: &Progress, cutoff: i64, include_merges: bool) -> Vec
     commits
 }
 
-fn agg_head_oid(repo: &PathBuf) -> Result<String, String> {
+pub(super) fn agg_head_oid(repo: &PathBuf) -> Result<String, String> {
     run_git(repo, &["rev-parse", "HEAD"])
         .or_else(|_| run_git(repo, &["log", "-1", "--no-show-signature", "--format=%H"]))
         .map(|out| out.trim().to_string())
 }
 
-fn agg_cache_get<T: Clone>(
+pub(super) fn agg_cache_get<T: Clone>(
     cache: &'static std::sync::Mutex<AggCache<T>>,
     key: &str,
     head: &str,
@@ -131,7 +131,7 @@ fn agg_cache_get<T: Clone>(
         .then(|| entry.value.clone())
 }
 
-fn agg_cache_put<T>(cache: &std::sync::Mutex<AggCache<T>>, key: String, head: String, value: T) {
+pub(super) fn agg_cache_put<T>(cache: &std::sync::Mutex<AggCache<T>>, key: String, head: String, value: T) {
     let Ok(mut map) = cache.lock() else { return };
     let now = Instant::now();
     map.retain(|_, entry| now.duration_since(entry.recorded) < AGG_CACHE_TTL);
