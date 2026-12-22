@@ -46,9 +46,12 @@ export function outputBlocks(
       key: `${start}:${index}`,
       text: lines
         .slice(index, index + OUTPUT_BLOCK_LINES)
-        .map(
-          (line) => line.replace(/\r$/, '').replace(/[\r\f\v\u0085\u2028\u2029]/g, '\uFFFD') || ' '
-        )
+        .map((line) => {
+          const trimmed = line.replace(/\r+$/, '');
+          const lastCr = trimmed.lastIndexOf('\r');
+          const visible = lastCr >= 0 ? trimmed.slice(lastCr + 1) : trimmed;
+          return visible.replace(/[\f\v\u0085\u2028\u2029]/g, '\uFFFD') || ' ';
+        })
         .join('\n'),
     });
   }

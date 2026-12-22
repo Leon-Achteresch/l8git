@@ -260,9 +260,9 @@ describe('ProtocolClient against a spec-compliant test server', () => {
     client.close();
   });
 
-  it('accepts standalone channel args built without a client instance', async () => {
+  it('accepts standalone channel args built without a client instance and releases them on dispose', async () => {
     const seen: unknown[] = [];
-    const { client } = createHarness({
+    const { client, server } = createHarness({
       hostId: HOST_ID,
       psk: PSK,
       handlers: {
@@ -273,7 +273,12 @@ describe('ProtocolClient against a spec-compliant test server', () => {
       },
     });
     await client.connect('ws://mock', pairing);
-    await client.request('git_push', { onProgress: channelArg<number>((n) => seen.push(n)) });
+    const ch = channelArg<number>((n) => seen.push(n)) as { dispose: () => void };
+    await client.request('git_push', { onProgress: ch });
+    expect(seen).toEqual([42]);
+    ch.dispose();
+    server.push({ type: 'chan', id: 1, arg: 'onProgress', payload: 99 });
+    await tick();
     expect(seen).toEqual([42]);
     client.close();
   });

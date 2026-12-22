@@ -33,8 +33,8 @@ describe('outputBlocks', () => {
     expect(after.slice(0, before.length - 1)).toEqual(before.slice(0, -1));
   });
 
-  it('keeps one visual row per line', () => {
-    const { blocks } = outputBlocks('a\r\n\n10%\r20%\u2028x', 40_000, 400);
-    expect(blocks[0].text).toBe('a\n \n10%\uFFFD20%\uFFFDx');
+  it('keeps one visual row per line and collapses carriage-return progress updates', () => {
+    const { blocks } = outputBlocks('a\r\n\n10%\r20%\r30%\u2028x', 40_000, 400);
+    expect(blocks[0].text).toBe('a\n \n30%\uFFFDx');
   });
 });

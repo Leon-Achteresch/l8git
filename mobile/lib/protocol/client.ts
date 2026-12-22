@@ -81,8 +81,30 @@ const CHANNEL_BRAND = '__l8gitChannelArg__';
 
 class ChannelArg<T> {
   readonly [CHANNEL_BRAND] = true;
+  private detach: (() => void) | null = null;
+  private disposed = false;
 
   constructor(readonly onMessage: (message: T) => void) {}
+
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  bind(detach: () => void): void {
+    if (this.disposed) {
+      detach();
+      return;
+    }
+    this.detach = detach;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    const detach = this.detach;
+    this.detach = null;
+    detach?.();
+  }
 }
 
 export function channelArg<T>(onMessage: (message: T) => void): unknown {
@@ -384,11 +406,20 @@ export class ProtocolClient {
     let handlers: Map<string, (message: unknown) => void> | null = null;
     for (const [key, value] of Object.entries(args)) {
       if (isChannelArg(value)) {
-        if (!handlers) {
-          handlers = new Map();
-          this.channels.set(id, handlers);
+        if (!value.isDisposed) {
+          if (!handlers) {
+            handlers = new Map();
+            this.channels.set(id, handlers);
+          }
+          const boundHandlers = handlers;
+          boundHandlers.set(key, value.onMessage as (message: unknown) => void);
+          value.bind(() => {
+            boundHandlers.delete(key);
+            if (boundHandlers.size === 0 && this.channels.get(id) === boundHandlers) {
+              this.channels.delete(id);
+            }
+          });
         }
-        handlers.set(key, value.onMessage as (message: unknown) => void);
         wireArgs[key] = { [CHANNEL_SENTINEL_KEY]: true };
         continue;
       }
