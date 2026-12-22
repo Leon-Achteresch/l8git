@@ -309,6 +309,10 @@ pub(super) fn is_git_metadata_path(path: &Path) -> bool {
 
 impl WorktreePathGuard {
     pub(crate) fn new(repo: &PathBuf) -> Result<Self, String> {
+        if is_worktree_root(repo) {
+            let root = repo.canonicalize().map_err(|e| e.to_string())?;
+            return Ok(Self { cwd: root.clone(), root });
+        }
         let root = run_git(repo, &["rev-parse", "--show-toplevel"])?;
         let root = root.strip_suffix('\n').unwrap_or(&root);
         #[cfg(windows)]

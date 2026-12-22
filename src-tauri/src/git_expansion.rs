@@ -1,7 +1,8 @@
 //! Pinned history inspection and isolated Git workflow experiments.
 use crate::cmd::{cli_command, git_command, local_git_command};
 use crate::git::{
-    repo_common_dir, repo_coordination_mutex, repo_mutation_mutex, resolve_git_commit, run_git, WorktreePathGuard,
+    is_worktree_root, private_git_dir, repo_common_dir, repo_coordination_mutex, repo_mutation_mutex,
+    resolve_git_commit, run_git, WorktreePathGuard,
 };
 use crate::stack::map_bounded;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -11,7 +12,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -345,10 +346,6 @@ fn save_record<T: Serialize>(
 ) -> Result<(), String> {
     let destination = record_path(repo, area, id)?;
     let tmp = destination.with_extension(format!("{}.tmp", unique_id()));
-    let data = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if data.len() > SNAPSHOT_LIMIT * 2 {
-        return Err("Expansion record exceeds storage limit".into());
-    }
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -357,10 +354,13 @@ fn save_record<T: Serialize>(
         options.mode(0o600);
     }
     let result = (|| {
-        let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
-        file.write_all(&data)
-            .and_then(|_| file.sync_all())
-            .map_err(|e| e.to_string())?;
+        let mut output = BufWriter::new(options.open(&tmp).map_err(|e| e.to_string())?);
+        serde_json::to_writer(&mut output, value).map_err(|e| e.to_string())?;
+        let file = output.into_inner().map_err(|e| e.to_string())?;
+        if file.metadata().map_err(|e| e.to_string())?.len() > (SNAPSHOT_LIMIT * 2) as u64 {
+            return Err("Expansion record exceeds storage limit".into());
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
         // Existing records are immutable except the explicitly CAS-guarded profiles document.
         #[cfg(windows)]
         if destination.exists() {
@@ -389,6 +389,24 @@ fn read_record<T: serde::de::DeserializeOwned>(
         return Err("Oversize expansion record".into());
     }
     serde_json::from_slice(&data).map_err(|e| e.to_string())
+}
+fn read_snapshot_summary(repo: &PathBuf, id: &str) -> Result<Snapshot<IgnoredAny>, String> {
+    const CONTENTS: &[u8] = b",\"contents\":";
+    let file = fs::File::open(record_path(repo, "snapshots", id)?).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() <= (SNAPSHOT_LIMIT * 2) as u64 {
+        let mut input = BufReader::new(file);
+        let mut data = Vec::new();
+        while input.read_until(b':', &mut data).map_err(|e| e.to_string())? > 0 {
+            if data.ends_with(CONTENTS) {
+                data.extend_from_slice(b"null}");
+                if let Ok(snapshot) = serde_json::from_slice(&data) {
+                    return Ok(snapshot);
+                }
+                break;
+            }
+        }
+    }
+    read_record(repo, "snapshots", id)
 }
 fn drain(mut input: impl Read) -> (Vec<u8>, bool) {
     let mut output = Vec::new();
@@ -1119,23 +1137,20 @@ fn capture(repo: &PathBuf, label: String, expected_head: &str) -> Result<Value, 
         repo,
         &["diff", "--cached", "--name-only", "--no-renames", "-z"],
     )?;
-    let files: BTreeSet<String> = raw
+    let files: BTreeSet<&str> = raw
         .split('\0')
         .chain(staged.split('\0'))
         .filter(|p| !p.is_empty())
-        .map(String::from)
         .collect();
+    let files: Vec<String> = files.into_iter().map(String::from).collect();
     if files.len() > 2000 {
         return Err("Snapshot exceeds the 2000-file limit".into());
     }
     let mut contents = BTreeMap::new();
     let mut total = 0usize;
-    let mut fingerprints = BTreeMap::new();
-    for file in &files {
-        fingerprints.insert(
-            file.clone(),
-            crate::git::worktree_file_fingerprint(repo, file)?,
-        );
+    let mut fingerprints = Vec::with_capacity(files.len());
+    for (file, fingerprint) in files.iter().zip(crate::git::worktree_file_fingerprints(repo, &files)?) {
+        fingerprints.push(fingerprint?);
         let data = read_regular(repo, file)?;
         total += data.as_ref().map_or(0, Vec::len);
         if total > SNAPSHOT_LIMIT {
@@ -1143,10 +1158,9 @@ fn capture(repo: &PathBuf, label: String, expected_head: &str) -> Result<Value, 
         }
         contents.insert(file.clone(), data.map(|data| B64.encode(data)));
     }
-    for (file, fingerprint) in fingerprints {
-        if crate::git::worktree_file_fingerprint(repo, &file)? != fingerprint {
-            return Err("Working files changed while capturing snapshot".into());
-        }
+    let after = crate::git::worktree_file_fingerprints(repo, &files)?.collect::<Result<Vec<_>, _>>()?;
+    if after != fingerprints {
+        return Err("Working files changed while capturing snapshot".into());
     }
     require_head(repo, &head)?;
     if index_tree(repo)? != tree {
@@ -1161,7 +1175,7 @@ fn capture(repo: &PathBuf, label: String, expected_head: &str) -> Result<Value, 
         branch: git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"])
             .ok()
             .map(|s| s.trim().into()),
-        files: files.into_iter().collect(),
+        files,
         contents,
     };
     save_record(repo, "snapshots", &snapshot.id, &snapshot)?;
@@ -1195,7 +1209,7 @@ fn list_snapshots(repo: &PathBuf) -> Result<Value, String> {
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or("Invalid snapshot filename")?;
-        let snapshot: Snapshot<IgnoredAny> = read_record(repo, "snapshots", id)?;
+        let snapshot = read_snapshot_summary(repo, id)?;
         snapshots.push(snapshot_summary(&snapshot));
         if snapshots.len() > 1000 {
             return Err("Snapshot list exceeds 1000 entries; archive older snapshots".into());
@@ -1483,6 +1497,20 @@ struct IsolatedWorktree {
 }
 impl IsolatedWorktree {
     fn create(repo: &PathBuf, head: &str) -> Result<Self, String> {
+        Self::add(repo, head, &["worktree", "add", "--detach"])
+    }
+    fn create_without_files(repo: &PathBuf, head: &str) -> Result<(Self, Vec<String>), String> {
+        let worktree = Self::add(repo, head, &["worktree", "add", "--detach", "--no-checkout"])?;
+        let info = private_git_dir(&worktree.path)?.join("info");
+        fs::create_dir_all(&info).map_err(|e| e.to_string())?;
+        fs::write(info.join("sparse-checkout"), "/*\n!/*/\n.gitattributes\n")
+            .map_err(|e| e.to_string())?;
+        let mut config = disabled_drivers(&worktree.path);
+        config.extend(["core.sparseCheckout=true", "core.sparseCheckoutCone=false"].map(String::from));
+        git_with(&worktree.path, &config, &["reset", "--hard"])?;
+        Ok((worktree, config))
+    }
+    fn add(repo: &PathBuf, head: &str, args: &[&str]) -> Result<Self, String> {
         let root = std::env::temp_dir().join(format!("l8git-lab-{}", unique_id()));
         fs::create_dir(&root).map_err(|e| e.to_string())?;
         let path = root.join("worktree");
@@ -1494,20 +1522,11 @@ impl IsolatedWorktree {
         let coordination = repo_coordination_mutex(repo)?;
         let outcome = {
             let _guard = coordination.lock().map_err(|e| e.to_string())?;
-            git(
-                repo,
-                &[
-                    "worktree",
-                    "add",
-                    "--detach",
-                    "--",
-                    worktree
-                        .path
-                        .to_str()
-                        .ok_or("Unsupported temporary worktree path")?,
-                    head,
-                ],
-            )
+            let path = worktree
+                .path
+                .to_str()
+                .ok_or("Unsupported temporary worktree path")?;
+            git(repo, &[args, &["--", path, head]].concat())
         };
         outcome?;
         Ok(worktree)
@@ -1565,18 +1584,29 @@ fn rehearse(
     if let Some(command) = command {
         validate_spec(command)?;
     }
-    let base = pinned(repo, base)?;
-    let mut pinned_steps = Vec::new();
-    for step in steps {
-        if !matches!(step.kind.as_str(), "merge" | "cherry_pick" | "revert") {
-            return Err("Unsupported Git plan step".into());
-        }
-        pinned_steps.push(PlanStep {
-            kind: step.kind.clone(),
-            commit: pinned(repo, &step.commit)?,
-        });
+    if steps
+        .iter()
+        .any(|step| !matches!(step.kind.as_str(), "merge" | "cherry_pick" | "revert"))
+    {
+        return Err("Unsupported Git plan step".into());
     }
-    let worktree = IsolatedWorktree::create(repo, &base)?;
+    let revisions: Vec<&str> = std::iter::once(base)
+        .chain(steps.iter().map(|step| step.commit.as_str()))
+        .collect();
+    let mut commits = pinned_all(repo, &revisions)?.into_iter();
+    let base = commits.next().ok_or("Missing pinned base")?;
+    let pinned_steps: Vec<PlanStep> = steps
+        .iter()
+        .zip(commits)
+        .map(|(step, commit)| PlanStep { kind: step.kind.clone(), commit })
+        .collect();
+    let (worktree, config) = if command.is_some() {
+        let worktree = IsolatedWorktree::create(repo, &base)?;
+        let config = disabled_drivers(&worktree.path);
+        (worktree, config)
+    } else {
+        IsolatedWorktree::create_without_files(repo, &base)?
+    };
     let mut results = Vec::new();
     let mut conflicts = Vec::new();
     let mut result_head = base.clone();
@@ -1587,15 +1617,16 @@ fn rehearse(
             _ => vec!["revert", "--no-commit"],
         };
         args.push(&step.commit);
-        let outcome = git(&worktree.path, &args);
+        let outcome = git_with(&worktree.path, &config, &args);
         let successful = outcome.is_ok();
         let output = outcome.unwrap_or_else(|error| error);
         results.push(
             json!({"commit":step.commit,"kind":step.kind,"success":successful,"output":output}),
         );
         if !successful {
-            conflicts = git(
+            conflicts = git_with(
                 &worktree.path,
+                &config,
                 &["diff", "--name-only", "--diff-filter=U", "-z"],
             )?
             .split('\0')
@@ -1609,7 +1640,7 @@ fn rehearse(
             parents.push(step.commit.clone());
         }
         let commit = synthetic_commit(&worktree.path, "l8git isolated rehearsal", &parents)?;
-        git(&worktree.path, &["reset", "--hard", &commit])?;
+        git_with(&worktree.path, &config, &["reset", "--hard", &commit])?;
         result_head = commit;
     }
     let all_success = results.iter().all(|result| result["success"] == true);
@@ -1639,14 +1670,17 @@ fn overlap(repo: &PathBuf, base: &str, heads: &[String]) -> Result<Value, String
     if heads.len() < 2 || heads.len() > 32 {
         return Err("Choose 2–32 branch heads".into());
     }
-    let base = pinned(repo, base)?;
+    let revisions: Vec<&str> = std::iter::once(base)
+        .chain(heads.iter().map(String::as_str))
+        .collect();
+    let mut commits = pinned_all(repo, &revisions)?;
+    let base = commits.remove(0);
     let mut branches = Vec::new();
     let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let drivers = disabled_drivers(repo);
-    let inspected = map_bounded(heads, |revision| -> Result<_, String> {
-        let head = pinned(repo, revision)?;
-        let ancestor = git(repo, &["merge-base", &base, &head])?;
-        let changed = git_with(
+    let inspected = map_bounded(&commits, |head| -> Result<_, String> {
+        let ancestor = git(repo, &["merge-base", &base, head])?;
+        git_with(
             repo,
             &drivers,
             &[
@@ -1657,22 +1691,20 @@ fn overlap(repo: &PathBuf, base: &str, heads: &[String]) -> Result<Value, String
                 "--name-only",
                 "-z",
                 ancestor.trim(),
-                &head,
+                head,
                 "--",
             ],
-        )?;
-        Ok((head, changed))
+        )
     });
-    for (revision, inspected) in heads.iter().zip(inspected) {
-        let (head, changed) = inspected?;
-        let changed = changed
+    for ((revision, head), inspected) in heads.iter().zip(&commits).zip(inspected) {
+        let changed = inspected?
             .split('\0')
             .filter(|s| !s.is_empty())
             .map(String::from)
             .collect::<Vec<_>>();
         for file in &changed {
             let entry = files.entry(file.clone()).or_default();
-            if !entry.contains(&head) {
+            if !entry.contains(head) {
                 entry.push(head.clone());
             }
         }
@@ -2132,18 +2164,20 @@ fn evidence_run(
 fn execute_request(repo: &PathBuf, request: GitExpansionRequest) -> Result<Value, String> {
     // All operations are worktree-scoped. Never silently reinterpret a path inside
     // a subdirectory, where relative files and profile ownership would differ.
-    let root_args = ["rev-parse", "--show-toplevel"];
-    let top = if matches!(&request, GitExpansionRequest::RerereStatus) {
-        rerere_read(repo, &root_args)?
-    } else {
-        git(repo, &root_args)?
-    };
-    if repo.canonicalize().map_err(|e| e.to_string())?
-        != PathBuf::from(top.trim_end_matches(['\r', '\n']))
-            .canonicalize()
-            .map_err(|e| e.to_string())?
-    {
-        return Err("Select the repository worktree root".into());
+    if !is_worktree_root(repo) {
+        let root_args = ["rev-parse", "--show-toplevel"];
+        let top = if matches!(&request, GitExpansionRequest::RerereStatus) {
+            rerere_read(repo, &root_args)?
+        } else {
+            git(repo, &root_args)?
+        };
+        if repo.canonicalize().map_err(|e| e.to_string())?
+            != PathBuf::from(top.trim_end_matches(['\r', '\n']))
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+        {
+            return Err("Select the repository worktree root".into());
+        }
     }
     match request {
         GitExpansionRequest::SourceFiles {
@@ -2357,7 +2391,7 @@ fn execute_request(repo: &PathBuf, request: GitExpansionRequest) -> Result<Value
             snapshot_id,
             branch,
         } => {
-            let snapshot: Snapshot<IgnoredAny> = read_record(repo, "snapshots", &snapshot_id)?;
+            let snapshot = read_snapshot_summary(repo, &snapshot_id)?;
             let coordination = repo_coordination_mutex(repo)?;
             let _guard = coordination.lock().map_err(|e| e.to_string())?;
             create_branch(repo, &branch, &snapshot.head)

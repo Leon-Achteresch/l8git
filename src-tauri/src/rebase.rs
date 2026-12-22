@@ -622,17 +622,21 @@ fn finish(repo: &Path, ok: bool, output: String) -> Result<RebaseResult, String>
     }
 }
 
+fn rebase_in_progress(repo: &Path) -> Result<bool, String> {
+    let git_dir = absolute_git_dir(repo)?;
+    let apply = git_dir.join("rebase-apply");
+    Ok(git_dir.join("rebase-merge").is_dir() || (apply.is_dir() && !apply.join("applying").exists()))
+}
+
 fn ensure_no_rebase(repo: &Path) -> Result<(), String> {
-    let state = build_status(repo)?;
-    if state.in_progress {
+    if rebase_in_progress(repo)? {
         return Err("A rebase is already in progress. Continue, skip or abort it first.".into());
     }
     Ok(())
 }
 
 fn ensure_rebase(repo: &Path) -> Result<(), String> {
-    let state = build_status(repo)?;
-    if !state.in_progress {
+    if !rebase_in_progress(repo)? {
         return Err("No rebase in progress.".into());
     }
     Ok(())

@@ -1319,13 +1319,14 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
             let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
-            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page=50&limit=50&page={page}&sort={sort}&direction=desc"));
+            let size = if history || h.provider == Provider::Gitea { 50 } else { 100 };
+            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page={size}&limit={size}&page={page}&sort={sort}&direction=desc"));
             let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
             let linked = has_next_page(&res);
-            let val = github_read_json(res, &h.host).await?;
-            let arr = val.as_array().ok_or("Invalid pull request response")?;
-            let more = linked || (h.provider == Provider::GitHub && arr.len() == 50);
-            (arr.iter().map(|pr| gh_map_provider_pr(h, pr)).collect(), more)
+            let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
+            let more = linked || (h.provider == Provider::GitHub && prs.len() == size);
+            let provider = h.provider.as_str();
+            (prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect(), more)
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
