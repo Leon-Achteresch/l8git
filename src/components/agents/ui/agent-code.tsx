@@ -163,7 +163,9 @@ export function useAgentCodeTokens(
           setCachedTokens(code, language, lines);
           setResult({ code, language, lines });
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled) setResult(null);
+        });
     }, HIGHLIGHT_DEBOUNCE_MS);
     return () => {
       cancelled = true;

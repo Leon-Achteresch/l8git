@@ -12,6 +12,7 @@ import { useRepoRoute } from '~/lib/repo/route';
 import { PushStashSheet, StashActionSheet, stashLabel } from '~/components/repo/stash/stash-sheets';
 import { relativeTime, shortHash } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
+import { useNow } from '~/components/shared/use-now';
 import { SkeletonList } from '~/components/skeleton-list';
 import { SolidPill } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
@@ -31,6 +32,7 @@ function StashRow({
   onPress: () => void;
   onActions: () => void;
 }) {
+  const now = useNow();
   return (
     <PressableRow
       first={first}
@@ -59,7 +61,7 @@ function StashRow({
               {shortHash(entry.hash)}
             </Text>
             <Text numberOfLines={1} className="text-muted-foreground flex-1 text-xs">
-              {[entry.branch, relativeTime(entry.date)].filter(Boolean).join(' · ')}
+              {[entry.branch, relativeTime(entry.date, now)].filter(Boolean).join(' · ')}
             </Text>
           </View>
         </View>

@@ -17,6 +17,7 @@ import { OfflineState, QueryErrorState } from '~/components/repo/repo-states';
 import { decodeRouteValue, useRepoRoute } from '~/lib/repo/route';
 import { accentFor, initials, relativeTime, shortHash } from '~/components/shared/format';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { SkeletonList } from '~/components/skeleton-list';
 import { Avatar, AvatarFallback } from '~/components/ui/avatar';
 import { GlassCircle } from '~/components/ui/glass';
@@ -41,6 +42,7 @@ export default function CommitDetailScreen() {
   const hash = decodeRouteValue(params.hash);
   const scope = useRepoScope(hostId, repoPath);
   const toast = useGitToast();
+  const now = useNow();
 
   const inspect = useCommitInspect(scope, hash);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -113,7 +115,7 @@ export default function CommitDetailScreen() {
                       {header.subject || '(no subject)'}
                     </Text>
                     <Text className="text-muted-foreground text-xs">
-                      {[header.author, relativeTime(header.authorDate)].filter(Boolean).join(' · ')}
+                      {[header.author, relativeTime(header.authorDate, now)].filter(Boolean).join(' · ')}
                     </Text>
                   </View>
                   {isMerge ? (

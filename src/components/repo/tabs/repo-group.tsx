@@ -1,3 +1,4 @@
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,10 +24,11 @@ import { AnimatePresence, m } from "motion/react";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { RepoGroupDialog } from "./repo-group-dialog";
 import { isVerticalStrip, useRepoStripStyle } from "./repo-strip-style";
 import { RepoTab, type RepoTabVariant } from "./repo-tab";
 import { RepoWorkspaceMoveActions } from "./repo-workspace-move-actions";
+
+const RepoGroupDialog = deferredDialog(() => import("./repo-group-dialog").then(m => m.RepoGroupDialog));
 
 function nodeContainsActive(node: ForestNode, activePath: string | null) {
   if (!activePath) return false;

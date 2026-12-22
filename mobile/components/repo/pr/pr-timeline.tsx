@@ -12,6 +12,7 @@ import {
 } from '~/components/repo/pr/pr-types';
 import { accentFor, initials, relativeTime } from '~/components/shared/format';
 import { MarkdownView } from '~/components/shared/markdown-view';
+import { useNow } from '~/components/shared/use-now';
 import { Avatar, AvatarFallback } from '~/components/ui/avatar';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
@@ -78,6 +79,7 @@ function EntryCard({
   entry: TimelineEntry;
   index: number;
 }) {
+  const now = useNow();
   const isReview = entry.kind === 'review';
   const state = isReview ? entry.data.state.toUpperCase() : '';
   const author = entry.data.author;
@@ -131,7 +133,7 @@ function EntryCard({
         <Text
           style={{ fontVariant: ['tabular-nums'] }}
           className="text-muted-foreground text-2xs">
-          {relativeTime(entry.at)}
+          {relativeTime(entry.at, now)}
         </Text>
       </View>
 

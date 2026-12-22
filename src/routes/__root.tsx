@@ -1,4 +1,3 @@
-import { ContextReviewDialog } from "@/components/ai/context-review-dialog";
 import { useInboxRefresh } from "@/lib/use-inbox-refresh";
 import { useCheckReminderPoller } from "@/lib/github-ui/check-reminders";
 import { useBranchContextBridge } from "@/lib/github-ui/branch-context";
@@ -18,6 +17,7 @@ import { RouteErrorBoundary } from "@/components/app/route-error-boundary";
 import { Toaster } from "@/components/ui/sonner";
 import { deferredDialog } from "@/components/ui/deferred-dialog";
 
+const ContextReviewDialog = deferredDialog<{ open: boolean }>(() => import("@/components/ai/context-review-dialog").then(m => m.ContextReviewDialog));
 const HotkeysOverlay = deferredDialog(() => import("@/components/app/hotkeys-overlay").then(m => m.HotkeysOverlay));
 import { RemoteProgressDock } from "@/components/app/remote-progress-dock";
 
@@ -40,6 +40,7 @@ import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { seedPreviewRepo } from "@/lib/preview-repo";
 import { useState } from "react";
 import { scheduleStartupServices } from "@/lib/startup-services";
+import { useAiContextReview } from "@/lib/ai/context-review";
 import { useAppUpdateDialogRequested } from "@/lib/app-update-signal";
 
 export const Route = createRootRoute({
@@ -73,6 +74,7 @@ function RootLayout() {
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const closeCommandLog = useUiStore((s) => s.closeCommandLog);
   const updateDialogRequested = useAppUpdateDialogRequested();
+  const contextReviewPending = useAiContextReview((s) => s.pending !== null);
 
   useEffect(() => {
     document.documentElement.dataset.density = uiDensity;
@@ -103,7 +105,7 @@ function RootLayout() {
         >
           Skip to content
         </a>
-        <ContextReviewDialog />
+        <ContextReviewDialog open={contextReviewPending} />
         <AppShell>
           <main
             id="main-content"

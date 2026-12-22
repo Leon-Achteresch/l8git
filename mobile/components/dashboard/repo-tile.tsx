@@ -10,6 +10,7 @@ import Animated, {
 import { Sparkline } from '~/components/dashboard/sparkline';
 import type { RepoOverview } from '~/components/dashboard/queries';
 import { relativeTime } from '~/components/shared/format';
+import { useNow } from '~/components/shared/use-now';
 import { Glyph } from '~/components/glyph';
 import { palette } from '~/lib/theme';
 import { Icon } from '~/components/ui/icon';
@@ -42,6 +43,7 @@ export function RepoTile({
   onOpen?: () => void;
 }) {
   const pressed = useSharedValue(0);
+  const now = useNow();
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - pressed.value * 0.016 }],
@@ -129,7 +131,7 @@ export function RepoTile({
             </View>
 
             <Text numberOfLines={1} className="text-muted-foreground/70 text-2xs">
-              {millis ? relativeTime(millis) : 'no commits'}
+              {millis ? relativeTime(millis, now) : 'no commits'}
             </Text>
           </>
         )}

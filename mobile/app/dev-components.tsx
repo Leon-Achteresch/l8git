@@ -49,6 +49,7 @@ import {
   middleTruncate,
   relativeTime,
   shortHash,
+  useNow,
   type PillTone,
 } from '~/components/shared';
 import { SkeletonList } from '~/components/skeleton-list';
@@ -156,6 +157,7 @@ export default function DevComponentsScreen() {
   const [sheetInput, setSheetInput] = React.useState('release/0.1');
   const [sheetToggle, setSheetToggle] = React.useState(false);
   const bottomInset = useBottomInset(24);
+  const now = useNow();
 
   const simulateRemoteOp = React.useCallback(() => {
     const store = useRemoteOps.getState();
@@ -412,7 +414,7 @@ export default function DevComponentsScreen() {
               </AvatarFallback>
             </Avatar>
             <Text className="text-muted-foreground text-xs">
-              {`${shortHash('4f2c9abf19d3')} · ${relativeTime(Date.now() - 5_400_000)} · ${middleTruncate('/Users/dev/Repositories/l8git/mobile/components', 28)}`}
+              {`${shortHash('4f2c9abf19d3')} · ${relativeTime(now - 5_400_000, now)} · ${middleTruncate('/Users/dev/Repositories/l8git/mobile/components', 28)}`}
             </Text>
           </Row>
         </Bench>

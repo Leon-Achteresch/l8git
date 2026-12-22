@@ -36,6 +36,7 @@ import { SectionHeader } from '~/components/section-header';
 import { accentFor, initials, relativeTime } from '~/components/shared/format';
 import { MarkdownView } from '~/components/shared/markdown-view';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { SkeletonList } from '~/components/skeleton-list';
 import { Avatar, AvatarFallback } from '~/components/ui/avatar';
 import { GlassCircle, GlassPill, SolidPill } from '~/components/ui/glass';
@@ -50,6 +51,7 @@ export default function PullRequestDetailScreen() {
   const number = Number.parseInt(decodeRouteValue(params.number) || '0', 10);
   const scope = useRepoScope(hostId, repoPath);
   const toast = useGitToast();
+  const now = useNow();
 
   const caps = usePrCapabilities(scope);
   const detail = usePrDetail(scope, number);
@@ -206,11 +208,11 @@ export default function PullRequestDetailScreen() {
                       </Text>
                       <View className="flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
                         <Text className="text-muted-foreground text-2xs">
-                          opened {relativeTime(detail.data.created_at)}
+                          opened {relativeTime(detail.data.created_at, now)}
                         </Text>
                         <Text className="text-muted-foreground/40 text-2xs">·</Text>
                         <Text className="text-muted-foreground text-2xs">
-                          updated {relativeTime(detail.data.updated_at)}
+                          updated {relativeTime(detail.data.updated_at, now)}
                         </Text>
                       </View>
                     </View>

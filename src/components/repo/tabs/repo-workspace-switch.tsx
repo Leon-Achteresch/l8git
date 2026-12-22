@@ -1,3 +1,4 @@
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { Button } from "@/components/ui/button";
 import { ListRow } from "@/components/ui/list-row";
 import {
@@ -12,7 +13,9 @@ import { AnimatePresence, LayoutGroup, m, type Variants } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { WorkspaceCreateDialog, WorkspaceEditDialog } from "./workspace-dialogs";
+
+const WorkspaceCreateDialog = deferredDialog(() => import("./workspace-dialogs").then(m => m.WorkspaceCreateDialog));
+const WorkspaceEditDialog = deferredDialog(() => import("./workspace-dialogs").then(m => m.WorkspaceEditDialog));
 
 function wsHue(name: string): number {
   let h = 0;
