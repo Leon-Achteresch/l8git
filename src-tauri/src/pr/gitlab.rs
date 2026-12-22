@@ -599,8 +599,9 @@ async fn gl_diff_page(
         .map(str::to_owned);
     let body = gl_read_json(response, host).await?;
     let diffs = body.as_array().or_else(|| body["changes"].as_array());
-    let files = diffs.into_iter().flatten().map(gl_cached_file).collect();
-    let page = FilePage { url, etag, pins: None, files: Arc::new(files) };
+    let files: Vec<_> = diffs.into_iter().flatten().map(gl_cached_file).collect();
+    let more = files.len() >= DIFFS_PER_PAGE;
+    let page = FilePage { url, etag, pins: None, more, files: Arc::new(files) };
     if !page.files.is_empty() {
         file_cache().store(mr_url, page.clone());
     }
@@ -617,7 +618,7 @@ async fn gl_diff_pages(
     for number in 1..=MAX_DIFF_PAGES {
         let url = format!("{mr_url}/diffs?per_page={DIFFS_PER_PAGE}&page={number}");
         let page = gl_diff_page(client, cred, host, mr_url, url).await?;
-        if visit(&page) || page.files.len() < DIFFS_PER_PAGE {
+        if visit(&page) || !page.more {
             break;
         }
     }

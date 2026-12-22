@@ -726,7 +726,7 @@ async fn github_listed_commits(
     commits_url: &str,
     sha: &str,
 ) -> Option<Vec<ListedCommit>> {
-    let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}", encode_uri_component(sha));
+    let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}&limit={AVATARS_PER_LIST}", encode_uri_component(sha));
     let res = github_request(client, cred, reqwest::Method::GET, &url, None).await.ok()?;
     if !res.status().is_success() {
         return None;
@@ -1320,11 +1320,14 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
     let (items, more): (Vec<PullRequest>, bool) = match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
-            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page=50&page={page}&sort=updated&direction=desc"));
+            let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
+            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page=50&limit=50&page={page}&sort={sort}&direction=desc"));
             let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
+            let linked = has_next_page(&res);
             let val = github_read_json(res, &h.host).await?;
             let arr = val.as_array().ok_or("Invalid pull request response")?;
-            (arr.iter().map(gh_map_pr).collect(), arr.len() == 50)
+            let more = linked || (h.provider == Provider::GitHub && arr.len() == 50);
+            (arr.iter().map(gh_map_pr).collect(), more)
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
