@@ -318,6 +318,7 @@ export const RepoTab = memo(function RepoTab({
               (isTab ? (
                 <m.span
                   layoutId="repo-tab-bar-indicator"
+                  layoutDependency={path}
                   className="absolute inset-0 -z-10"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -329,6 +330,7 @@ export const RepoTab = memo(function RepoTab({
               ) : variant === "flat" ? (
                 <m.span
                   layoutId="repo-tab-flat-indicator"
+                  layoutDependency={path}
                   className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-foreground"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -336,6 +338,7 @@ export const RepoTab = memo(function RepoTab({
               ) : isRail ? (
                 <m.span
                   layoutId="repo-rail-indicator"
+                  layoutDependency={path}
                   className="absolute -left-2.5 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-foreground"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -343,6 +346,7 @@ export const RepoTab = memo(function RepoTab({
               ) : (
                 <m.span
                   layoutId={isList ? "repo-list-indicator" : "repo-tab-group-indicator"}
+                  layoutDependency={path}
                   className="absolute inset-0 -z-10 rounded-lg border border-border bg-card shadow-[0_1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_rgba(255,255,255,0.04),0_1px_2px_rgba(0,0,0,0.35)]"
                   transition={INDICATOR_SPRING}
                   aria-hidden

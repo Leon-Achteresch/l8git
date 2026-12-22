@@ -109,6 +109,7 @@ export function Segment({
       {active ? (
         <m.span
           layoutId={layoutId}
+          layoutDependency={value}
           className={cn(
             "absolute inset-0 rounded-[calc(var(--ag-r-sm)-2px)] bg-[var(--ag-surface)] shadow-[var(--ag-shadow-raise)]",
             indicatorClassName,

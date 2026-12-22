@@ -110,12 +110,14 @@ function TabsTrigger({
         ctx.variant === "line" ? (
           <m.span
             layoutId={`${ctx.layoutId}-line`}
+            layoutDependency={value}
             className="pointer-events-none absolute inset-x-0 -bottom-[5px] h-0.5 rounded-full bg-foreground group-data-vertical/tabs:inset-y-0 group-data-vertical/tabs:-right-1 group-data-vertical/tabs:left-auto group-data-vertical/tabs:h-auto group-data-vertical/tabs:w-0.5"
             transition={springFast}
           />
         ) : (
           <m.span
             layoutId={`${ctx.layoutId}-pill`}
+            layoutDependency={value}
             className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-background shadow-sm dark:border dark:border-input dark:bg-input/30"
             transition={springFast}
           />
