@@ -124,6 +124,7 @@ export function AgentTranscript({
   return (
     <View className="flex-1">
       <FlatList
+        strictMode
         ref={listRef}
         inverted
         data={data}

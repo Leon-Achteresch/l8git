@@ -45,6 +45,23 @@ function request(id: string): AgentPendingRequest {
 }
 
 describe('transcriptRows', () => {
+  it('keeps the row of an item whose turn did not change', () => {
+    const settled = turn('t1', ['a', 'b']);
+    const before = transcriptRows(conversation([settled, turn('t2', ['c'])]), [], 24);
+    const after = transcriptRows(conversation([settled, turn('t2', ['c'])]), [], 24);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).not.toBe(before[2]);
+  });
+
+  it('builds a new row once the turn of an item changes', () => {
+    const first = turn('t1', ['a'], 'inProgress');
+    const [before] = transcriptRows(conversation([first]), [], 24);
+    const [after] = transcriptRows(conversation([{ ...first, status: 'completed' }]), [], 24);
+    expect(after).not.toBe(before);
+    expect(after).toMatchObject({ kind: 'item', turn: { status: 'completed' } });
+  });
+
   it('flattens turns into item rows in order', () => {
     const rows = transcriptRows(conversation([turn('t1', ['a', 'b']), turn('t2', ['c'])]), [], 24);
     expect(rows.map((row) => row.key)).toEqual(['t1:a', 't1:b', 't2:c']);

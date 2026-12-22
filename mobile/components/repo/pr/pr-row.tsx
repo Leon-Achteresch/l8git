@@ -5,10 +5,9 @@ import { View } from 'react-native';
 import { BranchRoute } from '~/components/repo/pr/branch-route';
 import { PR_STATE_LABEL, PR_STATE_TONE, PrGlyph } from '~/components/repo/pr/pr-glyph';
 import { prDisplayState, type PullRequest } from '~/components/repo/pr/pr-types';
-import { relativeTime } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
 import { StatusPill } from '~/components/shared/status-pill';
-import { useNow } from '~/components/shared/use-now';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { Text } from '~/components/ui/text';
 
 export const PrRow = React.memo(function PrRow({
@@ -23,7 +22,7 @@ export const PrRow = React.memo(function PrRow({
   onPress: (number: number) => void;
 }) {
   const state = prDisplayState(pr);
-  const now = useNow();
+  const updated = useRelativeTime(pr.updated_at);
   const handlePress = React.useCallback(() => onPress(pr.number), [onPress, pr.number]);
 
   return (
@@ -73,7 +72,7 @@ export const PrRow = React.memo(function PrRow({
           <Text
             style={{ fontVariant: ['tabular-nums'] }}
             className="text-muted-foreground text-2xs">
-            {relativeTime(pr.updated_at, now)}
+            {updated}
           </Text>
           {pr.reviewers.length > 0 ? (
             <StatusPill label={pr.reviewers.length} tone="neutral" icon={Users} size="xs" mono />

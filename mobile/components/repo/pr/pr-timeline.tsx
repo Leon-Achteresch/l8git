@@ -10,10 +10,11 @@ import {
   type PrConversation,
   type PrReview,
 } from '~/components/repo/pr/pr-types';
-import { accentFor, initials, relativeTime } from '~/components/shared/format';
+import { accentFor, initials } from '~/components/shared/format';
 import { MarkdownView } from '~/components/shared/markdown-view';
-import { useNow } from '~/components/shared/use-now';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { Avatar, AvatarFallback } from '~/components/ui/avatar';
+import { GlassPill } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { cn } from '~/lib/utils';
@@ -79,7 +80,7 @@ function EntryCard({
   entry: TimelineEntry;
   index: number;
 }) {
-  const now = useNow();
+  const at = useRelativeTime(entry.at);
   const isReview = entry.kind === 'review';
   const state = isReview ? entry.data.state.toUpperCase() : '';
   const author = entry.data.author;
@@ -133,7 +134,7 @@ function EntryCard({
         <Text
           style={{ fontVariant: ['tabular-nums'] }}
           className="text-muted-foreground text-2xs">
-          {relativeTime(entry.at, now)}
+          {at}
         </Text>
       </View>
 
@@ -146,7 +147,11 @@ function EntryCard({
   );
 }
 
+const PAGE_ENTRIES = 20;
+
 export function PrTimeline({ entries }: { entries: readonly TimelineEntry[] }) {
+  const [limit, setLimit] = React.useState(PAGE_ENTRIES);
+  const hidden = Math.max(0, entries.length - limit);
   if (entries.length === 0) {
     return (
       <View className="bg-card flex-row items-center gap-3 rounded-[28px] px-4 py-3.5">
@@ -162,7 +167,14 @@ export function PrTimeline({ entries }: { entries: readonly TimelineEntry[] }) {
 
   return (
     <View className="gap-3">
-      {entries.map((entry, index) => (
+      {hidden > 0 ? (
+        <GlassPill
+          label={`Show ${Math.min(hidden, PAGE_ENTRIES)} older of ${hidden}`}
+          onPress={() => setLimit((current) => current + PAGE_ENTRIES)}
+          style={{ alignSelf: 'center' }}
+        />
+      ) : null}
+      {entries.slice(hidden).map((entry, index) => (
         <EntryCard key={entry.id} entry={entry} index={index} />
       ))}
     </View>

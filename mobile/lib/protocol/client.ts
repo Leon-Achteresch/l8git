@@ -11,6 +11,7 @@ import {
   randomHelloNonce,
   toBase64,
   verifyTag,
+  type EphemeralKeyPair,
 } from './crypto';
 import {
   CHANNEL_SENTINEL_KEY,
@@ -258,7 +259,7 @@ export class ProtocolClient {
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
 
-    const keys = generateEphemeralKeyPair();
+    let keys: EphemeralKeyPair | null = null;
     const nonce = randomHelloNonce();
 
     return new Promise<HostInfo>((resolve, reject) => {
@@ -291,6 +292,7 @@ export class ProtocolClient {
 
       socket.onopen = () => {
         try {
+          keys = generateEphemeralKeyPair();
           socket.send(
             encodeHello({
               v: PROTOCOL_VERSION,
@@ -336,6 +338,9 @@ export class ProtocolClient {
             succeed(this.info);
             return;
           }
+          if (!keys) {
+            throw new ProtocolError('welcome arrived before hello', 'handshake');
+          }
           const welcome = parseWelcome(welcomeText(event.data));
           const serverEph = decodeFixed(welcome.eph, 32, 'server ephemeral key');
           if (!verifyTag(handshakeTag(psk, keys.publicKey, serverEph, nonce), welcome.tag)) {
@@ -344,12 +349,10 @@ export class ProtocolClient {
           const session = deriveSessionKeys(keys.secretKey, serverEph, psk);
           this.codec = new FrameCodec(session.c2s, session.s2c);
           socket.send(
-            asArrayBuffer(
-              this.codec.encode({
-                type: 'auth',
-                tag: toBase64(authTag(psk, keys.publicKey, serverEph, nonce)),
-              })
-            )
+            this.codec.encode({
+              type: 'auth',
+              tag: toBase64(authTag(psk, keys.publicKey, serverEph, nonce)),
+            })
           );
         } catch (cause) {
           fail(
@@ -548,7 +551,7 @@ export class ProtocolClient {
     if (!this.codec || !this.socket) {
       throw new ProtocolError('not connected');
     }
-    this.socket.send(asArrayBuffer(this.codec.encode(frame)));
+    this.socket.send(this.codec.encode(frame));
   }
 
   private sendCancel(id: number): void {
@@ -662,12 +665,6 @@ function welcomeText(data: unknown): string {
   } catch {
     throw new ProtocolError('expected the welcome message as text', 'handshake');
   }
-}
-
-function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  return copy;
 }
 
 function messageOf(cause: unknown): string {

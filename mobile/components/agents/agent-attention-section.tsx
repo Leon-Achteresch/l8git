@@ -6,9 +6,13 @@ import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanim
 import { AgentThreadRow } from '~/components/agents/agent-thread-row';
 import { Glyph } from '~/components/glyph';
 import { RowGroup } from '~/components/shared/pressable-row';
+import { useRowPages } from '~/components/shared/show-more';
 import { Text } from '~/components/ui/text';
 import type { HostAgentEntry } from '~/lib/agents/overview-aggregator';
 import { palette } from '~/lib/theme';
+
+const INITIAL_ROWS = 20;
+const MORE_ROWS = 40;
 
 export function AgentAttentionSection({
   entries,
@@ -19,6 +23,7 @@ export function AgentAttentionSection({
   showHost: boolean;
   onOpen: (entry: HostAgentEntry) => void;
 }) {
+  const { visible, more } = useRowPages(entries, INITIAL_ROWS, MORE_ROWS);
   if (entries.length === 0) {
     return null;
   }
@@ -60,7 +65,7 @@ export function AgentAttentionSection({
 
       <View className="px-1.5 pb-1.5 pt-1">
         <RowGroup className="rounded-2xl">
-          {entries.map((entry) => (
+          {visible.map((entry) => (
             <AgentThreadRow
               key={entry.key}
               entry={entry}
@@ -70,6 +75,7 @@ export function AgentAttentionSection({
             />
           ))}
         </RowGroup>
+        {more}
       </View>
     </Animated.View>
   );

@@ -150,6 +150,7 @@ export default function RepoPullRequestsScreen() {
       ) : (
         <FlatList
           data={visible}
+          windowSize={9}
           keyExtractor={(item) => String(item.number)}
           renderItem={renderItem}
           contentContainerClassName="px-5 pb-28"

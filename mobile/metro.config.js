@@ -2,6 +2,8 @@ const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
 const { withNativeWind } = require('nativewind/metro');
 
+const { writeMobileLocale } = require('./metro-locale');
+
 const projectRoot = __dirname;
 const repoRoot = path.resolve(projectRoot, '..');
 const desktopSrc = path.resolve(repoRoot, 'src');
@@ -23,6 +25,13 @@ const aliases = [
 
 const exactAliases = new Map([
   ['@/lib/i18n', path.resolve(projectRoot, 'lib/agents/i18n.ts')],
+  [
+    '@desktop/locales/en.json',
+    writeMobileLocale(
+      path.resolve(desktopSrc, 'locales/en.json'),
+      path.resolve(projectRoot, 'node_modules/.cache/l8git/en.json')
+    ),
+  ],
 ]);
 
 const upstreamResolveRequest = config.resolver.resolveRequest;

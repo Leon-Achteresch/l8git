@@ -19,7 +19,7 @@ import {
   type InboxWorkflowRun,
 } from '~/lib/inbox';
 import { hostQueryKey } from '~/lib/query';
-import { usePendingApprovals } from '~/lib/agents/approvals';
+import { usePendingApprovalCount, usePendingApprovals } from '~/lib/agents/approvals';
 import type { NativeAgentProvider } from '~/lib/agents/stores';
 import { useRepoRegistry, useRepoRegistryHydration } from '~/lib/repo/registry';
 
@@ -169,6 +169,14 @@ export function useInboxRepos(): InboxRepoTarget[] {
   );
 }
 
+const inboxQuery = (repo: InboxRepoTarget) => ({
+  queryKey: hostQueryKey(repo.hostId, repo.path, INBOX_DOMAIN),
+  queryFn: () => loadRepoInbox(repo.hostId, repo.path, repo.name),
+  staleTime: INBOX_STALE_MS,
+  refetchInterval: INBOX_REFETCH_MS,
+  retry: 1,
+});
+
 export function useInbox(): InboxState & { refresh: () => Promise<void> } {
   const logins = useViewerIdentityHydration();
   const repos = useInboxRepos();
@@ -176,13 +184,7 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
   const queryClient = useQueryClient();
 
   const queried = useQueries({
-    queries: repos.map((repo) => ({
-      queryKey: hostQueryKey(repo.hostId, repo.path, INBOX_DOMAIN),
-      queryFn: () => loadRepoInbox(repo.hostId, repo.path, repo.name),
-      staleTime: INBOX_STALE_MS,
-      refetchInterval: INBOX_REFETCH_MS,
-      retry: 1,
-    })),
+    queries: repos.map(inboxQuery),
     combine: (results) => {
       const inputs: InboxRepoInput[] = [];
       const errors: InboxRepoError[] = [];
@@ -251,5 +253,21 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
 }
 
 export function useInboxBadgeCount(): number {
-  return useInbox().badgeCount;
+  const logins = useViewerIdentityHydration();
+  const repos = useInboxRepos();
+  const approvals = usePendingApprovalCount();
+
+  const inboxCount = useQueries({
+    queries: repos.map(inboxQuery),
+    combine: (results) => {
+      const inputs = results.flatMap(({ data }) =>
+        data?.input
+          ? [{ ...data.input, viewerLogin: viewerLoginForHost(logins, data.providerHost) }]
+          : []
+      );
+      return inboxBadgeCount(buildInboxSections(inputs), 0);
+    },
+  });
+
+  return inboxCount + approvals;
 }

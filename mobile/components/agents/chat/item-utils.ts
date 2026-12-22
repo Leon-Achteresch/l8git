@@ -25,14 +25,34 @@ export function prettyJson(value: unknown): string {
   }
 }
 
-export function boundedTail(value: string, maxChars: number, maxLines: number): string {
-  if (!value) {
-    return value;
+const OUTPUT_BLOCK_LINES = 32;
+const OUTPUT_CUT_CHARS = 4096;
+
+export type OutputBlock = { key: string; text: string };
+
+export function outputBlocks(
+  value: string,
+  maxChars: number,
+  maxLines: number
+): { blocks: OutputBlock[]; clipped: boolean } {
+  const start =
+    Math.ceil(Math.max(0, value.length - maxChars) / OUTPUT_CUT_CHARS) * OUTPUT_CUT_CHARS;
+  const lines = value.slice(start).split('\n');
+  const first =
+    Math.ceil(Math.max(0, lines.length - maxLines) / OUTPUT_BLOCK_LINES) * OUTPUT_BLOCK_LINES;
+  const blocks: OutputBlock[] = [];
+  for (let index = first; index < lines.length; index += OUTPUT_BLOCK_LINES) {
+    blocks.push({
+      key: `${start}:${index}`,
+      text: lines
+        .slice(index, index + OUTPUT_BLOCK_LINES)
+        .map(
+          (line) => line.replace(/\r$/, '').replace(/[\r\f\v\u0085\u2028\u2029]/g, '\uFFFD') || ' '
+        )
+        .join('\n'),
+    });
   }
-  const charBounded = value.length > maxChars ? value.slice(-maxChars) : value;
-  const lines = charBounded.split('\n');
-  const body = lines.length > maxLines ? lines.slice(-maxLines).join('\n') : charBounded;
-  return body.length === value.length ? body : `… earlier output hidden …\n${body}`;
+  return { blocks, clipped: start > 0 || first > 0 };
 }
 
 export function commandStatus(item: AgentItem): ToolRunStatus {

@@ -10,9 +10,9 @@ import type { StashEntry } from '~/components/repo/git-types';
 import { OfflineState, QueryErrorState } from '~/components/repo/repo-states';
 import { useRepoRoute } from '~/lib/repo/route';
 import { PushStashSheet, StashActionSheet, stashLabel } from '~/components/repo/stash/stash-sheets';
-import { relativeTime, shortHash } from '~/components/shared/format';
+import { shortHash } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
-import { useNow } from '~/components/shared/use-now';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { SkeletonList } from '~/components/skeleton-list';
 import { SolidPill } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
@@ -32,7 +32,7 @@ function StashRow({
   onPress: () => void;
   onActions: () => void;
 }) {
-  const now = useNow();
+  const stashed = useRelativeTime(entry.date);
   return (
     <PressableRow
       first={first}
@@ -61,7 +61,7 @@ function StashRow({
               {shortHash(entry.hash)}
             </Text>
             <Text numberOfLines={1} className="text-muted-foreground flex-1 text-xs">
-              {[entry.branch, relativeTime(entry.date, now)].filter(Boolean).join(' · ')}
+              {[entry.branch, stashed].filter(Boolean).join(' · ')}
             </Text>
           </View>
         </View>
@@ -144,6 +144,7 @@ export default function RepoStashScreen() {
       ) : (
         <FlatList
           data={entries}
+          windowSize={9}
           keyExtractor={(entry) => `${entry.index}:${entry.hash}`}
           contentContainerClassName="px-5 pb-24"
           showsVerticalScrollIndicator={false}

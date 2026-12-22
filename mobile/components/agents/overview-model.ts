@@ -178,6 +178,29 @@ export function groupEntriesByRepo(entries: readonly HostAgentEntry[]): AgentRep
   );
 }
 
+export type AgentOverviewRow =
+  | { type: 'group'; key: string; group: AgentRepoGroup }
+  | { type: 'thread'; key: string; entry: HostAgentEntry; first: boolean; last: boolean }
+  | { type: 'path'; key: string; path: string };
+
+export function overviewRows(groups: readonly AgentRepoGroup[]): AgentOverviewRow[] {
+  const rows: AgentOverviewRow[] = [];
+  for (const group of groups) {
+    rows.push({ type: 'group', key: `group:${group.key}`, group });
+    group.entries.forEach((entry, index) => {
+      rows.push({
+        type: 'thread',
+        key: `thread:${entry.key}`,
+        entry,
+        first: index === 0,
+        last: index === group.entries.length - 1,
+      });
+    });
+    rows.push({ type: 'path', key: `path:${group.key}`, path: group.path });
+  }
+  return rows;
+}
+
 export function agentTimestampMs(updatedAt: number): number {
   if (!updatedAt) {
     return 0;

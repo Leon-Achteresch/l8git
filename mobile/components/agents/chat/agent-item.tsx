@@ -39,7 +39,6 @@ import type { AgentItem, AgentTurn } from '@desktop/lib/agents/types';
 import {
   arrayValue,
   baseName,
-  boundedTail,
   commandStatus,
   formatDurationMs,
   isRecord,
@@ -205,7 +204,8 @@ function CommandItem({ item }: { item: AgentItem }) {
       status={status}
       defaultOpen={status === 'error' || status === 'running'}>
       <ToolOutput
-        text={boundedTail(output, status === 'running' ? 40_000 : 120_000, 400)}
+        text={output}
+        maxChars={status === 'running' ? 40_000 : 120_000}
         tone={status === 'error' ? 'error' : 'default'}
       />
       {exitCode !== null ? (
@@ -272,7 +272,7 @@ function ToolCallItem({ item }: { item: AgentItem }) {
       meta={subject || null}
       status={status}
       defaultOpen={status === 'error'}>
-      <ToolOutput text={boundedTail(text, 80_000, 400)} tone={status === 'error' ? 'error' : 'default'} />
+      <ToolOutput text={text} maxChars={80_000} tone={status === 'error' ? 'error' : 'default'} />
       {progress.length > 0 ? (
         <View className="border-border/50 gap-1 border-t px-3 py-2">
           {progress.map((message, index) => (
@@ -429,7 +429,7 @@ function LocalCommandItem({ item }: { item: AgentItem }) {
   }
   return (
     <ToolCard icon={SquareTerminal} tool="Command" title={label || 'Local command'} status="success">
-      <ToolOutput text={boundedTail(output, 20_000, 240)} />
+      <ToolOutput text={output} maxChars={20_000} maxLines={240} />
     </ToolCard>
   );
 }
@@ -580,7 +580,7 @@ function AgentItemViewImpl({ item, turn }: { item: AgentItem; turn: AgentTurn })
       tool="Agent"
       title={item.type}
       status={turn.status === 'inProgress' ? 'running' : 'success'}>
-      <ToolOutput text={boundedTail(prettyJson(item), 40_000, 240)} />
+      <ToolOutput text={prettyJson(item)} maxChars={40_000} maxLines={240} />
     </ToolCard>
   );
 }

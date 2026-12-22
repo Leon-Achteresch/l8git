@@ -308,6 +308,7 @@ export default function AgentReviewScreen() {
       ) : (
         <FlatList
           data={files}
+          windowSize={9}
           keyExtractor={(item) => item.path}
           contentContainerStyle={{ paddingBottom: bottom + 96 }}
           contentContainerClassName="px-5"
