@@ -30,6 +30,7 @@ import {
 
 /** Roughly a branch row plus its space-y-0.5 gap (rows with badges are taller). */
 const BRANCH_ROW_REM = 1.95;
+const EAGER_ROWS = 50;
 
 export function BranchSection({
   path,
@@ -60,6 +61,16 @@ export function BranchSection({
   const hideGroupPrefix = useSidebarPrefs((s) => s.hideBranchGroupPrefix);
   const setBranchGroupsOpen = useSidebarPrefs((s) => s.setBranchGroupsOpen);
   const scope = groupScope ?? title.toLowerCase();
+  const deferredGroups = useMemo(() => {
+    const ids = new Set<string>();
+    let above = grouping.flat.length;
+    for (const g of grouping.groups) {
+      if (above >= EAGER_ROWS) ids.add(g.id);
+      if (!closedGroups.includes(`${scope}:${g.id}`)) above += g.branches.length;
+    }
+    return ids;
+  }, [grouping, closedGroups, scope]);
+  const openedByUser = useRef(new Set<string>());
   const openGroups = useMemo(
     () =>
       grouping.groups
@@ -238,11 +249,12 @@ export function BranchSection({
             <Accordion
               type="multiple"
               value={openGroups}
-              onValueChange={(open) =>
+              onValueChange={(open) => {
+                for (const id of open) if (!openGroups.includes(id)) openedByUser.current.add(id);
                 setBranchGroupsOpen(
                   Object.fromEntries(grouping.groups.map((g) => [`${scope}:${g.id}`, open.includes(g.id)])),
-                )
-              }
+                );
+              }}
               className="w-full min-w-0 max-w-full"
             >
               {grouping.groups.map((g) => (
@@ -259,6 +271,7 @@ export function BranchSection({
                       rowsClassName="space-y-0.5"
                       gap="0.125rem"
                       rowRem={BRANCH_ROW_REM}
+                      deferred={deferredGroups.has(g.id) && !openedByUser.current.has(g.id)}
                       items={g.branches}
                       getKey={branchKey}
                       renderItem={renderBranch}
