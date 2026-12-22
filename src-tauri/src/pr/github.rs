@@ -140,7 +140,7 @@ pub(super) async fn gh_commits(
         );
         let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
         let v = github_read_json(res, &h.host).await?;
-        Ok::<Vec<Value>, String>(v.as_array().cloned().unwrap_or_default())
+        Ok::<Vec<Value>, String>(into_array(v))
     };
     let mut out = Vec::new();
     const MAX_PAGES: u64 = 20;
@@ -187,19 +187,32 @@ const FILES_PER_PAGE: usize = 100;
 const FILE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Deserialize)]
-struct GhFile {
-    filename: Option<String>,
-    previous_filename: Option<String>,
-    status: Option<String>,
-    additions: Option<u64>,
-    deletions: Option<u64>,
-    raw_url: Option<String>,
-    patch: Option<String>,
+pub(super) struct GhFile {
+    pub(super) filename: Option<String>,
+    pub(super) previous_filename: Option<String>,
+    pub(super) status: Option<String>,
+    pub(super) additions: Option<u64>,
+    pub(super) deletions: Option<u64>,
+    pub(super) raw_url: Option<String>,
+    pub(super) patch: Option<String>,
 }
 
 impl GhFile {
     fn path(&self) -> &str {
         self.filename.as_deref().unwrap_or("")
+    }
+
+    pub(super) fn listed(&self) -> PrFile {
+        // Patch payload intentionally omitted — fetched on demand.
+        PrFile {
+            raw_url: self.raw_url.clone(),
+            path: self.path().to_owned(),
+            previous_path: self.previous_filename.clone().filter(|previous| !previous.is_empty() && self.filename.as_ref() != Some(previous)),
+            status: self.status.clone().unwrap_or_default(),
+            additions: self.additions.unwrap_or(0),
+            deletions: self.deletions.unwrap_or(0),
+            patch: None,
+        }
     }
 
     fn heap_bytes(&self) -> usize {
@@ -213,15 +226,15 @@ impl GhFile {
 }
 
 #[derive(Clone)]
-struct FilePage {
-    url: String,
-    etag: Option<String>,
-    pins: Option<guards::PatchPins>,
-    files: Arc<Vec<GhFile>>,
+pub(super) struct FilePage {
+    pub(super) url: String,
+    pub(super) etag: Option<String>,
+    pub(super) pins: Option<guards::PatchPins>,
+    pub(super) files: Arc<Vec<GhFile>>,
 }
 
 impl FilePage {
-    fn patch(&self, target_path: &str) -> Option<String> {
+    pub(super) fn patch(&self, target_path: &str) -> Option<String> {
         self.files
             .iter()
             .find(|file| file.path() == target_path)
@@ -230,17 +243,17 @@ impl FilePage {
 }
 
 #[derive(Default)]
-struct FileCache {
+pub(super) struct FileCache {
     pages: Vec<(String, usize, FilePage)>,
     bytes: usize,
 }
 
 impl FileCache {
-    fn page(&self, url: &str) -> Option<FilePage> {
+    pub(super) fn page(&self, url: &str) -> Option<FilePage> {
         self.pages.iter().find(|(_, _, page)| page.url == url).map(|(_, _, page)| page.clone())
     }
 
-    fn page_with(&self, files_url: &str, target_path: &str) -> Option<FilePage> {
+    pub(super) fn page_with(&self, files_url: &str, target_path: &str) -> Option<FilePage> {
         self.pages
             .iter()
             .find(|(owner, _, page)| owner == files_url && page.files.iter().any(|file| file.path() == target_path))
@@ -251,7 +264,7 @@ impl FileCache {
         self.bytes -= self.pages.remove(at).1;
     }
 
-    fn store(&mut self, files_url: &str, page: FilePage) {
+    pub(super) fn store(&mut self, files_url: &str, page: FilePage) {
         if let Some(at) = self.pages.iter().position(|(_, _, cached)| cached.url == page.url) {
             self.remove(at);
         }
@@ -270,7 +283,7 @@ impl FileCache {
     }
 }
 
-fn file_cache() -> std::sync::MutexGuard<'static, FileCache> {
+pub(super) fn file_cache() -> std::sync::MutexGuard<'static, FileCache> {
     static CACHE: Mutex<FileCache> = Mutex::new(FileCache { pages: Vec::new(), bytes: 0 });
     CACHE.lock().unwrap_or_else(|error| error.into_inner())
 }
@@ -322,18 +335,7 @@ pub(super) async fn gh_files(
                 break;
             }
             let files = r?.files;
-            for f in files.iter() {
-                // Patch payload intentionally omitted — fetched on demand.
-                out.push(PrFile {
-                    raw_url: f.raw_url.clone(),
-                    path: f.path().to_owned(),
-                    previous_path: f.previous_filename.clone().filter(|previous| !previous.is_empty() && f.filename.as_ref() != Some(previous)),
-                    status: f.status.clone().unwrap_or_default(),
-                    additions: f.additions.unwrap_or(0),
-                    deletions: f.deletions.unwrap_or(0),
-                    patch: None,
-                });
-            }
+            out.extend(files.iter().map(GhFile::listed));
             if files.len() < FILES_PER_PAGE {
                 break 'outer;
             }
@@ -499,15 +501,16 @@ pub(super) async fn gh_conversation(
         &format!("pulls/{number}/reviews?per_page=100"),
     );
 
-    let issue_res = github_request(client, cred, reqwest::Method::GET, &issue_url, None).await?;
-    let issue_v = github_read_json(issue_res, &h.host).await?;
-    let rc_res = github_request(client, cred, reqwest::Method::GET, &review_comments_url, None).await?;
-    let rc_v = github_read_json(rc_res, &h.host).await?;
-    let rv_res = github_request(client, cred, reqwest::Method::GET, &reviews_url, None).await?;
-    let rv_v = github_read_json(rv_res, &h.host).await?;
+    let fetch = |url: String| async move {
+        let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
+        github_read_json(res, &h.host).await
+    };
+    let (issue_v, rc_v, rv_v) =
+        tokio::join!(fetch(issue_url), fetch(review_comments_url), fetch(reviews_url));
+    let (issue_v, rc_v, rv_v) = (issue_v?, rc_v?, rv_v?);
 
     let mut comments = Vec::new();
-    for c in issue_v.as_array().cloned().unwrap_or_default() {
+    for c in issue_v.as_array().map(Vec::as_slice).unwrap_or_default() {
         comments.push(PrComment {
             id: c["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
             author: str_or_empty(&c["user"]["login"]),
@@ -521,12 +524,12 @@ pub(super) async fn gh_conversation(
             thread_id: None,
         });
     }
-    for c in rc_v.as_array().cloned().unwrap_or_default() {
-        comments.push(gh_map_review_comment(&c));
+    for c in rc_v.as_array().map(Vec::as_slice).unwrap_or_default() {
+        comments.push(gh_map_review_comment(c));
     }
 
     let mut reviews = Vec::new();
-    for r in rv_v.as_array().cloned().unwrap_or_default() {
+    for r in rv_v.as_array().map(Vec::as_slice).unwrap_or_default() {
         reviews.push(PrReview {
             id: r["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
             author: str_or_empty(&r["user"]["login"]),
@@ -550,7 +553,7 @@ pub(super) async fn gh_legacy_commit_statuses(
     let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
     let v = github_read_json(res, &h.host).await?;
     let mut out = Vec::new();
-    for s in v["statuses"].as_array().cloned().unwrap_or_default() {
+    for s in v["statuses"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let ctx = str_or_empty(&s["context"]);
         if ctx.is_empty() {
             continue;
@@ -607,7 +610,7 @@ pub(super) async fn gh_checks(
         );
         let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
         let v = github_read_json(res, &h.host).await?;
-        let arr = v["check_runs"].as_array().cloned().unwrap_or_default();
+        let arr = v["check_runs"].as_array().map(Vec::as_slice).unwrap_or_default();
         let page_len = arr.len();
         for c in arr {
             let outv = &c["output"];

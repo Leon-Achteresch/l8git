@@ -25,6 +25,13 @@ use crate::credentials::{read_https_credential, HttpsCredential};
 use crate::git::{run_git, run_git_merged_output};
 use crate::providers::{bitbucket_collect_paginated_values, bitbucket_send_authed, http_client};
 
+fn into_array(value: Value) -> Vec<Value> {
+    match value {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub struct PullRequest {
     number: u64,
@@ -1527,21 +1534,26 @@ pub async fn repo_commit_checks(path: String) -> Result<RepoCommitChecks, String
     Ok(RepoCommitChecks { head_sha, checks })
 }
 
-async fn gl_post_inline_comment(
+async fn gl_post_inline_comments(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     h: &RemoteHandle,
     number: u64,
-    comment: &ReviewDraftComment,
+    comments: &[ReviewDraftComment],
 ) -> Result<(), String> {
+    if comments.is_empty() {
+        return Ok(());
+    }
     let mr = gl_get_json(client, cred, h, &format!("merge_requests/{number}")).await?;
     let url = gitlab_project_url(h, &format!("merge_requests/{number}/discussions"));
-    let payload = match gl_discussion_position(&mr, &comment.path, comment.line) {
-        Some(position) => json!({ "body": comment.body, "position": position }),
-        None => json!({ "body": comment.body }),
-    };
-    let res = gl_request(client, cred, reqwest::Method::POST, &url, Some(payload)).await?;
-    gl_read_json(res, &h.host).await?;
+    for comment in comments {
+        let payload = match gl_discussion_position(&mr, &comment.path, comment.line) {
+            Some(position) => json!({ "body": comment.body, "position": position }),
+            None => json!({ "body": comment.body }),
+        };
+        let res = gl_request(client, cred, reqwest::Method::POST, &url, Some(payload)).await?;
+        gl_read_json(res, &h.host).await?;
+    }
     Ok(())
 }
 
@@ -1675,7 +1687,7 @@ pub async fn pr_add_comment(
                 return Ok(());
             }
             if let Some(comment) = anchor {
-                return gl_post_inline_comment(&client, &cred, &h, number, &comment).await;
+                return gl_post_inline_comments(&client, &cred, &h, number, &[comment]).await;
             }
             let url = gitlab_project_url(&h, &format!("merge_requests/{number}/notes"));
             let res = gl_request(
@@ -1745,9 +1757,7 @@ pub async fn pr_submit_review(
             Ok(())
         }
         Provider::GitLab => {
-            for comment in &drafts {
-                gl_post_inline_comment(&client, &cred, &h, number, comment).await?;
-            }
+            gl_post_inline_comments(&client, &cred, &h, number, &drafts).await?;
             let action = match ev.as_str() {
                 "APPROVE" | "APPROVED" => Some("approve"),
                 "UNAPPROVE" | "REQUEST_CHANGES" => Some("unapprove"),
@@ -2069,9 +2079,9 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
     let url = github_repo_api_url(&h, "actions/runs?per_page=30");
     let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
     let v = github_read_json(res, &h.host).await?;
-    let runs = v["workflow_runs"].as_array().cloned().unwrap_or_default();
+    let runs = v["workflow_runs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::with_capacity(runs.len());
-    for r in &runs {
+    for r in runs {
         out.push(WorkflowRun {
             id: r["id"].as_u64().unwrap_or(0),
             name: str_or_empty(&r["name"]),
@@ -2129,9 +2139,9 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/jobs?per_page=100"));
     let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
     let v = github_read_json(res, &h.host).await?;
-    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    let jobs = v["jobs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::with_capacity(jobs.len());
-    for j in &jobs {
+    for j in jobs {
         let steps: Vec<WorkflowStep> = j["steps"]
             .as_array()
             .map(|arr| {
@@ -2319,7 +2329,7 @@ pub async fn pr_check_annotations(
         );
         let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
         let v = github_read_json(res, &h.host).await?;
-        let arr = v.as_array().cloned().unwrap_or_default();
+        let arr = v.as_array().map(Vec::as_slice).unwrap_or_default();
         let len = arr.len();
         for a in arr {
             out.push(CheckAnnotation {
