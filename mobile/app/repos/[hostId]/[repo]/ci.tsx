@@ -251,6 +251,7 @@ export default function RepoCiScreen() {
       ) : (
         <FlatList
           data={runs.data ?? []}
+          windowSize={9}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderItem}
           contentContainerClassName="px-5 pb-28"

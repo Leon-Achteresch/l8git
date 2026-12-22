@@ -203,25 +203,34 @@ export default function RepoBranchesScreen() {
 
   const needle = filter.trim().toLowerCase();
 
-  const visibleBranches = React.useMemo(() => {
+  const sortedBranches = React.useMemo(() => {
     const wantRemote = segment === 'remote';
     return branches
       .filter((branch) => branch.is_remote === wantRemote)
-      .filter((branch) => (needle ? branch.name.toLowerCase().includes(needle) : true))
       .sort((a, b) => {
         if (a.is_current !== b.is_current) {
           return a.is_current ? -1 : 1;
         }
         return a.name.localeCompare(b.name);
       });
-  }, [branches, needle, segment]);
+  }, [branches, segment]);
+
+  const sortedTags = React.useMemo(
+    () => [...tags].sort((a, b) => b.name.localeCompare(a.name)),
+    [tags]
+  );
+
+  const visibleBranches = React.useMemo(
+    () =>
+      needle
+        ? sortedBranches.filter((branch) => branch.name.toLowerCase().includes(needle))
+        : sortedBranches,
+    [needle, sortedBranches]
+  );
 
   const visibleTags = React.useMemo(
-    () =>
-      tags
-        .filter((tag) => (needle ? tag.name.toLowerCase().includes(needle) : true))
-        .sort((a, b) => b.name.localeCompare(a.name)),
-    [needle, tags]
+    () => (needle ? sortedTags.filter((tag) => tag.name.toLowerCase().includes(needle)) : sortedTags),
+    [needle, sortedTags]
   );
 
   if (!scope.online) {
@@ -310,6 +319,7 @@ export default function RepoBranchesScreen() {
         <Animated.View key="tags" entering={FadeIn.duration(160)} className="flex-1">
           <FlatList
             data={visibleTags}
+            windowSize={9}
             keyExtractor={(tag) => tag.name}
             contentContainerClassName="px-5 pb-24"
             showsVerticalScrollIndicator={false}
@@ -335,6 +345,7 @@ export default function RepoBranchesScreen() {
         <Animated.View key={segment} entering={FadeIn.duration(160)} className="flex-1">
           <FlatList
             data={visibleBranches}
+            windowSize={9}
             keyExtractor={(branch) => `${branch.is_remote ? 'r' : 'l'}:${branch.name}`}
             contentContainerClassName="px-5 pb-24"
             showsVerticalScrollIndicator={false}
