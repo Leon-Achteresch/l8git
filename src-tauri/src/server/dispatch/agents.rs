@@ -25,6 +25,10 @@ pub(crate) fn force_release_session_owner(session_id: &str) {
     owners.remove(session_id);
 }
 
+pub(crate) fn release_connection_owners(conn_id: u64) {
+    SESSION_OWNERS.lock().unwrap().retain(|_, owner| *owner != conn_id);
+}
+
 fn ensure_option_paths_allowed(
     ctx: &crate::server::state::DispatchCtx,
     options: Option<&crate::agent_transport::AgentTransportOptions>,
@@ -426,6 +430,25 @@ mod tests {
         release_session_owner(session_id, 2);
         let after_release = session_owner_status(session_id, 3);
         assert_eq!(after_release["owner"], json!(3));
+    }
+
+    #[test]
+    fn a_dropped_connection_gives_up_only_its_own_sessions() {
+        let state = ServerState::new("host".into(), [5u8; 32], Vec::new());
+        let (tx, _rx) = mpsc::channel(OUTBOX_CAPACITY);
+        let dropped = ConnectionHandle::new(9_001, tx);
+        session_owner_status("drop-owner-a", 9_001);
+        session_owner_status("drop-owner-b", 9_002);
+
+        dropped.release_resources(&state);
+        assert_eq!(session_owner_status("drop-owner-a", 9_003)["readOnly"], json!(false));
+        assert_eq!(session_owner_status("drop-owner-b", 9_003)["owner"], json!(9_002));
+
+        session_owner_status("drop-owner-late", 9_001);
+        dropped.record_resource(&state, "agent_transport_open", &json!({}), &json!({ "id": 1, "sessionId": "drop-owner-late" }));
+        assert_eq!(session_owner_status("drop-owner-late", 9_003)["owner"], json!(9_003));
+        release_connection_owners(9_002);
+        release_connection_owners(9_003);
     }
 
     #[test]
