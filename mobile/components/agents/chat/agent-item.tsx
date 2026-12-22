@@ -144,7 +144,7 @@ function AssistantMessage({ item, turn }: { item: AgentItem; turn: AgentTurn }) 
 
   return (
     <View className="gap-1.5 pr-2">
-      {plain ? (
+      {!text ? null : plain ? (
         <Text className="text-foreground text-sm leading-5">{text}</Text>
       ) : (
         <View className="gap-2.5">

@@ -59,8 +59,12 @@ export function TranscriptChunks({
         const elements = [...container.children];
         const near = records.filter(record => record.isIntersecting).map(record => elements.indexOf(record.target));
         if (near.length === 0) return;
-        const viewTop = root.getBoundingClientRect().top;
-        const anchor = elements.find(element => element.getBoundingClientRect().bottom > viewTop);
+        const view = root.getBoundingClientRect();
+        const visible = elements.filter(element => {
+          const box = element.getBoundingClientRect();
+          return box.bottom > view.top && box.top < view.bottom;
+        });
+        const anchor = visible.find(element => !element.hasAttribute("data-chunk-pending")) ?? visible[0];
         const before = anchor?.getBoundingClientRect().top ?? 0;
         flushSync(() => setMounted(current => new Set([...current, ...near])));
         const shift = (anchor?.getBoundingClientRect().top ?? 0) - before;

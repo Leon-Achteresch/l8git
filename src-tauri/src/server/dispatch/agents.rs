@@ -98,7 +98,11 @@ pub async fn dispatch(
         }
 
         "agent_session_claim" (session_id: String) => {
-            Ok::<_, String>(claim_session_owner(&session_id, ctx.conn.id))
+            let claimed = claim_session_owner(&session_id, ctx.conn.id);
+            if ctx.conn.is_released() {
+                release_connection_owners(ctx.conn.id);
+            }
+            Ok::<_, String>(claimed)
         }
 
         "agent_transport_send" (id: u32, session_id: String, message: serde_json::Value) => {

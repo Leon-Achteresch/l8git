@@ -52,3 +52,45 @@ test("jumping to the start shows the first prompt and keeps the end mounted", as
   await expect(page.getByText("Step 0: refactor", { exact: false })).toBeInViewport();
   await expect(page.getByText("Done with step 199", { exact: false })).toHaveCount(1);
 });
+
+test("large upward jumps keep visible text anchored when tall chunks mount above", async ({ page }) => {
+  await openLongThread(page);
+  const jumps = await inTranscript(page, async scroller => {
+    scroller.style.setProperty("overflow-anchor", "none");
+    const style = document.createElement("style");
+    style.textContent = ".space-y-3 p { min-height: 220px; }";
+    document.head.appendChild(style);
+    try {
+      scroller.scrollTop = scroller.scrollHeight;
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
+      await frame();
+      await frame();
+      const worst = { jump: 0, blank: 0 };
+      for (let step = 0; step < 20 && scroller.scrollTop > 0; step++) {
+        const box = scroller.getBoundingClientRect();
+        const delta = Math.min(1500, scroller.scrollTop);
+        const target = [...scroller.querySelectorAll("p")].find(node => {
+          const r = node.getBoundingClientRect();
+          return r.top >= box.top - delta + 50 && r.bottom <= box.bottom - delta - 50;
+        });
+        const before = target?.getBoundingClientRect().top ?? 0;
+        scroller.scrollTop -= delta;
+        await frame();
+        await frame();
+        const visible = [...scroller.querySelectorAll("p")].filter(node => {
+          const r = node.getBoundingClientRect();
+          return r.bottom > box.top && r.top < box.bottom;
+        });
+        if (visible.length === 0) worst.blank += 1;
+        if (target?.isConnected) {
+          worst.jump = Math.max(worst.jump, Math.abs(target.getBoundingClientRect().top - before - delta));
+        }
+      }
+      return worst;
+    } finally {
+      style.remove();
+    }
+  });
+  expect(jumps.blank).toBe(0);
+  expect(jumps.jump).toBeLessThanOrEqual(1);
+});
