@@ -2,9 +2,48 @@ use super::{cmdlog, git_command, merged_failure_message};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{ChildStdout, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) fn stream_git<T>(
+    repo: &PathBuf,
+    args: &[&str],
+    read: impl FnOnce(BufReader<ChildStdout>) -> Result<T, String>,
+) -> Result<T, String> {
+    let span = cmdlog::start(&repo.to_string_lossy(), args);
+    let mut child = match git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            span.finish(false);
+            return Err(format!("failed to run git: {error}"));
+        }
+    };
+    let stdout = child.stdout.take().ok_or("Git output unavailable")?;
+    let mut stderr = child.stderr.take().ok_or("Git output unavailable")?;
+    let (parsed, errors) = std::thread::scope(|scope| {
+        let errors = scope.spawn(move || {
+            let mut errors = Vec::new();
+            stderr.read_to_end(&mut errors).map(|_| errors)
+        });
+        (read(BufReader::with_capacity(64 * 1024, stdout)), errors.join())
+    });
+    let status = child.wait().map_err(|error| error.to_string());
+    span.finish(matches!(&status, Ok(status) if status.success()) && parsed.is_ok());
+    if !status?.success() {
+        let errors = errors.ok().and_then(Result::ok).unwrap_or_default();
+        return Err(merged_failure_message("", &String::from_utf8_lossy(&errors)));
+    }
+    parsed
+}
 
 const DAY: i64 = 86_400;
 pub(super) const MAX_SHARED_DAYS: u32 = 10_000;
@@ -165,38 +204,7 @@ impl CommitScan {
             head,
             "--",
         ];
-        let span = cmdlog::start(&repo.to_string_lossy(), &args);
-        let mut child = match git_command()
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(error) => {
-                span.finish(false);
-                return Err(format!("failed to run git: {error}"));
-            }
-        };
-        let stdout = child.stdout.take().ok_or("Git output unavailable")?;
-        let mut stderr = child.stderr.take().ok_or("Git output unavailable")?;
-        let (parsed, errors) = std::thread::scope(|scope| {
-            let errors = scope.spawn(move || {
-                let mut errors = Vec::new();
-                stderr.read_to_end(&mut errors).map(|_| errors)
-            });
-            (self.parse(BufReader::new(stdout), head), errors.join())
-        });
-        let status = child.wait().map_err(|error| error.to_string());
-        span.finish(matches!(&status, Ok(status) if status.success()) && parsed.is_ok());
-        if !status?.success() {
-            let errors = errors.ok().and_then(Result::ok).unwrap_or_default();
-            return Err(merged_failure_message("", &String::from_utf8_lossy(&errors)));
-        }
-        parsed
+        stream_git(repo, &args, |output| self.parse(output, head))
     }
 
     fn parse(&self, mut input: impl BufRead, head: &str) -> Result<(), String> {
