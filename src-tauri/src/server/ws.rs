@@ -147,7 +147,7 @@ pub async fn session(state: Arc<ServerState>, mut inbox: Inbox, wire: Wire) -> R
         Frame::Binary(bytes) => bytes,
         Frame::Text(_) => return Err("auth-Frame muss binär sein".into()),
     };
-    let auth = handshake.opener.open_json(&auth_frame)?;
+    let auth = handshake.opener.open_json(auth_frame)?;
     if auth.get("type").and_then(Value::as_str) != Some("auth") {
         return Err("erster Frame muss auth sein".into());
     }
@@ -254,7 +254,7 @@ async fn read_loop(
             outcome = Err("unerwarteter Text-Frame nach dem Handshake".to_string());
             break;
         };
-        match opener.open_json(&bytes) {
+        match opener.open_json(bytes) {
             Ok(frame) => handle_frame(&state, &conn, &pending, frame),
             Err(error) => {
                 outcome = Err(error);
@@ -313,7 +313,7 @@ fn handle_frame(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending:
     }
 }
 
-fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending: &Pending, frame: Value) {
+fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending: &Pending, mut frame: Value) {
     let Some(id) = frame_id(&frame) else {
         conn.send_response(0, Err(crate::coded!(ServerMissingRequestId)));
         return;
@@ -322,10 +322,10 @@ fn spawn_request(state: &Arc<ServerState>, conn: &Arc<ConnectionHandle>, pending
         conn.send_response(id, Err(crate::coded!(ServerMissingCommand)));
         return;
     };
-    let args = match frame.get("args") {
-        None | Some(Value::Null) => json!({}),
-        Some(Value::Object(map)) => Value::Object(map.clone()),
-        Some(_) => {
+    let args = match frame["args"].take() {
+        Value::Null => json!({}),
+        args @ Value::Object(_) => args,
+        _ => {
             conn.send_response(id, Err(crate::coded!(ServerArgsNotObject)));
             return;
         }
@@ -616,7 +616,7 @@ mod tests {
         let Some(Frame::Binary(ready)) = wire_rx.recv().await else {
             panic!("ready must be a binary frame");
         };
-        assert_eq!(client.opener.open_json(&ready).unwrap()["type"], "ready");
+        assert_eq!(client.opener.open_json(ready).unwrap()["type"], "ready");
 
         let ping = json!({ "type": "ping", "t": 42 });
         in_tx
@@ -627,7 +627,7 @@ mod tests {
             panic!("pong must be a binary frame");
         };
         assert_eq!(
-            client.opener.open_json(&pong).unwrap(),
+            client.opener.open_json(pong).unwrap(),
             json!({ "type": "pong", "t": 42 })
         );
 
@@ -662,7 +662,7 @@ mod tests {
         let Some(Frame::Binary(ready)) = wire_rx.recv().await else {
             panic!("ready must be a binary frame");
         };
-        assert_eq!(client.opener.open_json(&ready).unwrap()["type"], "ready");
+        assert_eq!(client.opener.open_json(ready).unwrap()["type"], "ready");
 
         let error = task
             .await
@@ -698,7 +698,7 @@ mod tests {
         let Some(Frame::Binary(ready)) = wire_rx.recv().await else {
             panic!("ready must be a binary frame");
         };
-        assert_eq!(client.opener.open_json(&ready).unwrap()["type"], "ready");
+        assert_eq!(client.opener.open_json(ready).unwrap()["type"], "ready");
 
         let slow = json!({
             "type": "req",
@@ -724,7 +724,7 @@ mod tests {
             panic!("pong must be a binary frame");
         };
         assert_eq!(
-            client.opener.open_json(&pong).unwrap(),
+            client.opener.open_json(pong).unwrap(),
             json!({ "type": "pong", "t": 5 })
         );
         assert!(started.elapsed() < std::time::Duration::from_millis(600));
@@ -732,7 +732,7 @@ mod tests {
         let Some(Frame::Binary(res)) = wire_rx.recv().await else {
             panic!("the slow command still answers");
         };
-        let res = client.opener.open_json(&res).unwrap();
+        let res = client.opener.open_json(res).unwrap();
         assert_eq!(res["id"], 1);
         assert_eq!(res["data"], "slept");
         assert!(started.elapsed() >= std::time::Duration::from_millis(1400));

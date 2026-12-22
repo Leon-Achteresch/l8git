@@ -254,7 +254,7 @@ impl Client {
 
     async fn recv(&mut self) -> Option<Value> {
         match recv(&mut self.socket).await? {
-            Message::Binary(bytes) => Some(self.session.opener.open_json(&bytes).unwrap()),
+            Message::Binary(bytes) => Some(self.session.opener.open_json(bytes.into()).unwrap()),
             other => panic!("expected an encrypted binary frame, got {other:?}"),
         }
     }
