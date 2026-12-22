@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use crate::agent_transport::redact;
@@ -119,7 +120,7 @@ pub struct ClaudeSessionSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSessionTranscript {
     summary: ClaudeSessionSummary,
-    entries: Vec<Value>,
+    entries: Vec<Box<RawValue>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -405,6 +406,85 @@ const TRANSCRIPT_ENTRY_KEYS: [&str; 6] =
     ["type", "message", "toolUseResult", "uuid", "promptId", "timestamp"];
 const TRANSCRIPT_MESSAGE_KEYS: [&str; 2] = ["id", "content"];
 
+#[derive(serde::Deserialize)]
+struct FieldName<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
+
+struct PickFields<'a>(&'a [&'a str]);
+
+impl<'de> serde::de::Visitor<'de> for PickFields<'_> {
+    type Value = Vec<(String, &'de RawValue)>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut fields = Vec::new();
+        while let Some(FieldName(name)) = map.next_key()? {
+            if self.0.contains(&name.as_ref()) {
+                fields.push((name.into_owned(), map.next_value()?));
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        Ok(fields)
+    }
+}
+
+fn pick_fields<'a>(raw: &'a str, keys: &[&str]) -> serde_json::Result<Vec<(String, &'a RawValue)>> {
+    let mut deserializer = serde_json::Deserializer::from_str(raw);
+    let fields = serde::Deserializer::deserialize_map(&mut deserializer, PickFields(keys))?;
+    deserializer.end()?;
+    Ok(fields)
+}
+
+fn has_surrogate_escape(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    memchr::memmem::find_iter(bytes, b"\\u").any(|at| matches!(bytes.get(at + 2), Some(b'd' | b'D')))
+}
+
+fn pick_entry(
+    line: &str,
+    keys: &[&str],
+    nested: &[(&str, &[&str])],
+    accept: impl Fn(&[(String, &RawValue)]) -> bool,
+) -> serde_json::Result<Option<Value>> {
+    let fields = pick_fields(line, keys)?;
+    if !accept(&fields) {
+        return Ok(None);
+    }
+    if has_surrogate_escape(line) {
+        return serde_json::from_str(line).map(Some);
+    }
+    fields
+        .into_iter()
+        .map(|(name, raw)| {
+            let inner = nested.iter().find(|(parent, _)| *parent == name && raw.get().starts_with('{'));
+            let value = match inner {
+                Some((_, keys)) => pick_fields(raw.get(), keys)?
+                    .into_iter()
+                    .map(|(name, raw)| Ok((name, serde_json::from_str::<Value>(raw.get())?)))
+                    .collect::<serde_json::Result<Value>>()?,
+                None => serde_json::from_str::<Value>(raw.get())?,
+            };
+            Ok((name, value))
+        })
+        .collect::<serde_json::Result<Value>>()
+        .map(Some)
+}
+
+fn transcript_entry(line: &str) -> Option<Box<RawValue>> {
+    let is_message = |fields: &[(String, &RawValue)]| {
+        fields
+            .iter()
+            .rfind(|(name, _)| name == "type")
+            .is_some_and(|(_, kind)| matches!(kind.get(), r#""user""# | r#""assistant""#))
+    };
+    let nested = [("toolUseResult", TRANSCRIPT_RESULT_KEYS.as_slice())];
+    let entry = pick_entry(line, &TRANSCRIPT_ENTRY_KEYS, &nested, is_message).ok()??;
+    serde_json::value::to_raw_value(&sanitize_entry(entry)).ok()
+}
+
 fn drop_inline_data(block: &mut Value) {
     if let Some(source) = block.get_mut("source").and_then(Value::as_object_mut) {
         if source.get("type").and_then(Value::as_str) == Some("base64") {
@@ -449,6 +529,10 @@ fn sanitize_entry(mut entry: Value) -> Value {
 
 const SUMMARY_EDGE_BYTES: usize = 512 * 1024;
 const PREVIEW_CHARS: usize = 500;
+const SUMMARY_WORKERS: usize = 4;
+const SUMMARY_ENTRY_KEYS: [&str; 9] = [
+    "cwd", "type", "aiTitle", "customTitle", "title", "userType", "message", "permissionMode", "toolUseResult",
+];
 
 #[derive(Default)]
 struct SummaryFields {
@@ -543,7 +627,12 @@ fn scan_summary_bytes(
         {
             continue;
         }
-        if let Ok(entry) = serde_json::from_slice::<Value>(line) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let message_keys: &[&str] = if fields.preview.is_none() { &["model", "content"] } else { &["model"] };
+        let nested = [("message", message_keys), ("toolUseResult", &["structuredPatch"])];
+        if let Ok(Some(entry)) = pick_entry(line, &SUMMARY_ENTRY_KEYS, &nested, |_| true) {
             update_summary_fields(&entry, fields);
         }
     }
@@ -607,32 +696,14 @@ fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeS
 }
 
 fn read_session_cwd(file_path: &Path) -> Option<String> {
-    let file = File::open(file_path).ok()?;
-    let mut head = Vec::with_capacity(SUMMARY_EDGE_BYTES);
-    file.take(SUMMARY_EDGE_BYTES as u64)
-        .read_to_end(&mut head)
-        .ok()?;
-    for line in head.split(|byte| *byte == b'\n') {
-        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
-            continue;
-        };
-        if let Some(cwd) = entry.get("cwd").and_then(Value::as_str) {
+    let mut reader = BufReader::new(File::open(file_path).ok()?);
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line).ok()? > 0 {
+        let entry = std::str::from_utf8(&line).ok().and_then(|line| pick_entry(line, &["cwd"], &[], |_| true).ok()?);
+        if let Some(cwd) = entry.as_ref().and_then(|entry| entry.get("cwd")).and_then(Value::as_str) {
             return Some(cwd.to_string());
         }
-    }
-
-    // Extremely large first records are unusual, but retaining a slow fallback
-    // keeps old/hand-edited Claude histories discoverable.
-    for line in BufReader::new(File::open(file_path).ok()?)
-        .lines()
-        .map_while(Result::ok)
-    {
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if let Some(cwd) = entry.get("cwd").and_then(Value::as_str) {
-            return Some(cwd.to_string());
-        }
+        line.clear();
     }
     None
 }
@@ -720,7 +791,8 @@ pub async fn claude_list_sessions(
 
         let workers = std::thread::available_parallelism()
             .map(|value| value.get())
-            .unwrap_or(4)
+            .unwrap_or(SUMMARY_WORKERS)
+            .min(SUMMARY_WORKERS)
             .min(candidates.len().max(1));
         let paths = &paths;
         let mut sessions: Vec<ClaudeSessionSummary> = std::thread::scope(|scope| {
@@ -766,18 +838,13 @@ pub async fn claude_read_session(
         )
         .ok_or_else(|| coded!(AgentConversationReadFailed, agent = "Claude"))?;
         let file = File::open(file_path).map_err(|error| error.to_string())?;
-        let entries = BufReader::new(file)
-            .lines()
-            .map_while(Result::ok)
-            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
-            .filter(|entry| {
-                matches!(
-                    entry.get("type").and_then(Value::as_str),
-                    Some("user") | Some("assistant")
-                )
-            })
-            .map(sanitize_entry)
-            .collect();
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        let mut entries = Vec::new();
+        while reader.read_line(&mut line).is_ok_and(|length| length > 0) {
+            entries.extend(transcript_entry(&line));
+            line.clear();
+        }
         Ok(ClaudeSessionTranscript { summary, entries })
     })
     .await
@@ -1731,7 +1798,7 @@ mod tests {
         atomic_write, claude_install_owner_info, claude_version_status_from_output, classify_install_owner,
         fork_jsonl_contents, hooks_from_file, login_process_key, managed_path, merge_settings, parse_claude_version,
         project_dir_name, record_stderr, recent_stderr_snapshot, sanitize_entry, scan_skills, settings_scope_paths,
-        summarize_file, summary_preview, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
+        summarize_file, summary_preview, transcript_entry, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
     };
     use serde_json::{json, Value};
     use std::fs;
@@ -2216,5 +2283,34 @@ mod tests {
         );
 
         fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn picked_transcript_entries_match_the_fully_parsed_ones() {
+        let full = |line: &str| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .filter(|entry| matches!(entry["type"].as_str(), Some("user" | "assistant")))
+                .map(|entry| sanitize_entry(entry).to_string())
+        };
+        for line in [
+            r#"{"type":"user","uuid":"a","cwd":"/x","message":{"id":"m","role":"user","content":"Grüße \u00e4 😀"},"timestamp":"t"}"#,
+            r#"{"type":"assistant","message":{"id":"m","model":"x","content":[{"type":"thinking","thinking":"t","signature":"s"},{"type":"text","text":"a"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"text","text":"output"}]}]},"toolUseResult":{"stdout":"o","stderr":"","originalFile":"big","structuredPatch":[{"lines":["+a","-b"]}]}}"#,
+            r#"{"type":"user","message":{"content":"plain tool output"},"toolUseResult":"Error: text"}"#,
+            r#"{"type":"user","message":{"content":"x"},"toolUseResult":[{"type":"text","text":"structuredPatch"}]}"#,
+            r#"{"type":"user","message":null,"toolUseResult":null,"promptId":7}"#,
+            r#"{"type":"progress","type":"user","message":{"content":"last duplicate wins"}}"#,
+            r#"{"type":"user","message":{"content":"lone \ud83d surrogate"}}"#,
+            r#"{"type":"user","cwd":"lone \ud83d surrogate","message":{"content":"x"}}"#,
+            r#"{"type":"user","message":{"content":"cut o"#,
+            r#"{"type":"progress","message":{"content":"x"}}"#,
+            r#"["user"]"#,
+            "",
+        ] {
+            let line = line.replace("\\\\", "\\");
+            let picked = transcript_entry(&line).map(|entry| entry.get().to_owned());
+            assert_eq!(picked, full(&line), "{line}");
+        }
     }
 }
