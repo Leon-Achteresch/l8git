@@ -4,20 +4,53 @@ import { AnimatePresence, m } from "motion/react"
 import { ChevronDown } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { Rotate, easeOutSoft, useDataStateOpen } from "@/components/motion/kit"
+import { Rotate, easeOutSoft } from "@/components/motion/kit"
 
+type AccordionProps = React.ComponentProps<typeof AccordionPrimitive.Root>
+
+const AccordionOpenSetContext = React.createContext<ReadonlySet<string> | null>(null)
 const AccordionItemOpenContext = React.createContext(false)
+const EMPTY_OPEN_SET: ReadonlySet<string> = new Set()
+
+function toOpenSet(value: string | string[] | undefined): ReadonlySet<string> {
+  if (Array.isArray(value)) return value.length > 0 ? new Set(value) : EMPTY_OPEN_SET
+  return value ? new Set([value]) : EMPTY_OPEN_SET
+}
 
 function Accordion({
   className,
   ...props
-}: React.ComponentProps<typeof AccordionPrimitive.Root>) {
+}: AccordionProps) {
+  const isControlled = props.value !== undefined
+  const [uncontrolledValue, setUncontrolledValue] = React.useState<string | string[] | undefined>(
+    () => props.defaultValue,
+  )
+  const currentValue = isControlled ? props.value : uncontrolledValue
+  const openKey = Array.isArray(currentValue) ? currentValue.join("\0") : (currentValue ?? "")
+  const openSet = React.useMemo(
+    () => toOpenSet(currentValue),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openKey captures value equality across inline arrays
+    [openKey],
+  )
+  const onValueChange = props.onValueChange as ((value: string | string[]) => void) | undefined
+
+  const handleValueChange = React.useCallback(
+    (next: string | string[]) => {
+      if (!isControlled) setUncontrolledValue(next)
+      onValueChange?.(next)
+    },
+    [isControlled, onValueChange],
+  )
+
   return (
-    <AccordionPrimitive.Root
-      data-slot="accordion"
-      className={cn("w-full", className)}
-      {...props}
-    />
+    <AccordionOpenSetContext.Provider value={openSet}>
+      <AccordionPrimitive.Root
+        data-slot="accordion"
+        className={cn("w-full", className)}
+        {...props}
+        onValueChange={handleValueChange as never}
+      />
+    </AccordionOpenSetContext.Provider>
   )
 }
 
@@ -25,12 +58,11 @@ function AccordionItem({
   className,
   ...props
 }: React.ComponentProps<typeof AccordionPrimitive.Item>) {
-  const ref = React.useRef<HTMLDivElement>(null)
-  const open = useDataStateOpen(ref)
+  const openSet = React.useContext(AccordionOpenSetContext)
+  const open = openSet ? openSet.has(props.value) : false
   return (
     <AccordionItemOpenContext.Provider value={open}>
       <AccordionPrimitive.Item
-        ref={ref}
         data-slot="accordion-item"
         className={cn(className)}
         {...props}

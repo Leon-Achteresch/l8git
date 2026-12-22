@@ -152,7 +152,6 @@ export function ChunkedList<T = never>({
   });
   const listRef = useRef<HTMLUListElement & HTMLDivElement>(null);
   const [rendered, setRendered] = useState<ReadonlySet<number>>(() => new Set(chunks.slice(0, deferred ? 0 : FIRST_CHUNKS).map((c) => c.id)));
-  const [armed, setArmed] = useState(!deferred);
   const reveal = (ids: number[]) =>
     setRendered((prev) => (ids.every((id) => prev.has(id)) ? prev : new Set([...prev, ...ids])));
   // Without IntersectionObserver (tests, old engines) every chunk renders.
@@ -165,7 +164,7 @@ export function ChunkedList<T = never>({
   // so revealing chunks one by one during a scroll stays linear.
   const watchPending = (full: boolean) => {
     const list = listRef.current;
-    if (!list || !hasObserver || !armed) return;
+    if (!list || !hasObserver) return;
     const pending = list.querySelectorAll<HTMLElement>(":scope > [data-chunk-pending]");
     if (pending.length === 0) {
       if (full) observer.current?.io.disconnect();
@@ -204,7 +203,7 @@ export function ChunkedList<T = never>({
   // visible area before paint, so nothing visible flashes blank, and forget chunks that are gone.
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!list || !hasObserver || !armed) return;
+    if (!list || !hasObserver) return;
     const pending = list.querySelectorAll<HTMLElement>(":scope > [data-chunk-pending]");
     const near: number[] = [];
     // Most startup lists fit in the already-rendered first chunk. No geometry
@@ -224,19 +223,11 @@ export function ChunkedList<T = never>({
       return kept.length === prev.size && near.every((id) => prev.has(id)) ? prev : new Set([...kept, ...near]);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chunkIds stands for chunks
-  }, [chunkIds, armed]);
+  }, [chunkIds]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- watchPending reads refs and the DOM
-  useEffect(() => watchPending(true), [chunkIds, armed]);
+  useEffect(() => watchPending(true), [chunkIds]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- watchPending reads refs and the DOM
   useEffect(() => watchPending(false), [rendered]);
-  useEffect(() => {
-    if (armed) return;
-    const timer = setInterval(() => {
-      const section = listRef.current?.closest('[data-slot="accordion-content"]');
-      if (!section || section.scrollHeight - section.clientHeight <= 4) setArmed(true);
-    }, 100);
-    return () => clearInterval(timer);
-  }, [armed]);
   // A list that mounted short may get a scrolling ancestor only once it grows: re-pick on resize.
   useEffect(() => {
     const list = listRef.current;
