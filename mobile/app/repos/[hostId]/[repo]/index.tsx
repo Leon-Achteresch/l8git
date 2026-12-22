@@ -442,6 +442,7 @@ export default function RepoStatusScreen() {
         </Animated.View>
       ) : (
         <FlatList
+          strictMode
           data={rows}
           keyExtractor={(row) => row.key}
           renderItem={renderItem}

@@ -233,6 +233,42 @@ export default function RepoBranchesScreen() {
     [needle, sortedTags]
   );
 
+  const currentAhead = upstream.data?.ahead ?? null;
+  const branchCount = visibleBranches.length;
+  const tagCount = visibleTags.length;
+
+  const renderBranch = React.useCallback(
+    ({ item, index }: { item: Branch; index: number }) => (
+      <BranchRow
+        name={item.name}
+        current={item.is_current}
+        remote={item.is_remote}
+        tip={item.tip}
+        behind={item.behind ?? null}
+        ahead={item.is_current ? currentAhead : null}
+        date={dates.get(`${item.is_remote ? 'r' : 'l'}:${item.name}`) ?? null}
+        first={index === 0}
+        last={index === branchCount - 1}
+        onPress={() => setBranchTarget(item)}
+        onLongPress={() => setBranchTarget(item)}
+        trailing={<Icon as={MoreVertical} size={15} color={palette.mutedForeground} />}
+      />
+    ),
+    [branchCount, currentAhead, dates]
+  );
+
+  const renderTag = React.useCallback(
+    ({ item, index }: { item: TagRef; index: number }) => (
+      <TagRowItem
+        tag={item}
+        first={index === 0}
+        last={index === tagCount - 1}
+        onPress={() => setTagTarget(item)}
+      />
+    ),
+    [tagCount]
+  );
+
   if (!scope.online) {
     return (
       <View className="bg-background flex-1">
@@ -318,6 +354,7 @@ export default function RepoBranchesScreen() {
       ) : segment === 'tags' ? (
         <Animated.View key="tags" entering={FadeIn.duration(160)} className="flex-1">
           <FlatList
+            strictMode
             data={visibleTags}
             windowSize={9}
             keyExtractor={(tag) => tag.name}
@@ -331,19 +368,13 @@ export default function RepoBranchesScreen() {
                 tintColor={palette.mutedForeground}
               />
             }
-            renderItem={({ item, index }) => (
-              <TagRowItem
-                tag={item}
-                first={index === 0}
-                last={index === visibleTags.length - 1}
-                onPress={() => setTagTarget(item)}
-              />
-            )}
+            renderItem={renderTag}
           />
         </Animated.View>
       ) : (
         <Animated.View key={segment} entering={FadeIn.duration(160)} className="flex-1">
           <FlatList
+            strictMode
             data={visibleBranches}
             windowSize={9}
             keyExtractor={(branch) => `${branch.is_remote ? 'r' : 'l'}:${branch.name}`}
@@ -357,22 +388,7 @@ export default function RepoBranchesScreen() {
                 tintColor={palette.mutedForeground}
               />
             }
-            renderItem={({ item, index }) => (
-              <BranchRow
-                name={item.name}
-                current={item.is_current}
-                remote={item.is_remote}
-                tip={item.tip}
-                behind={item.behind ?? null}
-                ahead={item.is_current ? (upstream.data?.ahead ?? null) : null}
-                date={dates.get(`${item.is_remote ? 'r' : 'l'}:${item.name}`) ?? null}
-                first={index === 0}
-                last={index === visibleBranches.length - 1}
-                onPress={() => setBranchTarget(item)}
-                onLongPress={() => setBranchTarget(item)}
-                trailing={<Icon as={MoreVertical} size={15} color={palette.mutedForeground} />}
-              />
-            )}
+            renderItem={renderBranch}
           />
         </Animated.View>
       )}

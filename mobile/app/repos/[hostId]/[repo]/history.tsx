@@ -201,6 +201,7 @@ export default function RepoHistoryScreen() {
         </Animated.View>
       ) : (
         <FlatList
+          strictMode
           data={entries}
           windowSize={9}
           keyExtractor={(item) => item.commit.hash}
