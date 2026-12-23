@@ -1,0 +1,53 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const block = (i: number) => [`<<<<<<< HEAD`, `ours ${i}`, '=======', `theirs ${i}`, '>>>>>>> feature'];
+const conflicted = Array.from({ length: 40 }, (_, i) => [...Array.from({ length: 20 }, (_, l) => `line ${i}.${l}`), ...block(i)]).flat().join('\n') + '\n';
+
+async function openEditor(page: Page, mode: string) {
+  await page.goto('/?scene=conflict&lang=en');
+  const open = page.getByRole('button', { name: 'Open conflict editor', exact: true });
+  await expect(open).toBeVisible();
+  await page.evaluate(current => {
+    const original = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => command === 'git_get_conflict_versions'
+      ? { base: 'base content\n', ours: 'local content\n', theirs: 'incoming content\n', current }
+      : original(command, args);
+  }, conflicted);
+  await open.click();
+  await page.getByRole('radio', { name: mode, exact: true }).click();
+  await expect(page.getByText('40 conflicts', { exact: true })).toBeVisible();
+}
+
+for (const mode of ['3-way', '2-way']) {
+  test(`${mode} result editor keeps its place while blocks are accepted, undone and saved`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await openEditor(page, mode);
+    const result = page.locator('.monaco-editor').last();
+    const next = page.getByRole('button', { name: /^Next conflict/ });
+    for (let i = 0; i < 20; i++) await next.click();
+    await expect(result.getByText('ours 20', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: /^Theirs/ }).click();
+    await expect(page.getByText('39 conflicts', { exact: true })).toBeVisible();
+    await expect(result.getByText('ours 20', { exact: true })).toHaveCount(0);
+    await expect(result.getByText('theirs 20', { exact: true })).toBeVisible();
+
+    await result.getByText('line 20.19', { exact: true }).click();
+    await page.keyboard.press('Control+z');
+    await expect(page.getByText('40 conflicts', { exact: true })).toBeVisible();
+    await expect(result.getByText('ours 20', { exact: true })).toBeVisible();
+    await page.keyboard.press('Control+y');
+    await expect(page.getByText('39 conflicts', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'All ours', exact: true }).click();
+    await page.getByRole('button', { name: 'Save & stage', exact: true }).click();
+    const saved = () => page.evaluate(() => window.__L8GIT_TEST_CALLS__!.find(call => call.command === 'git_save_resolved_file')?.args?.content);
+    await expect.poll(saved).toBe(Array.from({ length: 40 }, (_, i) => [
+      ...Array.from({ length: 20 }, (_, l) => `line ${i}.${l}`), i === 20 ? 'theirs 20' : `ours ${i}`,
+    ]).flat().join('\n') + '\n');
+    await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await expect(page.locator('.monaco-editor')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}

@@ -6,7 +6,7 @@ import { create } from "zustand";
 
 import { toastError } from "@/lib/error-toast";
 import i18n from "@/lib/i18n";
-import { useRepoStore } from "@/lib/repo-store";
+import { onRepoClosed, useRepoStore } from "@/lib/repo-store";
 import {
   EMPTY_RESTACK_STATE,
   EMPTY_STACK_LIST,
@@ -245,13 +245,8 @@ export function useStackRestackWatcher(path: string) {
   }, [path, state, busy, rebaseInProgress, resume]);
 }
 
-useRepoStore.subscribe((next, previous) => {
-  if (previous.paths === next.paths) return;
-  for (const oldPath of previous.paths) {
-    if (!next.paths.includes(oldPath)) {
-      loadInFlight.delete(oldPath);
-      loadGeneration.delete(oldPath);
-      useStackStore.getState().clear(oldPath);
-    }
-  }
+onRepoClosed((path) => {
+  loadInFlight.delete(path);
+  loadGeneration.delete(path);
+  useStackStore.getState().clear(path);
 });

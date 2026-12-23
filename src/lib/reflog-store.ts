@@ -2,7 +2,7 @@ import { formatBackendError } from '@/lib/backend-error';
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 
-import { useRepoStore } from '@/lib/repo-store';
+import { onRepoClosed, useRepoStore } from '@/lib/repo-store';
 import { sameReflogEntry, type ReflogEntry, type ReflogResetMode, type UndoPreview, type UndoResult } from '@/lib/reflog-format';
 
 export const REFLOG_PAGE_SIZE = 60;
@@ -119,4 +119,17 @@ export const useReflogStore = create<ReflogState>((set, get) => {
       return result;
     },
   };
+});
+
+onRepoClosed((path) => {
+  nextGeneration(path);
+  useReflogStore.setState((state) => {
+    const { [path]: _entries, ...entries } = state.entries;
+    const { [path]: _loading, ...loading } = state.loading;
+    const { [path]: _exhausted, ...exhausted } = state.exhausted;
+    const { [path]: _error, ...error } = state.error;
+    const { [path]: _moreError, ...moreError } = state.moreError;
+    const { [path]: _refreshWarning, ...refreshWarning } = state.refreshWarning;
+    return { entries, loading, exhausted, error, moreError, refreshWarning };
+  });
 });

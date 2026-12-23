@@ -6,7 +6,7 @@ import {
   parseCleanupCandidates,
   type BranchCleanupCandidate,
 } from "@/lib/branch-cleanup";
-import { useRepoStore } from "@/lib/repo-store";
+import { onRepoClosed, useRepoStore } from "@/lib/repo-store";
 
 export type ArchiveRequest = {
   name: string;
@@ -64,17 +64,19 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
         staleDays,
       });
       const parsed = parseCleanupCandidates(raw);
+      if (!(path in get().loading)) return;
       set((s) => ({
         candidates: { ...s.candidates, [path]: parsed },
         loadedAt: { ...s.loadedAt, [path]: Date.now() },
       }));
     } catch (e) {
+      if (!(path in get().loading)) return;
       set((s) => ({
         candidates: { ...s.candidates, [path]: [] },
         error: { ...s.error, [path]: formatBackendError(e) },
       }));
     } finally {
-      set((s) => ({ loading: { ...s.loading, [path]: false } }));
+      set((s) => (path in s.loading ? { loading: { ...s.loading, [path]: false } } : s));
     }
   },
 
@@ -146,3 +148,5 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
       return { candidates, loading, error, loadedAt };
     }),
 }));
+
+onRepoClosed((path) => useBranchCleanupStore.getState().clear(path));

@@ -38,6 +38,22 @@ describe('shared reads', () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
+  it('releases a completed read when it expires but keeps a newer one', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = createReadCache<number>(30_000);
+      await cache.get('old', async () => 1);
+      await cache.get('renewed', async () => 1);
+      vi.advanceTimersByTime(20_000);
+      await cache.get('renewed', async () => 2, true);
+      vi.advanceTimersByTime(10_000);
+      expect(cache.clear('old')).toBe(false);
+      expect(cache.clear('renewed')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refreshes a cached key without evicting its neighbor', async () => {
     const cache = createReadCache<number>(30_000, 2);
     const fetch = vi.fn(async () => 1);

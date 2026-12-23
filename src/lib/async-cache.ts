@@ -25,7 +25,9 @@ export function createReadCache<T>(ttlMs: number, maxEntries = 100) {
             const oldest = completed.keys().next();
             if (!oldest.done) completed.delete(oldest.value);
           }
-          completed.set(key, { at: Date.now(), value: request });
+          const entry = { at: Date.now(), value: request };
+          completed.set(key, entry);
+          setTimeout(() => { if (completed.get(key) === entry) completed.delete(key); }, ttlMs);
         }
         return value;
       }).finally(() => {

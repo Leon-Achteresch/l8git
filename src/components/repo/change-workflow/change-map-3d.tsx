@@ -1,12 +1,19 @@
 import type { ChangeMapNode, MapDependency } from "@/lib/change-workflow/model";
 import { layoutTiles, nodeName, type MapIndex } from "@/lib/change-workflow-ui/map-layout";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 const SIZE = 20;
 const COLORS = { both: 0x8b5cf6, pr: 0x0ea5e9, session: 0xf59e0b, directory: 0x64748b, file: 0x94a3b8 };
+
+type View = {
+  scene: THREE.Scene;
+  controls: OrbitControls;
+  render: () => void;
+  meshes: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[];
+};
 
 /** Shown row that contains `file`: itself or its nearest displayed ancestor directory. */
 function shownAncestor(file: string, shown: Set<string>): string | null {
@@ -28,11 +35,21 @@ export default function ChangeMap3D({ rows, index, dependencies, selected, onCho
 }) {
   const { t } = useTranslation();
   const host = useRef<HTMLDivElement>(null);
+  const view = useRef<View | null>(null);
   const chooseRef = useRef(onChoose);
   chooseRef.current = onChoose;
   const [hover, setHover] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const shownEdges = useRef(0);
+  const links = useMemo(() => {
+    const shown = new Set(rows.map((n) => n.id));
+    const pairs = new Map<string, [string, string]>();
+    for (const dep of dependencies) {
+      const a = shownAncestor(dep.from, shown);
+      const b = shownAncestor(dep.to, shown);
+      if (a && b && a !== b) pairs.set(`${a}\0${b}`, [a, b]);
+    }
+    return [...pairs.values()];
+  }, [rows, dependencies]);
 
   useEffect(() => {
     const el = host.current;
@@ -44,7 +61,6 @@ export default function ChangeMap3D({ rows, index, dependencies, selected, onCho
       setFailed(String(e));
       return;
     }
-    setFailed(null);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     el.appendChild(renderer.domElement);
     renderer.domElement.tabIndex = 0;
@@ -61,71 +77,30 @@ export default function ChangeMap3D({ rows, index, dependencies, selected, onCho
     controls.listenToKeyEvents(renderer.domElement);
     controls.maxPolarAngle = Math.PI / 2.1;
 
-    const disposables: { dispose: () => void }[] = [];
-    const meshes: THREE.Mesh[] = [];
-    const centers = new Map<string, THREE.Vector3>();
-    const maxLeaves = Math.max(1, ...rows.map((n) => index.leaves.get(n.id) ?? 1));
-    for (const { item: n, rect } of layoutTiles(rows.map((n) => ({ item: n, weight: index.leaves.get(n.id) ?? 1 })))) {
-      const h = 0.3 + 6 * Math.log1p(index.leaves.get(n.id) ?? 1) / Math.log1p(maxLeaves);
-      const w = Math.max(0.05, rect.w * SIZE - 0.15);
-      const d = Math.max(0.05, rect.h * SIZE - 0.15);
-      const pr = n.pullRequests.length > 0;
-      const ses = n.sessions.length > 0;
-      const geometry = new THREE.BoxGeometry(w, h, d);
-      const material = new THREE.MeshStandardMaterial({
-        color: pr && ses ? COLORS.both : pr ? COLORS.pr : ses ? COLORS.session : n.kind === "directory" ? COLORS.directory : COLORS.file,
-        emissive: n.id === selected ? 0x333333 : 0x000000,
-      });
-      disposables.push(geometry, material);
-      const mesh = new THREE.Mesh(geometry, material);
-      const cx = (rect.x + rect.w / 2) * SIZE - SIZE / 2;
-      const cz = (rect.y + rect.h / 2) * SIZE - SIZE / 2;
-      mesh.position.set(cx, h / 2, cz);
-      mesh.userData.id = n.id;
-      scene.add(mesh);
-      meshes.push(mesh);
-      centers.set(n.id, new THREE.Vector3(cx, h + 0.2, cz));
-    }
-
-    const shown = new Set(centers.keys());
-    const pairs = new Set<string>();
-    const points: THREE.Vector3[] = [];
-    for (const dep of dependencies) {
-      const a = shownAncestor(dep.from, shown);
-      const b = shownAncestor(dep.to, shown);
-      if (!a || !b || a === b || pairs.has(`${a}\0${b}`)) continue;
-      pairs.add(`${a}\0${b}`);
-      points.push(centers.get(a)!, centers.get(b)!);
-    }
-    shownEdges.current = pairs.size;
-    if (points.length) {
-      const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      const material = new THREE.LineBasicMaterial({ color: 0xe11d48 });
-      disposables.push(geometry, material);
-      scene.add(new THREE.LineSegments(geometry, material));
-    }
-
     const render = () => renderer.render(scene, camera);
-    controls.addEventListener("change", render);
-    const resize = () => {
+    const current: View = { scene, controls, render, meshes: [] };
+    view.current = current;
+    let size = "";
+    const fit = () => {
       const { width, height } = el.getBoundingClientRect();
-      if (!width || !height) return;
+      if (!width || !height || size === `${width}x${height}`) return false;
+      size = `${width}x${height}`;
       renderer.setSize(width, height, false);
       renderer.domElement.style.width = "100%";
       renderer.domElement.style.height = "100%";
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      render();
+      return true;
     };
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(() => { if (fit()) render(); });
     observer.observe(el);
-    resize();
+    fit();
 
     const ray = new THREE.Raycaster();
     const pick = (e: PointerEvent) => {
       const r = renderer.domElement.getBoundingClientRect();
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-      return (ray.intersectObjects(meshes)[0]?.object.userData.id as string | undefined) ?? null;
+      return (ray.intersectObjects(current.meshes)[0]?.object.userData.id as string | undefined) ?? null;
     };
     let down: { x: number; y: number } | null = null;
     const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
@@ -149,18 +124,70 @@ export default function ChangeMap3D({ rows, index, dependencies, selected, onCho
       canvas.removeEventListener("pointermove", onMove);
       observer.disconnect();
       controls.dispose();
-      disposables.forEach((d) => { d.dispose(); });
       renderer.dispose();
+      renderer.forceContextLoss();
       canvas.remove();
+      view.current = null;
     };
-  }, [rows, index, dependencies, selected]);
+  }, []);
+
+  useEffect(() => {
+    const current = view.current;
+    if (!current) return;
+    const group = new THREE.Group();
+    const disposables: { dispose: () => void }[] = [];
+    const centers = new Map<string, THREE.Vector3>();
+    const maxLeaves = Math.max(1, ...rows.map((n) => index.leaves.get(n.id) ?? 1));
+    for (const { item: n, rect } of layoutTiles(rows.map((n) => ({ item: n, weight: index.leaves.get(n.id) ?? 1 })))) {
+      const h = 0.3 + 6 * Math.log1p(index.leaves.get(n.id) ?? 1) / Math.log1p(maxLeaves);
+      const w = Math.max(0.05, rect.w * SIZE - 0.15);
+      const d = Math.max(0.05, rect.h * SIZE - 0.15);
+      const pr = n.pullRequests.length > 0;
+      const ses = n.sessions.length > 0;
+      const geometry = new THREE.BoxGeometry(w, h, d);
+      const material = new THREE.MeshStandardMaterial({
+        color: pr && ses ? COLORS.both : pr ? COLORS.pr : ses ? COLORS.session : n.kind === "directory" ? COLORS.directory : COLORS.file,
+      });
+      disposables.push(geometry, material);
+      const mesh = new THREE.Mesh(geometry, material);
+      const cx = (rect.x + rect.w / 2) * SIZE - SIZE / 2;
+      const cz = (rect.y + rect.h / 2) * SIZE - SIZE / 2;
+      mesh.position.set(cx, h / 2, cz);
+      mesh.userData.id = n.id;
+      group.add(mesh);
+      current.meshes.push(mesh);
+      centers.set(n.id, new THREE.Vector3(cx, h + 0.2, cz));
+    }
+    if (links.length) {
+      const geometry = new THREE.BufferGeometry().setFromPoints(links.flatMap(([a, b]) => [centers.get(a)!, centers.get(b)!]));
+      const material = new THREE.LineBasicMaterial({ color: 0xe11d48 });
+      disposables.push(geometry, material);
+      group.add(new THREE.LineSegments(geometry, material));
+    }
+    current.scene.add(group);
+    current.controls.reset();
+    return () => {
+      current.scene.remove(group);
+      current.meshes = [];
+      disposables.forEach((d) => { d.dispose(); });
+    };
+  }, [rows, index, links]);
+
+  useEffect(() => {
+    const current = view.current;
+    if (!current) return;
+    for (const mesh of current.meshes) mesh.material.emissive.setHex(mesh.userData.id === selected ? 0x333333 : 0x000000);
+    current.render();
+    current.controls.addEventListener("change", current.render);
+    return () => current.controls.removeEventListener("change", current.render);
+  }, [rows, index, links, selected]);
 
   if (failed) return <p role="alert" className="text-[0.6875rem] text-destructive">{t("changeMap.webglFailed", { error: failed })}</p>;
   return (
     <figure className="space-y-1">
       <div ref={host} className="relative h-72 overflow-hidden rounded-md border border-border/50 bg-muted/20" />
       <figcaption className="text-[0.625rem] text-muted-foreground" aria-live="polite">
-        {hover ? nodeName(hover) + ` · ${hover}` : t("changeMap.spaceSummary", { nodes: rows.length, edges: shownEdges.current })}
+        {hover ? nodeName(hover) + ` · ${hover}` : t("changeMap.spaceSummary", { nodes: rows.length, edges: links.length })}
       </figcaption>
     </figure>
   );

@@ -16,6 +16,7 @@ const rendered = vi.hoisted(() => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: rendered.t }) }));
 vi.mock("@/lib/monaco-setup", () => ({}));
+vi.mock("@/lib/use-diff-models", () => ({ useDiffModels: () => ({}) }));
 vi.mock("@monaco-editor/react", () => ({ DiffEditor: () => null, Editor: () => null }));
 vi.mock("@/lib/theme", () => ({ resolveTheme: () => "dark", getStoredTheme: () => "dark" }));
 vi.mock("./use-merge-decorations", () => ({ useMergeDecorations: () => {} }));
