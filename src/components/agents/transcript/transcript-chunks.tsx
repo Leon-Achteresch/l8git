@@ -72,7 +72,7 @@ export function TranscriptChunks({
       },
       { root, rootMargin: "100% 0px" },
     );
-    pending.forEach(element => observer.observe(element));
+    for (const element of pending) observer.observe(element);
     return () => observer.disconnect();
   }, [mounted, chunks.length, scroller]);
 

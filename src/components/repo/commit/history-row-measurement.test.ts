@@ -211,7 +211,7 @@ describe("pooled history row observations", () => {
     const flush = () => {
       const queued = [...frames.values()];
       frames.clear();
-      queued.forEach((cb) => cb());
+      for (const cb of queued) cb();
     };
     const element = row();
     observer.bind(element, 0, "commit-0", 30);
