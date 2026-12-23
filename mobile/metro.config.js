@@ -34,9 +34,11 @@ const exactAliases = new Map([
   ],
 ]);
 
-const INTEROP_JSX_RUNTIME = 'react-native-css-interop/jsx-runtime';
-const LITE_JSX_ORIGIN =
-  /[\\/]node_modules[\\/](?:react-native|@react-native|react-native-reanimated)[\\/]/;
+const INTEROP_JSX_RUNTIMES = new Set([
+  'nativewind/jsx-runtime',
+  'react-native-css-interop/jsx-runtime',
+]);
+const LITE_JSX_RUNTIME = path.resolve(projectRoot, 'lib/interop-lite-jsx.ts');
 
 const upstreamResolveRequest = config.resolver.resolveRequest;
 
@@ -59,10 +61,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
   if (
     platform !== 'web' &&
-    moduleName === INTEROP_JSX_RUNTIME &&
-    LITE_JSX_ORIGIN.test(context.originModulePath)
+    INTEROP_JSX_RUNTIMES.has(moduleName) &&
+    context.originModulePath !== LITE_JSX_RUNTIME
   ) {
-    return { type: 'sourceFile', filePath: path.resolve(projectRoot, 'lib/interop-lite-jsx.ts') };
+    return { type: 'sourceFile', filePath: LITE_JSX_RUNTIME };
   }
 
   const exact = exactAliases.get(moduleName);
