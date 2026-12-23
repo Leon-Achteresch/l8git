@@ -9,7 +9,7 @@ import {
   Workflow,
 } from 'lucide-react-native';
 import * as React from 'react';
-import { Linking, RefreshControl, ScrollView, View } from 'react-native';
+import { Linking, ScrollView, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { EmptyState } from '~/components/empty-state';
@@ -19,7 +19,10 @@ import {
   useRerunWorkflowMutation,
   useWorkflowJobs,
   useWorkflowRun,
+  workflowJobsKey,
+  workflowRunsKey,
 } from '~/components/repo/ci/ci-queries';
+import { CiRefreshControl, CiReloadButton } from '~/components/repo/ci/ci-refresh';
 import { CiStatusIcon } from '~/components/repo/ci/ci-status-icon';
 import {
   CI_TONE,
@@ -45,7 +48,6 @@ import { GlassCircle, GlassPill, SolidPill } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Text } from '~/components/ui/text';
-import { palette } from '~/lib/theme';
 import { cn } from '~/lib/utils';
 
 const RUN_SURFACE: Record<CiState, string> = {
@@ -84,6 +86,7 @@ export default function WorkflowRunDetailScreen() {
   const { run, query: runs } = useWorkflowRun(scope, runId, workflowsSupported);
   const jobs = useWorkflowJobs(scope, runId, workflowsSupported);
   const refresh = useCiRefresh(scope);
+  const jobsKey = workflowJobsKey(scope, runId);
 
   const rerun = useRerunWorkflowMutation(scope);
   const cancel = useCancelWorkflowMutation(scope);
@@ -153,13 +156,7 @@ export default function WorkflowRunDetailScreen() {
             onPress={openOnWeb}
           />
         ) : null}
-        <GlassCircle
-          icon={RotateCw}
-          label="Reload run"
-          size={40}
-          color={jobs.isFetching ? palette.foreground : palette.mutedForeground}
-          onPress={refresh}
-        />
+        <CiReloadButton queryKey={jobsKey} label="Reload run" size={40} onPress={refresh} />
       </View>
 
       {!scope.online ? (
@@ -175,10 +172,9 @@ export default function WorkflowRunDetailScreen() {
           contentContainerClassName="gap-3 px-5 pb-28 pt-1"
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl
-              refreshing={jobs.isRefetching || runs.isRefetching}
+            <CiRefreshControl
+              queryKeys={[jobsKey, workflowRunsKey(scope)]}
               onRefresh={refresh}
-              tintColor={palette.mutedForeground}
             />
           }>
           {run ? (
