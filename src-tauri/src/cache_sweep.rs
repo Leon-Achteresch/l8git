@@ -11,6 +11,7 @@ const CACHES: &[fn() -> bool] = &[
     crate::git::sweep_stats_cache,
     crate::git::sweep_history_cache,
     crate::capability_market::sweep_caches,
+    crate::hub::sweep_replies,
     crate::pr::sweep_patch_caches,
 ];
 
