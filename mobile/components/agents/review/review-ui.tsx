@@ -1,4 +1,5 @@
 import { GitBranch, GitMerge, type LucideIcon } from 'lucide-react-native';
+import * as React from 'react';
 import { View } from 'react-native';
 
 import { FileStatusBadge } from '~/components/shared/file-change-row';
@@ -101,7 +102,7 @@ function statusFor(file: AgentReviewFile): 'A' | 'D' | 'M' {
   return file.additions === 0 && file.deletions > 0 ? 'D' : 'M';
 }
 
-export function ReviewFileRow({
+export const ReviewFileRow = React.memo(function ReviewFileRow({
   file,
   first,
   last,
@@ -113,16 +114,16 @@ export function ReviewFileRow({
   first: boolean;
   last: boolean;
   reviewed: boolean;
-  onPress: () => void;
-  onLongPress?: () => void;
+  onPress: (file: AgentReviewFile) => void;
+  onLongPress?: (file: AgentReviewFile) => void;
 }) {
   const { name, dir } = splitPath(file.path);
   return (
     <PressableRow
       first={first}
       last={last}
-      onPress={onPress}
-      onLongPress={onLongPress}
+      onPress={() => onPress(file)}
+      onLongPress={onLongPress ? () => onLongPress(file) : undefined}
       accessibilityLabel={`Review ${file.path}. ${reviewed ? 'Marked reviewed' : 'Not yet marked reviewed'}`}>
       <View className="flex-row items-center gap-3 px-4 py-3.5">
         <FileStatusBadge status={statusFor(file)} size="sm" />
@@ -164,4 +165,4 @@ export function ReviewFileRow({
       </View>
     </PressableRow>
   );
-}
+});
