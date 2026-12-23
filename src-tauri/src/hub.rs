@@ -8,9 +8,10 @@ use crate::error::{required, Label};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::Value;
+use std::sync::{Arc, LazyLock};
 
 use crate::credentials::HttpsCredential;
-use crate::pr::{detect_provider, Provider, RemoteHandle};
+use crate::pr::{detect_provider, revalidated, sweep_revalidated, Provider, RemoteHandle, Revalidated};
 use crate::providers::{http_client, http_client_without_redirects, shared_client, SharedClient};
 use crate::secrets::{delete_secret, get_secret, set_secret};
 
@@ -37,10 +38,16 @@ struct StoredSecret {
     provider: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct HubResponse {
     status: u16,
-    data: Box<RawValue>,
+    data: Arc<Box<RawValue>>,
+}
+
+static REPLIES: LazyLock<Revalidated<HubResponse>> = LazyLock::new(Default::default);
+
+pub(crate) fn sweep_replies() -> bool {
+    sweep_revalidated(&REPLIES)
 }
 
 #[derive(Deserialize)]
@@ -143,14 +150,14 @@ fn authed(
     }
 }
 
-async fn send(
+fn api_request(
     host: &str,
     provider: Provider,
     secret: &StoredSecret,
     method: &str,
     path: &str,
     body: Option<Value>,
-) -> Result<HubResponse, String> {
+) -> Result<reqwest::RequestBuilder, String> {
     let url = api_url(host, provider, path)?;
     let method = match method.to_ascii_uppercase().as_str() {
         "GET" => reqwest::Method::GET,
@@ -161,13 +168,23 @@ async fn send(
         other => return Err(coded!(HubMethodNotAllowed, method = other)),
     };
     let client = http_client()?;
-    let mut req = authed(client.request(method, &url), provider, secret);
-    req = match body {
+    let req = authed(client.request(method, &url), provider, secret);
+    Ok(match body {
         Some(b) => req.json(&b),
         // GitHub's star/follow endpoints require an explicit zero length on PUT.
         None => req.header("Content-Length", "0"),
-    };
-    let res = req.send().await.map_err(|e| format!("{host}: {e}"))?;
+    })
+}
+
+async fn send(host: &str, request: reqwest::RequestBuilder) -> Result<HubResponse, String> {
+    read_reply(host, request.send().await.map_err(|e| format!("{host}: {e}"))?).await
+}
+
+async fn send_revalidated(host: &str, key: &str, request: reqwest::RequestBuilder) -> Result<HubResponse, String> {
+    revalidated(&REPLIES, key, request, host, |_| (), async |res| read_reply(host, res).await).await
+}
+
+async fn read_reply(host: &str, res: reqwest::Response) -> Result<HubResponse, String> {
     let status = res.status();
     if !status.is_success() {
         if let Some(error) = crate::provider_rate_limit::response_error(&res) {
@@ -199,7 +216,7 @@ async fn send(
             None => coded!(HubGraphqlFailed, host = host),
         });
     }
-    Ok(HubResponse { status: status.as_u16(), data })
+    Ok(HubResponse { status: status.as_u16(), data: Arc::new(data) })
 }
 
 fn load_secret(host: &str, login: &str) -> Result<StoredSecret, String> {
@@ -242,7 +259,7 @@ async fn viewer(host: &str, provider: Provider, secret: &StoredSecret) -> Result
     } else {
         "/user"
     };
-    let reply = send(host, provider, secret, "GET", path, None).await?;
+    let reply = send(host, api_request(host, provider, secret, "GET", path, None)?).await?;
     let v: Value = serde_json::from_str(reply.data.get()).map_err(|e| format!("{host}: {e}"))?;
     let s = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     let (login, name, avatar) = match provider {
@@ -403,10 +420,16 @@ pub async fn hub_connect(
     Ok(out)
 }
 
+fn forget_replies(host: &str, login: &str) {
+    let account = format!("{}/", secret_key(host, login));
+    REPLIES.lock().unwrap_or_else(|error| error.into_inner()).retain(|key, _| !key.starts_with(&account));
+}
+
 #[tauri::command]
 pub async fn hub_disconnect(host: String, login: String) -> Result<(), String> {
     let host = norm_host(&host)?;
     let key = secret_key(&host, &login);
+    forget_replies(&host, &login);
     tokio::task::spawn_blocking(move || {
         let secret = load_secret(&host, &login).ok();
         delete_secret(&key)?;
@@ -447,12 +470,18 @@ pub async fn hub_api(
     body: Option<Value>,
 ) -> Result<HubResponse, String> {
     let host = norm_host(&host)?;
-    let (h, l) = (host.clone(), login);
-    let secret = tokio::task::spawn_blocking(move || load_secret(&h, &l))
+    let account = secret_key(&host, &login);
+    let h = host.clone();
+    let secret = tokio::task::spawn_blocking(move || load_secret(&h, &login))
         .await
         .map_err(|e| e.to_string())??;
     let provider = account_provider(&host, &secret)?;
-    send(&host, provider, &secret, &method, &path, body).await
+    let repeatable = body.is_none() && method.eq_ignore_ascii_case("GET");
+    let request = api_request(&host, provider, &secret, &method, &path, body)?;
+    match provider {
+        Provider::GitHub | Provider::GitLab if repeatable => send_revalidated(&host, &format!("{account}{path}"), request).await,
+        _ => send(&host, request).await,
+    }
 }
 
 #[derive(Serialize)]
@@ -1513,6 +1542,54 @@ mod tests {
         ] {
             assert_eq!(reply_data(body).unwrap().get(), data, "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn unchanged_replies_are_revalidated_with_the_token_of_their_own_account() {
+        use crate::pr::http_fixture::{reply, Fixture};
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let revision = Arc::new(AtomicU32::new(1));
+        let served = revision.clone();
+        let known = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = known.clone();
+        let server = Fixture::start(move |line, headers| {
+            let header = |name: &str| headers.lines().find_map(|line| line.split_once(": ").filter(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.to_string()));
+            let token = header("authorization").unwrap_or_default();
+            if token.contains("expired") {
+                return reply(401, "", "{\"message\":\"Bad credentials\"}");
+            }
+            let etag = format!("\"{}-{}\"", token.replace(' ', "-"), served.load(SeqCst));
+            let sent = header("if-none-match");
+            seen.lock().unwrap().push(sent.clone());
+            if sent.as_deref() == Some(&etag) {
+                return reply(304, "", "");
+            }
+            let status = if line.contains("/stats") { 202 } else { 200 };
+            reply(status, &format!("ETag: {etag}\r\n"), &format!("[\"{token}\", {}]", served.load(SeqCst)))
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let read = async |login: &str, token: &str, path: &str| {
+            let request = client.get(format!("{}{path}", server.url)).header("Authorization", token);
+            let key = format!("{}{path}", secret_key("cache.test", login));
+            send_revalidated("cache.test", &key, request).await.map(|reply| serde_json::to_string(&reply).unwrap())
+        };
+        let own = |token: &str, revision: u32| Ok(format!("{{\"status\":200,\"data\":[\"{token}\", {revision}]}}"));
+        for _ in 0..2 {
+            assert_eq!(read("ann", "ann-token", "/issues").await, own("ann-token", 1));
+            assert_eq!(read("bob", "bob-token", "/issues").await, own("bob-token", 1));
+        }
+        assert_eq!(std::mem::take(&mut *known.lock().unwrap()), [None, None, Some("\"ann-token-1\"".into()), Some("\"bob-token-1\"".into())]);
+        revision.store(2, SeqCst);
+        assert_eq!(read("ann", "ann-token", "/issues").await, own("ann-token", 2));
+        assert_eq!(read("ann", "expired", "/issues").await, Err("cache.test 401: Bad credentials".into()));
+        known.lock().unwrap().clear();
+        for _ in 0..2 {
+            assert!(read("ann", "ann-token", "/stats").await.unwrap().starts_with("{\"status\":202"));
+        }
+        assert_eq!(*known.lock().unwrap(), [None, None]);
+        forget_replies("cache.test", "ann");
+        let left = |login: &str| REPLIES.lock().unwrap().keys().filter(|key| key.starts_with(&secret_key("cache.test", login))).count();
+        assert_eq!((left("ann"), left("bob")), (0, 1));
     }
 
     #[test]

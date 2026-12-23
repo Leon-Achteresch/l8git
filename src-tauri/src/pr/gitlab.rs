@@ -30,7 +30,7 @@ pub fn gitlab_auth_header(username: Option<&str>, token: &str) -> (&'static str,
     }
 }
 
-fn gl_builder(
+pub(super) fn gl_builder(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     method: reqwest::Method,
@@ -93,12 +93,13 @@ pub(super) async fn gl_get_json(
     gl_read_json(res, &h.host).await
 }
 
-pub(super) async fn gl_list<T>(
+pub(super) async fn gl_list<T: Clone + Serialize>(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     host: &str,
     list_url: &str,
     max_pages: u64,
+    cache: &ListPages<T>,
     map: impl Fn(&Value) -> T,
 ) -> Result<Vec<T>, String> {
     let (map, last) = (&map, &AtomicU64::new(max_pages));
@@ -107,11 +108,16 @@ pub(super) async fn gl_list<T>(
             return Ok((Vec::new(), false));
         }
         let url = format!("{list_url}?per_page={LIST_PAGE_SIZE}&page={page}");
-        let res = gl_request(client, cred, reqwest::Method::GET, &url, None).await?;
-        last.fetch_min(header_value(&res, "x-total-pages").unwrap_or(max_pages), Relaxed);
-        let items = into_array(gl_read_json(res, host).await?);
-        let more = items.len() >= LIST_PAGE_SIZE && page < last.load(Relaxed);
-        Ok((items.iter().map(map).collect::<Vec<_>>(), more))
+        let count_pages = |res: &reqwest::Response| {
+            last.fetch_min(header_value(res, "x-total-pages").unwrap_or(max_pages), Relaxed);
+        };
+        let request = gl_builder(client, cred, reqwest::Method::GET, &url);
+        let (items, full) = revalidated(cache, &url, request, "GitLab", count_pages, async |res| {
+            let items = into_array(gl_read_json(res, host).await?);
+            Ok((items.iter().map(map).collect(), items.len() >= LIST_PAGE_SIZE))
+        })
+        .await?;
+        Ok((items, full && page < last.load(Relaxed)))
     })
     .await?;
     Ok(pages.into_iter().flatten().collect())
@@ -540,8 +546,9 @@ pub(super) async fn gl_detail(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<PullRequestDetail, String> {
-    let v = gl_get_json(client, cred, h, &format!("merge_requests/{number}")).await?;
-    Ok(gl_map_detail(&v))
+    let url = gitlab_project_url(h, &format!("merge_requests/{number}"));
+    let request = gl_builder(client, cred, reqwest::Method::GET, &url);
+    revalidated(&PR_DETAILS, &url, request, "GitLab", |_| (), async |res| Ok(gl_map_detail(&gl_read_json(res, &h.host).await?))).await
 }
 
 pub(super) async fn gl_commits(
@@ -551,7 +558,7 @@ pub(super) async fn gl_commits(
     number: u64,
 ) -> Result<Vec<PrCommit>, String> {
     let url = gitlab_project_url(h, &format!("merge_requests/{number}/commits"));
-    gl_list(client, cred, &h.host, &url, 20, gl_map_commit).await
+    gl_list(client, cred, &h.host, &url, 20, &COMMIT_PAGES, gl_map_commit).await
 }
 
 const LIST_PAGE_SIZE: usize = 100;
@@ -697,6 +704,8 @@ async fn gl_file_patch_at(
     }
 }
 
+pub(super) static DISCUSSION_PAGES: LazyLock<ListPages<Vec<PrComment>>> = LazyLock::new(Default::default);
+
 pub(super) async fn gl_conversation(
     client: &reqwest::Client,
     cred: &HttpsCredential,
@@ -706,7 +715,7 @@ pub(super) async fn gl_conversation(
     let discussions_url = gitlab_project_url(h, &format!("merge_requests/{number}/discussions"));
     let approvals_suffix = format!("merge_requests/{number}/approvals");
     let (discussions, approvals) = tokio::join!(
-        gl_list(client, cred, &h.host, &discussions_url, 10, gl_map_discussion),
+        gl_list(client, cred, &h.host, &discussions_url, 10, &DISCUSSION_PAGES, gl_map_discussion),
         gl_get_json(client, cred, h, &approvals_suffix),
     );
     let mut comments: Vec<PrComment> = discussions?.into_iter().flatten().collect();
@@ -725,12 +734,10 @@ pub(super) async fn gl_checks(
     number: u64,
 ) -> Result<Vec<PrCheck>, String> {
     let url = gitlab_project_url(h, &format!("merge_requests/{number}/pipelines"));
-    let pipelines = gl_list(client, cred, &h.host, &url, 1, |v| (v["id"].as_u64(), gl_pipeline_to_pr_check(v))).await?;
-    let latest = pipelines.first().and_then(|(id, _)| *id);
-    let mut out: Vec<PrCheck> = pipelines.into_iter().map(|(_, check)| check).collect();
-    if let Some(latest) = latest {
+    let mut out = gl_list(client, cred, &h.host, &url, 1, &CHECK_PAGES, gl_pipeline_to_pr_check).await?;
+    if let Some(latest) = out.first().and_then(|pipeline| pipeline.check_suite_id.clone()) {
         let url = gitlab_project_url(h, &format!("pipelines/{latest}/jobs"));
-        if let Ok(jobs) = gl_list(client, cred, &h.host, &url, 2, gl_job_to_pr_check).await {
+        if let Ok(jobs) = gl_list(client, cred, &h.host, &url, 2, &CHECK_PAGES, gl_job_to_pr_check).await {
             out.extend(jobs);
         }
     }
@@ -745,7 +752,7 @@ pub(super) async fn gl_checks_for_commit(
 ) -> Result<Vec<PrCheck>, String> {
     let enc = encode_uri_component(sha);
     let url = gitlab_project_url(h, &format!("repository/commits/{enc}/statuses"));
-    gl_list(client, cred, &h.host, &url, 2, gl_commit_status_to_pr_check).await
+    gl_list(client, cred, &h.host, &url, 2, &CHECK_PAGES, gl_commit_status_to_pr_check).await
 }
 
 #[cfg(test)]
@@ -797,11 +804,37 @@ mod tests {
             });
             let (client, cred) = setup();
             let url = format!("{}/rows", server.url);
-            let found = gl_list(&client, &cred, "fixture", &url, 10, |row| row.as_u64().unwrap()).await.unwrap();
+            let found = gl_list(&client, &cred, "fixture", &url, 10, &ListPages::default(), |row| row.as_u64().unwrap()).await.unwrap();
             assert_eq!(found, (0..rows).collect::<Vec<_>>());
             assert_eq!(server.requests().len(), requests);
-            let capped = gl_list(&client, &cred, "fixture", &url, 2, |row| row.as_u64().unwrap()).await.unwrap();
+            let capped = gl_list(&client, &cred, "fixture", &url, 2, &ListPages::default(), |row| row.as_u64().unwrap()).await.unwrap();
             assert_eq!(capped.len() as u64, rows.min(200));
+        }
+    }
+
+    #[tokio::test]
+    async fn rows_on_a_new_page_are_found_while_earlier_pages_are_unchanged() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let rows = Arc::new(AtomicU64::new(100));
+        let served = rows.clone();
+        let server = Fixture::start(move |line, headers| {
+            let page: u64 = line.split("&page=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            let rows = served.load(SeqCst);
+            let body = json!(((page - 1) * 100..(page * 100).min(rows)).collect::<Vec<_>>()).to_string();
+            let answer = format!("X-Total-Pages: {}\r\nETag: \"{page}-{}\"\r\n", rows.div_ceil(100), body.len());
+            match headers.contains(&format!("\"{page}-{}\"", body.len())) {
+                true => reply(304, &answer, ""),
+                false => reply(200, &answer, &body),
+            }
+        });
+        let (client, cred) = setup();
+        let (url, cache) = (format!("{}/rows", server.url), ListPages::default());
+        for (total, requests) in [(100, 1), (100, 1), (101, 2), (101, 2), (99, 1)] {
+            rows.store(total, SeqCst);
+            let before = server.requests().len();
+            let found = gl_list(&client, &cred, "fixture", &url, 10, &cache, |row| row.as_u64().unwrap()).await.unwrap();
+            assert_eq!(found, (0..total).collect::<Vec<_>>());
+            assert_eq!(server.requests().len() - before, requests, "{total}");
         }
     }
 

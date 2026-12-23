@@ -68,7 +68,7 @@ pub(super) fn looks_binary(content: &[u8]) -> bool {
 /// Sniff up to 8 KB of a file to decide whether it is binary and count
 /// newlines for text files, without slurping the entire file into memory.
 /// Returns `(is_binary, line_count_if_text)`.
-fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
+fn sniff_untracked(path: &std::path::Path, chunk: &mut Vec<u8>) -> Option<(bool, u32)> {
     use std::fs::OpenOptions;
     use std::io::Read;
 
@@ -83,9 +83,9 @@ fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    let mut head = [0u8; 8192];
-    let n = file.read(&mut head).ok()?;
-    let head = &head[..n];
+    chunk.resize(32 * 1024, 0);
+    let n = file.read(&mut chunk[..8192]).ok()?;
+    let head = &chunk[..n];
 
     if head.contains(&0) {
         return Some((true, 0));
@@ -95,15 +95,14 @@ fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
     // then stream the rest counting newlines only.
     let mut newlines = memchr::memchr_iter(b'\n', head).count() as u32;
     let mut last_byte = head.last().copied();
-    let mut buf = [0u8; 16 * 1024];
     loop {
-        let r = match file.read(&mut buf) {
+        let r = match file.read(chunk) {
             Ok(0) => break,
             Ok(r) => r,
             Err(_) => return None,
         };
-        newlines = newlines.saturating_add(memchr::memchr_iter(b'\n', &buf[..r]).count() as u32);
-        last_byte = Some(buf[r - 1]);
+        newlines = newlines.saturating_add(memchr::memchr_iter(b'\n', &chunk[..r]).count() as u32);
+        last_byte = Some(chunk[r - 1]);
     }
 
     let lines = if last_byte.is_none() {
@@ -259,6 +258,7 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
     let previous = sniff_cache().lock().ok().and_then(|mut cache| cache.remove(repo)).unwrap_or_default();
     let mut sniffed = SniffCache::new();
     let mut entries = Vec::new();
+    let mut chunk = Vec::new();
     let mut iter = out.split_terminator('\0').peekable();
     let (has_upstream, upstream_sync) = if include_upstream {
         iter.next_if(|record| record.starts_with("## "))
@@ -305,7 +305,7 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
                 let stamp = (meta.len(), settled);
                 let result = match previous.get(&file_path) {
                     Some((known, result)) if *known == stamp => Some(*result),
-                    _ => sniff_untracked(&abs),
+                    _ => sniff_untracked(&abs, &mut chunk),
                 };
                 if let (Some(result), Some(_)) = (result, settled) {
                     sniffed.insert(file_path.clone(), (stamp, result));

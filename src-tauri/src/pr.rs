@@ -35,7 +35,11 @@ pub(crate) fn sweep_patch_caches() -> bool {
         | sweep_revalidated(&PULL_REQUEST_PAGES)
         | sweep_revalidated(&WORKFLOW_RUNS)
         | sweep_revalidated(&WORKFLOW_JOBS)
-        | sweep_revalidated(&PR_HEADS)
+        | sweep_revalidated(&PR_DETAILS)
+        | sweep_revalidated(&COMMIT_PAGES)
+        | sweep_revalidated(&COMMENT_PAGES)
+        | sweep_revalidated(&REVIEW_PAGES)
+        | sweep_revalidated(&DISCUSSION_PAGES)
         | sweep_revalidated(&CHECK_PAGES)
         | views::sweep_sent_rows()
 }
@@ -74,7 +78,7 @@ pub struct Reviewer {
     avatar: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PullRequestDetail {
     #[serde(flatten)]
     base: PullRequest,
@@ -88,7 +92,7 @@ pub struct PullRequestDetail {
     auto_merge_method: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrCommit {
     hash: String,
     short_hash: String,
@@ -121,7 +125,7 @@ pub struct PrFile {
     patch: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrComment {
     id: String,
     author: String,
@@ -150,7 +154,7 @@ pub struct ReviewDraftComment {
     pub start_side: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrReview {
     id: String,
     author: String,
@@ -1371,13 +1375,13 @@ pub struct PullRequestPage {
 static PULL_REQUEST_PAGES: LazyLock<Revalidated<PullRequestPage>> = LazyLock::new(Default::default);
 
 async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle, page: u64, history: bool) -> Result<PullRequestPage, String> {
-    let (items, more, last_page): (Vec<PullRequest>, bool, u64) = match h.provider {
+    match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
             let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
             let size = if history || h.provider == Provider::Gitea { 50 } else { 100 };
             let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page={size}&limit={size}&page={page}&sort={sort}&direction=desc"));
-            return github_revalidated(client, cred, &url, &PULL_REQUEST_PAGES, async |res| {
+            github_revalidated(client, cred, &url, &PULL_REQUEST_PAGES, async |res| {
                 let linked = has_next_page(&res);
                 let last_page = linked_last_page(&res).unwrap_or(0);
                 let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
@@ -1386,24 +1390,28 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
                 let items = prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect();
                 Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
             })
-            .await;
+            .await
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
             let url = gitlab_project_url(h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}"));
-            let res = gl_request(client, cred, reqwest::Method::GET, &url, None).await?;
-            let last = header_value(&res, "x-total-pages").unwrap_or(0);
-            let val = gl_read_json(res, &h.host).await?;
-            let arr = val.as_array().ok_or("Invalid merge request response")?;
-            (arr.iter().map(gl_map_mr).collect(), arr.len() == 50, last)
+            let request = gl_builder(client, cred, reqwest::Method::GET, &url);
+            revalidated(&PULL_REQUEST_PAGES, &url, request, "GitLab", |_| (), async |res| {
+                let last_page = header_value(&res, "x-total-pages").unwrap_or(0);
+                let val = gl_read_json(res, &h.host).await?;
+                let arr = val.as_array().ok_or("Invalid merge request response")?;
+                let next_page = (arr.len() == 50).then_some(page + 1);
+                Ok(PullRequestPage { items: arr.iter().map(gl_map_mr).collect(), next_page, last_page })
+            })
+            .await
         }
         Provider::Bitbucket => {
             let state = if history { "state=MERGED&state=DECLINED&state=SUPERSEDED" } else { "state=OPEN" };
-            bb_list_page(client, cred, h, page, state).await?
+            let (items, more, last_page) = bb_list_page(client, cred, h, page, state).await?;
+            Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
         }
-        Provider::Unsupported => return Err(unsupported_provider_err(&h.host)),
-    };
-    Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
+        Provider::Unsupported => Err(unsupported_provider_err(&h.host)),
+    }
 }
 
 /// Explicit history pagination; no silent 500-entry cutoff or speculative requests.
@@ -1571,11 +1579,11 @@ pub async fn pr_checks(path: String, number: u64) -> Result<Vec<PrCheck>, String
     let client = http_client()?;
     match h.provider {
         Provider::GitHub => {
-            let head_sha = gh_head_sha(&client, &cred, &h, number).await?;
+            let head_sha = gh_detail(&client, &cred, &h, number).await?.head_sha;
             gh_checks(&client, &cred, &h, &head_sha).await
         }
         Provider::Gitea => {
-            let head_sha = gh_head_sha(&client, &cred, &h, number).await?;
+            let head_sha = gh_detail(&client, &cred, &h, number).await?.head_sha;
             gh_legacy_commit_statuses(&client, &cred, &h, &head_sha).await
         }
         Provider::Bitbucket => bb_checks(&client, &cred, &h, number).await,
@@ -1599,12 +1607,11 @@ pub async fn repo_commit_checks(path: String) -> Result<RepoCommitChecks, String
             return Err(github_only(Label::HubChecks));
         }
         let url = github_repo_api_url(&h, "commits/HEAD");
-        let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
         // 409 = empty repository: nothing to check yet.
-        if res.status() == reqwest::StatusCode::CONFLICT {
+        let Some(sha) = gh_default_head(&client, &cred, &h.host, &url).await? else {
             return Ok(RepoCommitChecks { head_sha: String::new(), checks: vec![] });
-        }
-        str_or_empty(&github_read_json(res, &h.host).await?["sha"])
+        };
+        sha
     } else {
         run_git_merged_output(&p, &["rev-parse", "HEAD"])?
             .trim()
