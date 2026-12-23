@@ -101,7 +101,7 @@ type Session = {
   cols: number;
   rows: number;
   container: HTMLDivElement | null;
-  snapshot: string | null;
+  snapshot: Uint8Array | null;
   searchQuery: string | null;
   dormantRing: DormantRing;
   hasSlot: boolean;
