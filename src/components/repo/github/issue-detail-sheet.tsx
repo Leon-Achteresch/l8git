@@ -181,7 +181,7 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
               </ul>
               {commentPage.hasMore && (
                 <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => void listComments(a, repo, number, commentPage.page + 1).then((r) => startTransition(() => {
-                  setComments((p) => [...p, ...r.items]);
+                  setComments((p) => [...p, ...r.items.filter((c) => !p.some((o) => o.id === c.id))]);
                   setCommentPage({ page: r.page, hasMore: r.hasMore });
                 }), (e) => toastError(String(e)))}>{t("ghx.loadMore")}</Button>
               )}

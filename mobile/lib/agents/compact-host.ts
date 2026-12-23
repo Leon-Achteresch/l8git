@@ -20,8 +20,17 @@ interface TaggedRows {
 
 const MAX_LISTS = 4;
 
-const lists = new Map<string, { tag: string; rows: unknown[] }>();
-let transcript: { key: string; tag: string; entries: unknown[] } | null = null;
+const lists = new Map<string, { hostId: string | null; tag: string; rows: unknown[] }>();
+let transcript: { hostId: string | null; key: string; tag: string; entries: unknown[] } | null = null;
+
+export function clearKeptReplies(hostId: string): void {
+  for (const [key, value] of lists) {
+    if (value.hostId === hostId) lists.delete(key);
+  }
+  if (transcript?.hostId === hostId) {
+    transcript = null;
+  }
+}
 
 async function listSessions(client: HostClient, cmd: string, args: Args): Promise<unknown[]> {
   const key = JSON.stringify([client.hostId, cmd, args]);
@@ -37,9 +46,10 @@ async function listSessions(client: HostClient, cmd: string, args: Args): Promis
   const previous = known?.rows ?? [];
   const rows = reply.data?.map((row) => (typeof row === 'number' ? previous[row] : row)) ?? previous;
   lists.delete(key);
-  lists.set(key, { tag: reply.tag, rows });
+  lists.set(key, { hostId: client.hostId, tag: reply.tag, rows });
   if (lists.size > MAX_LISTS) {
-    lists.delete(lists.keys().next().value!);
+    const oldest = lists.keys().next().value;
+    if (oldest !== undefined) lists.delete(oldest);
   }
   return rows;
 }
@@ -56,7 +66,7 @@ async function readTranscript(client: HostClient, cmd: string, args: Args): Prom
     return reply;
   }
   const entries = reply.tail && known ? [...known.entries, ...reply.entries] : reply.entries;
-  transcript = { key, tag: reply.tag, entries };
+  transcript = { hostId: client.hostId, key, tag: reply.tag, entries };
   return { summary: reply.summary, entries };
 }
 

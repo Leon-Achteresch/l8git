@@ -4,6 +4,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
+import { clearKeptReplies } from './agents/compact-host';
 import { NoLanEndpointError, requireLanEndpoints } from './endpoints';
 import { ProtocolClient, parsePairing, type HostInfo, type HostPairing } from './protocol/client';
 import { decodePsk } from './protocol/crypto';
@@ -249,6 +250,7 @@ export const useConnections = create<ConnectionsState>((set, get) => {
 
     forgetHost: async (hostId) => {
       get().disconnect(hostId);
+      clearKeptReplies(hostId);
       const meta = get().hosts.find((host) => host.hostId === hostId);
       if (meta) {
         await SecureStore.deleteItemAsync(meta.secureKey).catch(() => undefined);
