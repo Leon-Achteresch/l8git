@@ -106,15 +106,19 @@ describe("TravelScene", () => {
     expect([...scene.tiles.keys()].filter((key) => key >= 0).sort()).toEqual([0, 1]);
   });
 
-  it("collapses crowded folders so the tile count stays bounded", () => {
+  it("groups crowded files so every file is counted and the tile count stays bounded", () => {
     const count = 60_000;
     const paths = Array.from({ length: count }, (_, i) => (i < 30_000 ? `flat-${i}` : `pkg/${i % 50}/file-${i}`));
     const model = new TravelModel({ paths, files: paths.map((_, i) => i), authors: ["Ada"], truncated: false, commits: [{ hash: "1", ts: 1, author: 0, subject: "", changes: [] }] });
     const scene = new TravelScene(model, false);
     scene.relayout(1000, 700);
     expect(model.fileCount).toBe(count);
-    expect(scene.tiles.size).toBeLessThan((1000 * 700) / 40);
-    expect(scene.tiles.size).toBeGreaterThan(0);
+    const tiles = [...scene.tiles.values()].filter((tile) => !tile.frame);
+    expect(tiles.length).toBeLessThan((1000 * 700) / 45);
+    expect(tiles.length).toBeGreaterThan(1_000);
+    expect(tiles.reduce((sum, tile) => sum + tile.count, 0)).toBe(count);
+    scene.flash([0, 59_999]);
+    expect(tiles.filter((tile) => tile.flash > 0)).toHaveLength(2);
   });
 });
 

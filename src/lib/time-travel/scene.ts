@@ -4,9 +4,12 @@ import { baseName, type TravelDir, type TravelModel } from "@/lib/time-travel/mo
 export type ColorMode = "heat" | "author";
 export type SceneTheme = { background: string; tile: string; accent: string; text: string; muted: string; dark: boolean };
 
-type Tile = Rect & { goal: Rect; file: number; dir: TravelDir | null; frame: boolean; flash: number; pass: number };
+type TileContent = { dir: TravelDir; name: string; count: number; heat: number; author: number; frame: boolean };
+export type Tile = Rect & TileContent & { file: number; goal: Rect; flash: number; pass: number };
 
-const MIN_TILE_AREA = 40;
+const MIN_TILE_AREA = 90;
+const ROUNDED_FROM = 12;
+const FOLDER_WEIGHT = 0.8;
 const HEADER = 15;
 const SETTLE_MS = 130;
 const FLASH_MS = 900;
@@ -21,6 +24,7 @@ const frameKey = (dir: TravelDir) => -(dir.id * 2 + 2);
 
 export class TravelScene {
   readonly tiles = new Map<number, Tile>();
+  private readonly groupSize = new Map<TravelDir, number>();
   private pass = 0;
   private peak = 1;
 
@@ -31,6 +35,7 @@ export class TravelScene {
 
   relayout(width: number, height: number) {
     this.pass++;
+    this.groupSize.clear();
     this.peak = Math.max(4, this.model.hotspots(1)[0]?.count ?? 0);
     if (this.model.root.live > 0) this.expand(this.model.root, { x: 0, y: 0, w: width, h: height });
     for (const [key, tile] of this.tiles) {
@@ -42,8 +47,10 @@ export class TravelScene {
 
   flash(files: readonly number[]) {
     for (const file of files) {
-      let tile = this.tiles.get(file);
-      for (let dir: TravelDir | null = this.model.dirOf[file]; !tile && dir; dir = dir.parent) tile = this.tiles.get(blockKey(dir));
+      const home = this.model.dirOf[file];
+      const size = this.groupSize.get(home);
+      let tile = size ? this.tiles.get(home.files[Math.floor(this.model.slotOf[file] / size) * size]) : undefined;
+      for (let dir: TravelDir | null = home; !tile && dir; dir = dir.parent) tile = this.tiles.get(blockKey(dir));
       if (tile) tile.flash = FLASH_MS;
     }
   }
@@ -82,7 +89,6 @@ export class TravelScene {
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, mode: ColorMode, theme: SceneTheme) {
     ctx.fillStyle = theme.background;
     ctx.fillRect(0, 0, width, height);
-    const { heat, lastAuthor, history } = this.model;
     const scale = Math.log1p(this.peak);
     const labels: Tile[] = [];
     for (const tile of this.tiles.values()) {
@@ -93,28 +99,27 @@ export class TravelScene {
       const w = tile.w - 1;
       const h = tile.h - 1;
       if (w <= 0 || h <= 0) continue;
-      const changes = tile.dir ? tile.dir.heat / Math.max(1, tile.dir.live) : heat[tile.file];
-      const author = tile.dir ? -1 : lastAuthor[tile.file];
-      const round = Math.min(3, w / 4, h / 4);
-      const box = () => {
+      const { heat: changes, author } = tile;
+      const rounded = w >= ROUNDED_FROM && h >= ROUNDED_FROM && "roundRect" in ctx;
+      if (rounded) {
         ctx.beginPath();
-        if (round >= 1) ctx.roundRect(tile.x, tile.y, w, h, round);
-        else ctx.rect(tile.x, tile.y, w, h);
-      };
-      box();
+        ctx.roundRect(tile.x, tile.y, w, h, 3);
+      }
+      const fill = () => (rounded ? ctx.fill() : ctx.fillRect(tile.x, tile.y, w, h));
       ctx.fillStyle = theme.tile;
-      ctx.fill();
+      fill();
       if (mode === "author" ? author >= 0 : changes > 0) {
         ctx.globalAlpha = mode === "author" ? 0.75 : 0.12 + 0.88 * Math.min(1, Math.log1p(changes) / scale);
         ctx.fillStyle = mode === "author" ? authorColor(author, theme.dark) : theme.accent;
-        ctx.fill();
+        fill();
         ctx.globalAlpha = 1;
       }
       if (tile.flash > 0) {
         ctx.globalAlpha = this.animate ? tile.flash / FLASH_MS : 1;
         ctx.strokeStyle = theme.text;
         ctx.lineWidth = 2;
-        ctx.stroke();
+        if (rounded) ctx.stroke();
+        else ctx.strokeRect(tile.x, tile.y, w, h);
         ctx.globalAlpha = 1;
       }
     }
@@ -122,11 +127,10 @@ export class TravelScene {
     ctx.textAlign = "left";
     for (const tile of this.tiles.values()) {
       if (tile.frame || tile.flash <= 0 || tile.w < 60 || tile.h < 18) continue;
-      const name = tile.dir ? tile.dir.name : baseName(history.paths[tile.file]);
-      this.label(ctx, name, tile, tile.y + 9, theme.text, "500 11px", theme.background);
+      this.label(ctx, tile.name, tile, tile.y + 9, theme.text, "500 11px", theme.background);
     }
     for (const tile of labels) {
-      if (tile.dir && tile.w > 34 && tile.h > HEADER) this.label(ctx, tile.dir.name, tile, tile.y + HEADER / 2, theme.muted, "500 10px");
+      if (tile.w > 34 && tile.h > HEADER) this.label(ctx, tile.name, tile, tile.y + HEADER / 2, theme.muted, "500 10px");
     }
   }
 
@@ -147,40 +151,75 @@ export class TravelScene {
   }
 
   private expand(dir: TravelDir, rect: Rect) {
-    const { live } = this.model;
-    const items: { item: TravelDir | number; weight: number }[] = [];
-    for (const child of dir.dirs) if (child.live > 0) items.push({ item: child, weight: child.live });
-    for (const file of dir.files) if (live[file]) items.push({ item: file, weight: 1 });
-    if (items.length * MIN_TILE_AREA > rect.w * rect.h) {
-      this.place(blockKey(dir), -1, dir, false, rect);
+    const { live, heat, lastAuthor, history } = this.model;
+    const area = rect.w * rect.h;
+    const items: { item: TravelDir | TileContent; key: number; weight: number }[] = [];
+    let total = 0;
+    let loose = dir.live;
+    for (const child of dir.dirs) {
+      if (child.live === 0) continue;
+      const weight = child.live ** FOLDER_WEIGHT;
+      items.push({ item: child, key: 0, weight });
+      total += weight;
+      loose -= child.live;
+    }
+    if (items.length * MIN_TILE_AREA > area) {
+      this.place(blockKey(dir), this.block(dir), rect);
       return;
     }
-    for (const { item, rect: tile } of layoutTiles(items, rect)) {
-      if (typeof item === "number") {
-        this.place(item, item, null, false, tile);
+    if (loose > 0) {
+      const looseWeight = loose ** FOLDER_WEIGHT;
+      const areaPerFile = (area * looseWeight) / (total + looseWeight) / loose;
+      const size = areaPerFile >= MIN_TILE_AREA ? 1 : 2 ** Math.ceil(Math.log2(MIN_TILE_AREA / areaPerFile));
+      this.groupSize.set(dir, size);
+      const groups: typeof items = [];
+      for (let start = 0; start < dir.files.length; start += size) {
+        let count = 0;
+        let hottest = -1;
+        for (let slot = start; slot < Math.min(start + size, dir.files.length); slot++) {
+          const file = dir.files[slot];
+          if (!live[file]) continue;
+          count++;
+          if (hottest < 0 || heat[file] > heat[hottest]) hottest = file;
+        }
+        if (count === 0) continue;
+        groups.push({
+          item: { dir, name: baseName(history.paths[hottest]), count, heat: heat[hottest], author: lastAuthor[hottest], frame: false },
+          key: dir.files[start],
+          weight: 1,
+        });
+      }
+      for (const group of groups) items.push({ ...group, weight: looseWeight / groups.length });
+    }
+    for (const { item: entry, rect: tile } of layoutTiles(items.map((item) => ({ item, weight: item.weight })), rect)) {
+      const { item, key } = entry;
+      if ("frame" in item) {
+        this.place(key, item, tile);
         continue;
       }
-      if ((tile.w * tile.h) / item.live < MIN_TILE_AREA) {
-        this.place(blockKey(item), -1, item, false, tile);
+      if (tile.w * tile.h < MIN_TILE_AREA * 2) {
+        this.place(blockKey(item), this.block(item), tile);
         continue;
       }
-      const roomy = tile.w > 34 && tile.h > HEADER * 2;
-      if (!roomy) {
+      if (tile.w <= 34 || tile.h <= HEADER * 2) {
         this.expand(item, tile);
         continue;
       }
-      this.place(frameKey(item), -1, item, true, tile);
+      this.place(frameKey(item), { ...this.block(item), frame: true }, tile);
       this.expand(item, { x: tile.x + 1, y: tile.y + HEADER, w: tile.w - 3, h: tile.h - HEADER - 2 });
     }
   }
 
-  private place(key: number, file: number, dir: TravelDir | null, frame: boolean, goal: Rect) {
+  private block(dir: TravelDir): TileContent {
+    return { dir, name: dir.name, count: dir.live, heat: dir.heat / Math.max(1, dir.live), author: -1, frame: false };
+  }
+
+  private place(key: number, content: TileContent, goal: Rect) {
     const known = this.tiles.get(key);
     if (known) {
-      known.goal = goal;
-      known.pass = this.pass;
+      Object.assign(known, content, { goal, pass: this.pass });
       return;
     }
-    this.tiles.set(key, { ...(this.animate ? centre(goal) : goal), goal, file, dir, frame, flash: 0, pass: this.pass });
+    this.tiles.set(key, { ...(this.animate ? centre(goal) : goal), ...content, file: key, goal, flash: 0, pass: this.pass });
   }
 }

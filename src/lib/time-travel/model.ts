@@ -56,12 +56,13 @@ function buildTree(paths: readonly string[]) {
     dir.dirs.sort(order((child) => child.name));
     dir.files.sort(order((file) => paths[file]));
   }
-  return { root: dirs[0], dirOf };
+  return { root: dirs[0], dirs, dirOf };
 }
 
 export class TravelModel {
   readonly root: TravelDir;
   readonly dirOf: TravelDir[];
+  readonly slotOf: Uint32Array;
   readonly live: Uint8Array;
   readonly heat: Uint32Array;
   readonly lastAuthor: Int32Array;
@@ -75,6 +76,12 @@ export class TravelModel {
     const tree = buildTree(paths);
     this.root = tree.root;
     this.dirOf = tree.dirOf;
+    this.slotOf = new Uint32Array(paths.length);
+    for (const dir of tree.dirs) {
+      dir.files.forEach((file, slot) => {
+        this.slotOf[file] = slot;
+      });
+    }
     this.live = new Uint8Array(paths.length);
     this.heat = new Uint32Array(paths.length);
     this.lastAuthor = new Int32Array(paths.length).fill(-1);

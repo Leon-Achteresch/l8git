@@ -211,7 +211,7 @@ export function TimeTravelPlayer({
             onPointerMove={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
               const tile = scene.hit(event.clientX - box.left, event.clientY - box.top);
-              setHover(!tile ? null : tile.dir ? t("timeTravel.folderInfo", { name: tile.dir.name || "/", count: tile.dir.live }) : t("timeTravel.fileInfo", { path: history.paths[tile.file], count: model.heat[tile.file] }));
+              setHover(!tile ? null : tile.file < 0 || tile.count > 1 ? t("timeTravel.folderInfo", { name: tile.dir.name || "/", count: tile.count }) : t("timeTravel.fileInfo", { path: history.paths[tile.file], count: tile.heat }));
             }}
             onPointerLeave={() => setHover(null)}
           />
