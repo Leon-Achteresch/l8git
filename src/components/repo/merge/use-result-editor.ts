@@ -10,6 +10,7 @@ function replaceChangedLines(editor: CodeEditor, next: string) {
   if (!edit) return;
   const from = model.getPositionAt(edit.start);
   const to = model.getPositionAt(edit.end);
+  editor.pushUndoStop();
   editor.executeEdits("", [{
     range: { startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column },
     text: edit.text,

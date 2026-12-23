@@ -182,6 +182,10 @@ fn resolved_fetch_target(repo: &Path, remote: &str, url: &[u8], configured: &[u8
     if remote.is_empty() || remote == "." || remote.starts_with('-') || remote.trim() != remote {
         return None;
     }
+    let prefix = format!("remote.{remote}.");
+    if configured.split(|byte| *byte == 0).any(|entry| !entry.is_empty() && !entry.starts_with(prefix.as_bytes())) {
+        return None;
+    }
     let values = |field: &str| {
         let key = format!("remote.{remote}.{field}");
         configured

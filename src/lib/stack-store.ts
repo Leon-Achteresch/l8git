@@ -247,6 +247,6 @@ export function useStackRestackWatcher(path: string) {
 
 onRepoClosed((path) => {
   loadInFlight.delete(path);
-  loadGeneration.delete(path);
+  loadGeneration.set(path, (loadGeneration.get(path) ?? 0) + 1);
   useStackStore.getState().clear(path);
 });

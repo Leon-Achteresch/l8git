@@ -1070,7 +1070,7 @@ export const useRepoStore = create<RepoState>()(
           stp.resolve();
         }
         rebaseInFlight.delete(path);
-        rebaseGeneration.delete(path);
+        rebaseGeneration.set(path, (rebaseGeneration.get(path) ?? 0) + 1);
         loadMoreInFlight.delete(path);
         loadMoreSearchInFlight.delete(path);
         forgetRepoViewState(path);
@@ -1186,7 +1186,7 @@ export const useRepoStore = create<RepoState>()(
         for (const p of get().paths) {
           if (p in get().favicons) continue;
           void loadFavicon(p).then(icon => {
-            set(s => (p in s.favicons ? s : { favicons: { ...s.favicons, [p]: icon } }));
+            set(s => (!s.paths.includes(p) || p in s.favicons ? s : { favicons: { ...s.favicons, [p]: icon } }));
           });
         }
       },
@@ -1633,6 +1633,7 @@ export const useRepoStore = create<RepoState>()(
           ) {
             return cur;
           }
+          if (!get().paths.includes(path)) return next;
           set(s => ({
             cherryPickState: { ...s.cherryPickState, [path]: next },
           }));
@@ -1664,6 +1665,7 @@ export const useRepoStore = create<RepoState>()(
           ) {
             return cur;
           }
+          if (!get().paths.includes(path)) return next;
           set(s => ({
             mergeState: { ...s.mergeState, [path]: next },
           }));
@@ -1974,11 +1976,13 @@ export const useRepoStore = create<RepoState>()(
           const list = await invoke<SubmoduleEntry[]>('list_submodules', {
             path,
           });
+          if (!get().paths.includes(path)) return;
           set(s => ({
             submodules: { ...s.submodules, [path]: list },
             submodulesLoading: { ...s.submodulesLoading, [path]: false },
           }));
         } catch (e) {
+          if (!get().paths.includes(path)) return;
           toastError(String(e));
           set(s => ({
             submodulesLoading: { ...s.submodulesLoading, [path]: false },
@@ -2127,11 +2131,13 @@ export const useRepoStore = create<RepoState>()(
         set(s => ({ gitHooksLoading: { ...s.gitHooksLoading, [path]: true } }));
         try {
           const list = await invoke<GitHookEntry[]>('list_git_hooks', { path });
+          if (!get().paths.includes(path)) return;
           set(s => ({
             gitHooks: { ...s.gitHooks, [path]: list },
             gitHooksLoading: { ...s.gitHooksLoading, [path]: false },
           }));
         } catch (e) {
+          if (!get().paths.includes(path)) return;
           toastError(String(e));
           set(s => ({ gitHooksLoading: { ...s.gitHooksLoading, [path]: false } }));
         }
@@ -2169,8 +2175,10 @@ export const useRepoStore = create<RepoState>()(
       async reloadBisect(path) {
         try {
           const status = await invoke<BisectStatus>('git_bisect_status', { path });
+          if (!get().paths.includes(path)) return;
           set(s => ({ bisect: { ...s.bisect, [path]: status } }));
         } catch (e) {
+          if (!get().paths.includes(path)) return;
           toastError(String(e));
         }
       },

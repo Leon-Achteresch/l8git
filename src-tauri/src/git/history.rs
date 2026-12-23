@@ -96,7 +96,7 @@ pub(super) fn history_state(repo: &PathBuf) -> Option<HistoryState> {
     let mut state = format!("{}\0{}", refs.ok()?, config.ok()?.ok()?);
     let common = repo_common_dir(repo).ok()?;
     let grafts = std::env::var_os("GIT_GRAFT_FILE").map_or_else(|| common.join("info/grafts"), |path| repo.join(path));
-    for (name, path) in [("shallow", common.join("shallow")), ("info/grafts", grafts)] {
+    for (name, path) in [("shallow", common.join("shallow")), ("info/grafts", grafts), ("mailmap", repo.join(".mailmap"))] {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) => Some((metadata.len(), metadata.modified().ok()?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,

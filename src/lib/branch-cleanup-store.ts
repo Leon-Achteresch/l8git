@@ -46,6 +46,13 @@ type BranchCleanupState = {
   clear: (path: string) => void;
 };
 
+const loadGeneration = new Map<string, number>();
+const bumpGeneration = (path: string) => {
+  const next = (loadGeneration.get(path) ?? 0) + 1;
+  loadGeneration.set(path, next);
+  return next;
+};
+
 export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
   candidates: {},
   loading: {},
@@ -54,6 +61,7 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
 
   load: async (path, staleDays) => {
     if (!path || get().loading[path]) return;
+    const generation = bumpGeneration(path);
     set((s) => ({
       loading: { ...s.loading, [path]: true },
       error: { ...s.error, [path]: null },
@@ -64,19 +72,21 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
         staleDays,
       });
       const parsed = parseCleanupCandidates(raw);
-      if (!(path in get().loading)) return;
+      if (loadGeneration.get(path) !== generation) return;
       set((s) => ({
         candidates: { ...s.candidates, [path]: parsed },
         loadedAt: { ...s.loadedAt, [path]: Date.now() },
       }));
     } catch (e) {
-      if (!(path in get().loading)) return;
+      if (loadGeneration.get(path) !== generation) return;
       set((s) => ({
         candidates: { ...s.candidates, [path]: [] },
         error: { ...s.error, [path]: formatBackendError(e) },
       }));
     } finally {
-      set((s) => (path in s.loading ? { loading: { ...s.loading, [path]: false } } : s));
+      if (loadGeneration.get(path) === generation) {
+        set((s) => (path in s.loading ? { loading: { ...s.loading, [path]: false } } : s));
+      }
     }
   },
 
@@ -135,7 +145,8 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
     return { restored, failures };
   },
 
-  clear: (path) =>
+  clear: (path) => {
+    bumpGeneration(path);
     set((s) => {
       const candidates = { ...s.candidates };
       const loading = { ...s.loading };
@@ -146,7 +157,8 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
       delete error[path];
       delete loadedAt[path];
       return { candidates, loading, error, loadedAt };
-    }),
+    });
+  },
 }));
 
 onRepoClosed((path) => useBranchCleanupStore.getState().clear(path));
