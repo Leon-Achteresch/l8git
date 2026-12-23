@@ -555,6 +555,35 @@ async fn stash_show_and_file_diff_describe_the_stashed_change() {
 }
 
 #[tokio::test]
+async fn stash_show_reads_the_header_and_every_file_kind_at_once() {
+    let repo = TestRepo::new("stash-show-mixed");
+    let lines = (0..40).map(|n| format!("line {n}\n")).collect::<String>();
+    repo.commit("old name.txt", &lines, "c1");
+    repo.commit("edit.txt", "v1\n", "c2");
+    repo.git(&["mv", "old name.txt", "new name.txt"]);
+    repo.write("edit.txt", "v1\nv2\n");
+    repo.write("änder.txt", "one\ntwo\n");
+    git::git_stash_push(repo.s(), Some("7\t7\tmixed".into()), true, false).await.unwrap();
+
+    let show = git::git_stash_show(repo.s(), 0, None).await.unwrap();
+    let header = repo.git_out(&["show", "--no-color", "--no-patch", "--stat=200", "--format=fuller", "stash@{0}"]);
+    assert_eq!(show.header, header.trim());
+    let files = show
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.previous_path.as_deref(), file.additions, file.deletions, file.untracked))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        files,
+        [
+            ("edit.txt", None, 1, 0, false),
+            ("new name.txt", Some("old name.txt"), 0, 0, false),
+            ("änder.txt", None, 2, 0, true),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn stash_file_diff_should_return_the_patch_for_one_file() {
     let repo = TestRepo::new("stash-file-diff-bug");
     repo.commit("a.txt", "v1\n", "c1");

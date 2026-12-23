@@ -376,7 +376,7 @@ fn numstat_path(record: &str) -> Option<&str> {
     after_count(after_count(record)?)
 }
 
-fn split_numstat(raw: &str) -> Option<(String, &str)> {
+pub(super) fn split_numstat(raw: &str) -> Option<(String, &str)> {
     let mut start = 0;
     while numstat_path(&raw[start..]).is_none() {
         match raw[start..].find(['\n', '\0']) {

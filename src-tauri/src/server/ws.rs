@@ -70,7 +70,7 @@ async fn health() -> &'static str {
 }
 
 async fn upgrade(State(state): State<Arc<ServerState>>, ws: WebSocketUpgrade) -> Response {
-    ws.on_upgrade(move |socket| async move {
+    ws.write_buffer_size(4096).on_upgrade(move |socket| async move {
         if let Err(error) = socket_session(state, socket).await {
             log::debug!("l8gitd session ended: {error}");
         }
@@ -88,7 +88,10 @@ async fn socket_session(state: Arc<ServerState>, socket: WebSocket) -> Result<()
                 Frame::Text(text) => Message::Text(text.into()),
                 Frame::Binary(bytes) => Message::Binary(bytes.into()),
             };
-            if sink.send(message).await.is_err() {
+            if sink.feed(message).await.is_err() {
+                break;
+            }
+            if wire_rx.is_empty() && sink.flush().await.is_err() {
                 break;
             }
         }
