@@ -79,6 +79,22 @@ test('the branch menu renders nearby branches only and keyboard access still rea
   await expect(items.last()).toBeFocused();
 });
 
+test('Enter and Space open the header branch menu and leave it open', async ({ page }) => {
+  await openApp(page);
+  const trigger = page.getByRole('button', { name: 'Choose branch', exact: true });
+  await expect(trigger).toBeEnabled();
+  const menu = page.getByRole('menu');
+  for (const key of ['Enter', 'Space']) {
+    await trigger.press(key);
+    await expect(menu.getByRole('menuitem').nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  await trigger.click();
+  await expect(menu.getByRole('menuitem').first()).toBeVisible();
+});
+
 test('branch selects in dialogs keep their value while other fields change', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('repository-sidebar').getByRole('button', { name: 'New branch', exact: true }).click();

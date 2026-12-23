@@ -182,13 +182,12 @@ export function AppHeaderBranchSelect({ className }: { className?: string } = {}
           aria-label={unbornLabel ?? t("branchMenu.pickAria")}
           style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
           whileHover={disabled ? undefined : { scale: 1.02 }}
-          whileTap={disabled ? undefined : { scale: 0.97 }}
           transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.35 }}
           className={cn(
             "mr-0.5 inline-flex h-7 max-w-[min(10rem,calc(100vw-300px))] shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/95 px-1.5 text-xs font-medium text-foreground shadow-none",
             disabled
               ? !unborn && "opacity-50"
-              : "cursor-pointer hover:bg-muted/50",
+              : "cursor-pointer transition-[scale] duration-100 hover:bg-muted/50 active:scale-95",
             className,
           )}
         >
