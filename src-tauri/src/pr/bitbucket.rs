@@ -116,6 +116,30 @@ pub(super) async fn bb_detail(
     })
 }
 
+fn bb_map_commit(c: &Value) -> PrCommit {
+    let hash = str_or_empty(&c["hash"]);
+    PrCommit {
+        short_hash: hash.chars().take(7).collect(),
+        hash,
+        author: first_non_empty(
+            str_or_empty(&c["author"]["user"]["display_name"]),
+            str_or_empty(&c["author"]["raw"]),
+        ),
+        email: String::new(),
+        date: str_or_empty(&c["date"]),
+        subject: c["message"]
+            .as_str()
+            .unwrap_or("")
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string(),
+        author_avatar: c["author"]["user"]["links"]["avatar"]["href"]
+            .as_str()
+            .map(|s| s.to_string()),
+    }
+}
+
 pub(super) async fn bb_commits(
     client: &reqwest::Client,
     cred: &HttpsCredential,
@@ -127,29 +151,7 @@ pub(super) async fn bb_commits(
         "{api}/repositories/{}/{}/pullrequests/{number}/commits?pagelen=50&fields={COMMIT_FIELDS}",
         h.owner, h.repo
     );
-    bitbucket_collect_pages(client, cred, &url, &h.host, |c| {
-        let hash = str_or_empty(&c["hash"]);
-        Some(PrCommit {
-            short_hash: hash.chars().take(7).collect(),
-            hash,
-            author: first_non_empty(
-                str_or_empty(&c["author"]["user"]["display_name"]),
-                str_or_empty(&c["author"]["raw"]),
-            ),
-            email: String::new(),
-            date: str_or_empty(&c["date"]),
-            subject: c["message"]
-                .as_str()
-                .unwrap_or("")
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string(),
-            author_avatar: c["author"]["user"]["links"]["avatar"]["href"]
-                .as_str()
-                .map(|s| s.to_string()),
-        })
-    })
+    bitbucket_collect_pages(client, cred, &url, &h.host, |c| Some(bb_map_commit(&c)))
     .await
 }
 
@@ -531,6 +533,188 @@ mod tests {
     use super::*;
 
     const DIFF: &str = "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/two.txt b/two.txt\n@@ -1 +1 @@\n-c\n+d\n";
+
+    fn copy_field(from: &Value, to: &mut Value, path: &[&str]) {
+        let Some((key, rest)) = path.split_first() else {
+            *to = from.clone();
+            return;
+        };
+        match from {
+            Value::Array(items) => {
+                if to.is_null() {
+                    *to = Value::Array(vec![json!({}); items.len()]);
+                }
+                for (item, slot) in items.iter().zip(to.as_array_mut().unwrap()) {
+                    copy_field(item, slot, path);
+                }
+            }
+            Value::Object(map) => {
+                if let Some(value) = map.get(*key) {
+                    copy_field(value, &mut to[*key], rest);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn assert_fields_cover<T: serde::Serialize>(fields: &str, unmapped: &[&str], values: Value, map: impl Fn(&Value) -> T) {
+        let full = json!({ "next": "https://api.bitbucket.org/2.0/x?page=2", "size": 51, "page": 1, "pagelen": 50, "values": values });
+        let project = |dropped: &str| {
+            let mut reply = Value::Null;
+            for field in fields.split(',').filter(|field| *field != dropped) {
+                copy_field(&full, &mut reply, &field.split('.').collect::<Vec<_>>());
+            }
+            reply
+        };
+        let projected = project("");
+        assert!(projected.get("pagelen").is_none());
+        for key in ["next", "size"] {
+            assert_eq!(projected[key], full[key], "{key}");
+        }
+        let mapped = |reply: &Value| {
+            let items = reply["values"].as_array().unwrap().iter().map(&map);
+            serde_json::to_value(items.collect::<Vec<_>>()).unwrap()
+        };
+        let expected = mapped(&full);
+        assert_eq!(mapped(&projected), expected);
+        for field in fields.split(',').filter(|field| field.starts_with("values.")) {
+            assert_ne!(mapped(&project(field)), expected, "{field} is requested but not used");
+        }
+        for (key, value) in expected[0].as_object().unwrap() {
+            let empty = value.is_null() || value == "" || *value == json!([]);
+            assert_eq!(empty, unmapped.contains(&key.as_str()), "{key} = {value}");
+        }
+    }
+
+    fn account(name: &str) -> Value {
+        json!({
+            "type": "user",
+            "uuid": format!("{{{name}}}"),
+            "account_id": "557058:1",
+            "nickname": name,
+            "display_name": format!("{name} Example"),
+            "links": {
+                "self": { "href": format!("https://api.bitbucket.org/2.0/users/{name}") },
+                "avatar": { "href": format!("https://avatar.example/{name}.png") },
+                "html": { "href": format!("https://bitbucket.org/{name}/") }
+            }
+        })
+    }
+
+    #[test]
+    fn requested_pull_request_fields_cover_the_mapper() {
+        let endpoint = |branch: &str, hash: &str| {
+            json!({
+                "branch": { "name": branch, "links": {} },
+                "commit": { "type": "commit", "hash": hash, "links": { "html": { "href": "https://bitbucket.org/c" } } },
+                "repository": { "type": "repository", "full_name": "team/app", "name": "app", "uuid": "{r}" }
+            })
+        };
+        let open = json!({
+            "type": "pullrequest",
+            "id": 7,
+            "title": "Add search",
+            "description": "Body",
+            "summary": { "type": "rendered", "raw": "Body", "markup": "markdown", "html": "<p>Body</p>" },
+            "state": "OPEN",
+            "draft": true,
+            "author": account("ada"),
+            "source": endpoint("feature/search", "aaaaaaaaaaaa"),
+            "destination": endpoint("main", "bbbbbbbbbbbb"),
+            "merge_commit": { "hash": "cccccccccccc" },
+            "closed_by": account("bob"),
+            "comment_count": 3,
+            "task_count": 1,
+            "close_source_branch": true,
+            "reason": "done",
+            "created_on": "2026-01-02T03:04:05.678901+00:00",
+            "updated_on": "2026-02-03T04:05:06.789012+00:00",
+            "links": {
+                "self": { "href": "https://api.bitbucket.org/2.0/repositories/team/app/pullrequests/7" },
+                "html": { "href": "https://bitbucket.org/team/app/pull-requests/7" },
+                "diff": { "href": "https://api.bitbucket.org/2.0/repositories/team/app/diff/a..b" }
+            }
+        });
+        let mut superseded = open.clone();
+        superseded["state"] = json!("SUPERSEDED");
+        superseded["author"] = Value::Null;
+        superseded["source"]["branch"] = json!({ "name": "gone" });
+        superseded.as_object_mut().unwrap().remove("draft");
+        assert_fields_cover(
+            PULL_REQUEST_FIELDS,
+            &["labels", "reviewers", "node_id"],
+            json!([open, superseded]),
+            bb_map_pr,
+        );
+    }
+
+    #[test]
+    fn requested_comment_fields_cover_the_mapper() {
+        let comment = |id: u64, inline: Value, parent: Value| {
+            json!({
+                "type": "pullrequest_comment",
+                "id": id,
+                "created_on": "2026-01-02T03:04:05.678901+00:00",
+                "updated_on": "2026-01-03T03:04:05.678901+00:00",
+                "content": { "type": "rendered", "raw": "Please *fix*", "markup": "markdown", "html": "<p>Please</p>" },
+                "user": account("ada"),
+                "deleted": false,
+                "pending": false,
+                "inline": inline,
+                "parent": parent,
+                "resolution": { "type": "comment_resolution", "user": account("bob") },
+                "pullrequest": { "type": "pullrequest", "id": 7, "title": "Add search" },
+                "links": { "html": { "href": "https://bitbucket.org/team/app/pull-requests/7/_/diff#comment-1" } }
+            })
+        };
+        let inline = |from: Value, to: Value| {
+            json!({ "path": "src/a.rs", "from": from, "to": to, "start_from": null, "start_to": 3, "outdated": false })
+        };
+        let mut deleted = comment(13, Value::Null, Value::Null);
+        deleted["deleted"] = json!(true);
+        let mut anonymous = comment(14, Value::Null, Value::Null);
+        for key in ["inline", "parent", "user", "deleted"] {
+            anonymous.as_object_mut().unwrap().remove(key);
+        }
+        assert_fields_cover(
+            COMMENT_FIELDS,
+            &[],
+            json!([
+                comment(10, inline(Value::Null, json!(12)), json!({ "id": 9, "links": {} })),
+                comment(11, inline(json!(8), Value::Null), Value::Null),
+                comment(12, Value::Null, json!({ "id": 10 })),
+                deleted,
+                anonymous,
+            ]),
+            bb_map_comment,
+        );
+    }
+
+    #[test]
+    fn requested_commit_fields_cover_the_mapper() {
+        let commit = |user: Value| {
+            json!({
+                "type": "commit",
+                "hash": "0123456789abcdef0123456789abcdef01234567",
+                "date": "2026-01-02T03:04:05+00:00",
+                "author": { "type": "author", "raw": "Ada <ada@example.com>", "user": user },
+                "committer": { "raw": "Bot <bot@example.com>" },
+                "message": "Subject line\n\nBody",
+                "summary": { "raw": "Subject line\n\nBody", "html": "<p>Subject line</p>" },
+                "parents": [{ "type": "commit", "hash": "89abcdef" }],
+                "repository": { "full_name": "team/app" },
+                "links": { "html": { "href": "https://bitbucket.org/team/app/commits/0123456" } }
+            })
+        };
+        let mut unlinked = commit(Value::Null);
+        unlinked["author"].as_object_mut().unwrap().remove("user");
+        assert_fields_cover(
+            COMMIT_FIELDS,
+            &["email"],
+            json!([commit(account("ada")), commit(Value::Null), unlinked]),
+            bb_map_commit,
+        );
+    }
 
     #[test]
     fn file_diff_matches_the_full_split() {
