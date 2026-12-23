@@ -370,7 +370,7 @@ pub async fn open_submodule_repo(
 }
 
 /// Resolve only a direct, valid local branch whose ref is actually absent.
-fn unborn_branch(repo: &PathBuf, head_error: &str) -> Result<String, String> {
+pub(super) fn unborn_branch(repo: &PathBuf, head_error: &str) -> Result<String, String> {
     let target = run_git_command_bytes(
         git_command(),
         repo,

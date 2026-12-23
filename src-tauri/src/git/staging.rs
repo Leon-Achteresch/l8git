@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::io::BufRead;
 
 const BULK_STAGE_COST: u64 = 64 * 1024 * 1024;
+const BULK_SCAN_FILES: usize = 400;
+const BULK_SCAN_COST: u64 = 512 * 1024 * 1024;
 
 #[tauri::command]
 pub async fn git_discard_files(
@@ -197,12 +199,16 @@ fn run_index_paths(repo: &PathBuf, command: &[&str], files: &[String]) -> Result
     Ok(())
 }
 
-fn is_bulk(repo: &Path, files: &[String]) -> bool {
+fn is_bulk(repo: &Path, files: usize, cost: u64) -> bool {
     std::env::var_os("GIT_INDEX_FILE").is_none()
         && private_git_dir(repo).is_ok_and(|dir| {
-            std::fs::metadata(dir.join("index")).is_ok_and(|index| index.len() * files.len() as u64 >= BULK_STAGE_COST)
+            std::fs::metadata(dir.join("index")).is_ok_and(|index| index.len() * files as u64 >= cost)
                 && !dir.join("info/sparse-checkout").exists()
         })
+}
+
+fn scans_whole_index(repo: &Path, files: usize) -> bool {
+    files >= BULK_SCAN_FILES && is_bulk(repo, files, BULK_SCAN_COST) && is_worktree_root(repo)
 }
 
 fn plain_index_files<'a>(repo: &PathBuf, files: &'a [String]) -> Result<HashSet<&'a str>, String> {
@@ -253,7 +259,7 @@ fn restore_index(index: &Path, before: &[u8]) -> std::io::Result<()> {
 }
 
 fn stage_paths(repo: &PathBuf, files: &[String]) -> Result<(), String> {
-    let plain = if is_bulk(repo, files) {
+    let plain = if is_bulk(repo, files.len(), BULK_STAGE_COST) {
         plain_index_files(repo, files).unwrap_or_default()
     } else {
         HashSet::new()
@@ -293,6 +299,102 @@ pub async fn stage_files(path: String, files: Vec<String>) -> Result<(), String>
     .await
 }
 
+fn selected_by<'a>(selected: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
+    let mut candidate = path;
+    loop {
+        if let Some(file) = selected.get(candidate) {
+            return Some(file);
+        }
+        candidate = candidate.rsplit_once('/')?.0;
+    }
+}
+
+fn may_select(selected: &HashSet<&str>, path: &[u8]) -> bool {
+    std::str::from_utf8(path).map_or(true, |path| selected_by(selected, path).is_some())
+}
+
+fn next_field<'a>(input: &mut impl BufRead, field: &'a mut Vec<u8>) -> Result<Option<&'a [u8]>, String> {
+    field.clear();
+    input.read_until(0, field).map_err(|error| error.to_string())?;
+    Ok(field.strip_suffix(b"\0"))
+}
+
+fn has_skip_worktree(repo: &PathBuf, selected: &HashSet<&str>) -> Result<bool, String> {
+    stream_git(repo, &["ls-files", "-v", "-z"], |mut input| {
+        let (mut field, mut found) = (Vec::new(), false);
+        while let Some(record) = next_field(&mut input, &mut field)? {
+            found |= matches!(record, [b'S' | b's', b' ', path @ ..] if may_select(selected, path));
+        }
+        Ok(found)
+    })
+}
+
+type Selection<'a> = (String, HashSet<&'a str>);
+
+fn index_records<'a>(repo: &PathBuf, selected: &HashSet<&'a str>) -> Result<Selection<'a>, String> {
+    let args = [
+        "diff-index", "--cached", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none",
+        "--ita-visible-in-index", "-z", "HEAD", "--",
+    ];
+    stream_git(repo, &args, |mut input| {
+        let (mut entry, mut path) = (Vec::new(), Vec::new());
+        let (mut records, mut matched) = (String::new(), HashSet::new());
+        while let Some(entry) = next_field(&mut input, &mut entry)? {
+            let path = next_field(&mut input, &mut path)?.ok_or("Truncated index comparison")?;
+            let path = std::str::from_utf8(path).map_err(|error| error.to_string())?;
+            let Some(file) = selected_by(selected, path) else {
+                continue;
+            };
+            let entry = std::str::from_utf8(entry).map_err(|error| error.to_string())?;
+            let [mode, _, oid, ..] = entry.trim_start_matches(':').split(' ').collect::<Vec<_>>()[..] else {
+                return Err("Unexpected index comparison".into());
+            };
+            records.extend([mode, " ", oid, "\t", path, "\0"]);
+            matched.insert(file);
+        }
+        Ok((records, matched))
+    })
+}
+
+fn indexed_paths<'a>(repo: &PathBuf, selected: &HashSet<&'a str>) -> Result<Selection<'a>, String> {
+    stream_git(repo, &["ls-files", "--cached", "-z"], |mut input| {
+        let (mut path, mut paths, mut matched) = (Vec::new(), String::new(), HashSet::new());
+        while let Some(path) = next_field(&mut input, &mut path)? {
+            let path = std::str::from_utf8(path).map_err(|error| error.to_string())?;
+            if let Some(file) = selected_by(selected, path) {
+                paths.extend([path, "\0"]);
+                matched.insert(file);
+            }
+        }
+        Ok((paths, matched))
+    })
+}
+
+fn unstage_in_bulk(repo: &PathBuf, files: &[String]) -> Result<bool, String> {
+    let selected: HashSet<&str> = files.iter().map(String::as_str).collect();
+    let (update, (input, matched)) = match index_records(repo, &selected) {
+        Ok(_) if has_skip_worktree(repo, &selected)? => return Ok(false),
+        Ok(changes) => (&["update-index", "-z", "--index-info"][..], changes),
+        Err(error) => {
+            repo_log::unborn_branch(repo, &error)?;
+            (&["update-index", "--force-remove", "-z", "--stdin"][..], indexed_paths(repo, &selected)?)
+        }
+    };
+    if selected.iter().any(|file| !matched.contains(file) && !file_snapshot::is_plain(file)) {
+        return Ok(false);
+    }
+    patch_batch::git_input(repo, update, &input)?;
+    let _ = run_git(repo, &["update-index", "-q", "--unmerged", "--refresh"]);
+    Ok(true)
+}
+
+fn unstage_paths(repo: &PathBuf, files: &[String]) -> Result<(), String> {
+    if scans_whole_index(repo, files.len()) && unstage_in_bulk(repo, files) == Ok(true) {
+        return Ok(());
+    }
+    run_index_paths(repo, &["reset"], files)
+}
+
 #[tauri::command]
 pub async fn unstage_files(path: String, files: Vec<String>) -> Result<(), String> {
     spawn_git(move || {
@@ -302,7 +404,7 @@ pub async fn unstage_files(path: String, files: Vec<String>) -> Result<(), Strin
         let repo = PathBuf::from(&path);
         let lock = repo_mutation_mutex(&repo)?;
         let _guard = lock.lock().map_err(|e| e.to_string())?;
-        run_index_paths(&repo, &["reset"], &files)
+        unstage_paths(&repo, &files)
     })
     .await
 }
@@ -469,7 +571,7 @@ mod tests {
         );
 
         let (bulk, plain) = (prepare("stage-bulk"), prepare("stage-plain"));
-        assert!(is_bulk(&bulk.path, &files));
+        assert!(is_bulk(&bulk.path, files.len(), BULK_STAGE_COST));
         let eligible = plain_index_files(&bulk.path, &files).unwrap();
         let handed_to_git_add = files.iter().filter(|file| !eligible.contains(file.as_str())).collect::<Vec<_>>();
         assert_eq!(handed_to_git_add, ["link.txt", "dir.txt", "tree", "assumed.txt", "untracked.txt"]);
@@ -507,11 +609,93 @@ mod tests {
         }
         let mut mixed_fail: Vec<String> = (0..900).map(|n| format!("src/{n:04}.txt")).collect();
         mixed_fail.push("new-untracked.txt".into());
-        assert!(is_bulk(&bulk.path, &mixed_fail));
+        assert!(is_bulk(&bulk.path, mixed_fail.len(), BULK_STAGE_COST));
         let bulk_err = stage_files(bulk.s(), mixed_fail.clone()).await.unwrap_err();
         let plain_err = run_index_paths(&plain.path, &["add"], &mixed_fail).unwrap_err();
-        assert_eq!(bulk_err, plain_err);
+        for error in [bulk_err, plain_err] {
+            assert!(error.contains("LF would be replaced by CRLF in src/"), "{error}");
+        }
         assert_eq!(index(&bulk), index(&plain));
         assert!(!index(&bulk).contains("new-untracked.txt"));
+    }
+
+    #[tokio::test]
+    async fn bulk_unstaging_leaves_the_same_index_as_git_reset() {
+        let prepare = |tag: &str| {
+            let repo = TestRepo::new(tag);
+            for n in 0..40 {
+                repo.write(&format!("src/{n:02}.txt"), "old\n");
+            }
+            for file in ["gone.txt", "mode.sh", "from.txt", "swap", "tree/leaf.txt", "both.txt", "hidden.txt", "[a].txt", "ü.txt", "stays.txt"] {
+                repo.write(file, file);
+            }
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-qm", "initial"]);
+            for n in 0..30 {
+                repo.write(&format!("src/{n:02}.txt"), "new\n");
+            }
+            for file in ["added.txt", "[a].txt", "ü.txt", "both.txt", "hidden.txt", "stays.txt"] {
+                repo.write(file, "new\n");
+            }
+            repo.git(&["rm", "-q", "gone.txt", "swap", "tree/leaf.txt"]);
+            repo.git(&["mv", "from.txt", "to.txt"]);
+            repo.write("swap/inner.txt", "inner\n");
+            repo.write("tree", "file\n");
+            repo.git(&["add", "-A"]);
+            repo.git(&["update-index", "--chmod=+x", "mode.sh"]);
+            repo.git(&["update-index", "--assume-unchanged", "src/00.txt"]);
+            let blob = repo.git(&["hash-object", "both.txt"]);
+            let mut stages = String::new();
+            for file in ["both.txt", "theirs.txt"] {
+                stages.push_str(&format!("0 {}\t{file}\0", "0".repeat(40)));
+                for stage in 1..=3 {
+                    stages.push_str(&format!("100644 {blob} {stage}\t{file}\0"));
+                }
+            }
+            patch_batch::git_input(&repo.path, &["update-index", "-z", "--index-info"], &stages).unwrap();
+            repo.write("intent.txt", "later\n");
+            repo.git(&["add", "--intent-to-add", "intent.txt"]);
+            repo
+        };
+        let mut files: Vec<String> = (0..30).map(|n| format!("src/{n:02}.txt")).collect();
+        files.extend(
+            ["added.txt", "gone.txt", "mode.sh", "from.txt", "to.txt", "swap", "tree", "both.txt", "theirs.txt", "[a].txt", "ü.txt", "intent.txt"]
+                .map(String::from),
+        );
+        let (bulk, plain) = (prepare("unstage-bulk"), prepare("unstage-plain"));
+        let index = |repo: &TestRepo| repo.git_out(&["ls-files", "--stage", "-v", "-z"]);
+        let staged = index(&bulk);
+        assert_eq!(staged, index(&plain));
+
+        for unmatched in ["./added.txt", ".", "", "tree/../tree"] {
+            let mut batch = files.clone();
+            batch.push(unmatched.into());
+            assert_eq!(unstage_in_bulk(&bulk.path, &batch), Ok(false), "{unmatched}");
+        }
+        bulk.git(&["update-index", "--skip-worktree", "src/01.txt"]);
+        assert_eq!(unstage_in_bulk(&bulk.path, &files), Ok(false));
+        bulk.git(&["update-index", "--no-skip-worktree", "src/01.txt"]);
+        std::fs::write(bulk.path.join(".git/index.lock"), "").unwrap();
+        assert!(unstage_in_bulk(&bulk.path, &files).is_err());
+        std::fs::remove_file(bulk.path.join(".git/index.lock")).unwrap();
+        assert_eq!(index(&bulk), staged);
+
+        files.extend(["src/39.txt", "missing.txt", "src/00.txt/below"].map(String::from));
+        assert_eq!(unstage_in_bulk(&bulk.path, &files), Ok(true));
+        run_index_paths(&plain.path, &["reset"], &files).unwrap();
+        assert_ne!(index(&bulk), staged);
+        assert_eq!(index(&bulk), index(&plain));
+        assert_eq!(bulk.porcelain(), plain.porcelain());
+        assert!(bulk.porcelain().contains("M  hidden.txt"));
+
+        for repo in [&bulk, &plain] {
+            repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+        }
+        let folders = ["src", "mode.sh", "missing.txt"].map(String::from);
+        assert_eq!(unstage_in_bulk(&bulk.path, &folders), Ok(true));
+        run_index_paths(&plain.path, &["reset"], &folders).unwrap();
+        assert_eq!(index(&bulk), index(&plain));
+        assert!(!index(&bulk).contains("src/"));
+        assert!(index(&bulk).contains("stays.txt"));
     }
 }

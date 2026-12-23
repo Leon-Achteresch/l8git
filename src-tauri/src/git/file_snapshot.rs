@@ -254,17 +254,19 @@ fn file_token(
     Ok(format!("sha256-v1:{}", crate::hex(&hash.finalize())))
 }
 
+pub(super) fn is_plain(file: &str) -> bool {
+    file.is_ascii()
+        && !file.contains(['\0', '\\'])
+        && file
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".."))
+}
+
 fn batchable(files: &[String]) -> Vec<&str> {
     let plain = files
         .iter()
         .map(String::as_str)
-        .filter(|file| {
-            file.is_ascii()
-                && !file.contains(['\0', '\\'])
-                && file
-                    .split('/')
-                    .all(|part| !matches!(part, "" | "." | ".."))
-        })
+        .filter(|file| is_plain(file))
         .collect::<BTreeSet<_>>();
     let parents = plain
         .iter()
