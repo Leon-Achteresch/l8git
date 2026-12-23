@@ -646,7 +646,9 @@ mod tests {
                 );
             }
         }
-        assert!(FileTokens::read(&repo.0, &files).entries.len() >= 14);
+        let expected_batched = batchable(&files).len();
+        assert!(expected_batched >= 13);
+        assert_eq!(FileTokens::read(&repo.0, &files).entries.len(), expected_batched);
         for unborn in [false, true] {
             if unborn {
                 repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
