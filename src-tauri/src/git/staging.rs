@@ -62,6 +62,55 @@ fn none_indexed(repo: &PathBuf, mut files: Vec<&str>) -> bool {
         .all(|batch| indexed_entries(repo, batch).is_ok_and(|entries| entries.is_empty()))
 }
 
+fn checkout_has_side_effects(repo: &PathBuf, files: &str) -> Result<bool, String> {
+    let hooks = hooks::resolve_hooks_dir(repo)?;
+    if ["post-checkout", "post-checkout.exe"].iter().any(|name| hooks.join(name).exists())
+        || run_git(repo, &["config", "--name-only", "--get-regexp", "^hook\\."]).is_ok()
+    {
+        return Ok(true);
+    }
+    let filters = patch_batch::git_input(repo, &["check-attr", "-z", "--stdin", "filter"], files)?;
+    Ok(filters.split(|byte| *byte == 0).skip(2).step_by(3).any(|value| value != b"unspecified"))
+}
+
+fn plain_index_entries(repo: &PathBuf, selected: &HashSet<&str>) -> Result<usize, String> {
+    stream_git(repo, &["ls-files", "-v", "--stage", "-z"], |mut input| {
+        let (mut record, mut plain) = (Vec::new(), 0);
+        while let Some(record) = next_field(&mut input, &mut record)? {
+            let entry = std::str::from_utf8(record).ok().and_then(|record| record.split_once(" 0\t"));
+            plain += usize::from(entry.is_some_and(|(entry, path)| {
+                entry.strip_prefix("H 100").is_some_and(|entry| !file_snapshot::EMPTY_BLOBS.iter().any(|oid| entry.ends_with(oid)))
+                    && selected.contains(path)
+            }));
+        }
+        Ok(plain)
+    })
+}
+
+fn restore_in_bulk(repo: &PathBuf, files: &[&str], from_head: bool) -> Result<bool, String> {
+    let selected: HashSet<&str> = files.iter().copied().collect();
+    if selected.iter().any(|file| file.rsplit('/').next() == Some(".gitattributes"))
+        || plain_index_entries(repo, &selected)? != selected.len()
+    {
+        return Ok(false);
+    }
+    let list = nul_terminated(files);
+    if checkout_has_side_effects(repo, &list)? {
+        return Ok(false);
+    }
+    if from_head {
+        let (records, _) = index_records(repo, &selected)?;
+        if records.split_terminator('\0').any(|record| !record.starts_with("100")) {
+            return Ok(false);
+        }
+        if !records.is_empty() {
+            patch_batch::git_input(repo, &["update-index", "-z", "--index-info"], &records)?;
+        }
+    }
+    patch_batch::git_input(repo, &["checkout-index", "-f", "-u", "-z", "--stdin"], &list)?;
+    Ok(true)
+}
+
 fn discard_files_impl(
     repo: &PathBuf,
     files: &[String],
@@ -112,7 +161,9 @@ fn discard_files_impl(
             tracked.push(file.as_str());
         }
     }
-    if !tracked.is_empty() {
+    if !tracked.is_empty()
+        && !(scans_whole_index(repo, tracked.len()) && restore_in_bulk(repo, &tracked, from_head) == Ok(true))
+    {
         let mut args = vec!["--literal-pathspecs", "restore"];
         if from_head {
             args.extend(["--source=HEAD", "--staged"]);
@@ -195,10 +246,10 @@ pub async fn git_restore_files_at_commit(
     .await
 }
 
-fn nul_terminated(files: &[String]) -> String {
-    let mut list = String::with_capacity(files.iter().map(|file| file.len() + 1).sum());
+fn nul_terminated(files: &[impl AsRef<str>]) -> String {
+    let mut list = String::with_capacity(files.iter().map(|file| file.as_ref().len() + 1).sum());
     for file in files {
-        list.push_str(file);
+        list.push_str(file.as_ref());
         list.push('\0');
     }
     list
@@ -734,5 +785,106 @@ mod tests {
         for (file, indexed) in [("dir/sub/a.txt", true), ("dir", true), ("dir/sub", true), ("dir/su", false), ("a.txt", false), ("dir/sub/a.txt/b", false)] {
             assert_eq!(index_contains(&repo.path, &HashSet::from([file])), Ok(indexed), "{file}");
         }
+    }
+
+    #[test]
+    fn bulk_discard_leaves_the_same_files_and_index_as_git_restore() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let names = ["edited.txt", "both.txt", "gone.txt", "folder/gone.txt", "swap.txt", "link.txt", "mode.sh", "crlf.dat", "[a].txt", "same.txt"];
+        let prepare = |tag: &str| {
+            let repo = TestRepo::new(tag);
+            repo.write(".gitattributes", "*.dat text eol=crlf\n*.big filter=probe\n");
+            for file in names.iter().chain(&["hidden.txt", "empty.txt", "outside.txt", "x.big", "removed.txt"]) {
+                repo.write(file, if *file == "empty.txt" { "" } else { "one\ntwo\n" });
+            }
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-qm", "initial"]);
+            for file in ["both.txt", "mode.sh"] {
+                repo.write(file, "staged\n");
+                repo.git(&["add", file]);
+            }
+            for file in ["edited.txt", "both.txt", "crlf.dat", "[a].txt", "outside.txt", "hidden.txt", "x.big"] {
+                repo.write(file, "edited\n");
+            }
+            for file in ["gone.txt", "folder/gone.txt", "swap.txt", "link.txt"] {
+                std::fs::remove_file(repo.path.join(file)).unwrap();
+            }
+            std::fs::remove_dir(repo.path.join("folder")).unwrap();
+            repo.write("swap.txt/inner.txt", "untracked\n");
+            symlink("outside.txt", repo.path.join("link.txt")).unwrap();
+            std::fs::set_permissions(repo.path.join("mode.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            repo.write("added.txt", "new\n");
+            repo.git(&["add", "added.txt"]);
+            repo.git(&["rm", "-q", "--cached", "removed.txt"]);
+            repo.git(&["update-index", "--assume-unchanged", "hidden.txt"]);
+            repo
+        };
+        let state = |repo: &TestRepo| {
+            let files = names.map(|file| {
+                let path = repo.path.join(file);
+                std::fs::symlink_metadata(&path).ok().map(|metadata| (metadata.file_type().is_file(), metadata.permissions().mode(), std::fs::read(&path).ok()))
+            });
+            (files, repo.git_out(&["ls-files", "--stage", "-v", "-z"]), repo.porcelain())
+        };
+
+        for from_head in [false, true] {
+            let (bulk, plain) = (prepare("discard-bulk"), prepare("discard-plain"));
+            let before = state(&bulk);
+            let refused = |repo: &TestRepo, reason: &str| {
+                assert_eq!(restore_in_bulk(&repo.path, &names, from_head), Ok(false), "{reason}");
+                assert_eq!(state(repo), before, "{reason}");
+            };
+            for file in ["removed.txt", "hidden.txt", "empty.txt", "x.big", ".gitattributes", "missing.txt", "folder", "swap.txt/inner.txt"].into_iter().chain(from_head.then_some("added.txt")) {
+                let mut batch = names.to_vec();
+                batch.push(file);
+                assert_eq!(restore_in_bulk(&bulk.path, &batch, from_head), Ok(false), "{file}");
+                assert_eq!(state(&bulk), before, "{file}");
+            }
+            bulk.git(&["config", "hook.probe.command", "true"]);
+            bulk.git(&["config", "hook.probe.event", "post-checkout"]);
+            refused(&bulk, "configured hook");
+            bulk.git(&["config", "--remove-section", "hook.probe"]);
+            let hook = hooks::resolve_hooks_dir(&bulk.path).unwrap().join("post-checkout");
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+            refused(&bulk, "hook file");
+            std::fs::remove_file(&hook).unwrap();
+            std::fs::write(bulk.path.join(".git/index.lock"), "").unwrap();
+            assert!(restore_in_bulk(&bulk.path, &names, from_head).is_err());
+            std::fs::remove_file(bulk.path.join(".git/index.lock")).unwrap();
+            assert_eq!(state(&bulk), before);
+
+            assert_eq!(restore_in_bulk(&bulk.path, &names, from_head), Ok(true));
+            let mut restore = vec!["--literal-pathspecs", "restore", "--worktree"];
+            if from_head {
+                restore.extend(["--source=HEAD", "--staged"]);
+            }
+            restore.push("--");
+            restore.extend(names);
+            plain.git(&restore);
+            assert_eq!(state(&bulk), state(&plain));
+            assert_ne!(state(&bulk), before);
+            assert_eq!(bulk.read("crlf.dat"), "one\r\ntwo\r\n");
+            assert_eq!(bulk.read("both.txt"), if from_head { "one\ntwo\n" } else { "staged\n" });
+            assert_eq!(bulk.read("outside.txt"), "edited\n");
+        }
+    }
+
+    #[test]
+    fn a_failed_bulk_discard_falls_back_to_the_git_restore_result() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let repo = TestRepo::new("discard-denied");
+        for file in ["locked/a.txt", "open.txt"] {
+            repo.commit(file, "one\n", file);
+            repo.write(file, "two\n");
+        }
+        let locked = repo.path.join("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let failed = restore_in_bulk(&repo.path, &["locked/a.txt", "open.txt"], true);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(failed.is_err());
+        assert_eq!(repo.read("locked/a.txt"), "two\n");
     }
 }

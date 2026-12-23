@@ -18,7 +18,7 @@ fn changed(file: &str) -> String {
 }
 
 const PATH_BYTES_PER_COMMAND: usize = 12 * 1024;
-const EMPTY_BLOBS: [&str; 2] = [
+pub(super) const EMPTY_BLOBS: [&str; 2] = [
     "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
     "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
 ];
