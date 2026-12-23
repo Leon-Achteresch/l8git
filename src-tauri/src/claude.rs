@@ -435,7 +435,7 @@ impl<'de, F: Fn(&str) -> bool> serde::de::Visitor<'de> for PickFields<F> {
     }
 }
 
-pub(crate) fn pick_fields(
+fn pick_fields(
     raw: &str,
     keep: impl Fn(&str) -> bool,
 ) -> serde_json::Result<Vec<(String, &RawValue)>> {

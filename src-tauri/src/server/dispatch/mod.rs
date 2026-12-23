@@ -3,6 +3,7 @@ pub mod coverage;
 pub mod git;
 pub mod gitops;
 pub mod pr;
+mod raw_json;
 pub mod system;
 
 use std::fmt::Write;

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
@@ -7,7 +6,7 @@ use serde::Serialize;
 use serde_json::value::{to_raw_value, RawValue};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use crate::claude::pick_fields;
+use super::raw_json::{field, last, write_name, Json};
 
 static SESSION_OWNERS: once_cell::sync::Lazy<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -190,199 +189,230 @@ fn tagged_rows<T: Serialize>(
     Ok(Reply::Compact(Tagged { tag, data }))
 }
 
-type Fields<'a> = Vec<(String, &'a RawValue)>;
-
-fn fields(raw: &str) -> Option<Fields<'_>> {
-    pick_fields(raw, |_| true).ok()
-}
-
-fn field<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
-    Some(pick_fields(raw, |candidate| candidate == name).ok()?.pop()?.1.get())
-}
-
-fn rewrite<'a>(fields: Fields<'a>, mut edit: impl FnMut(&str, &'a str) -> Option<Cow<'a, str>>) -> Option<String> {
-    let mut object = String::from("{");
-    for (name, value) in fields {
-        let Some(value) = edit(&name, value.get()) else {
-            continue;
-        };
-        if object.len() > 1 {
-            object.push(',');
-        }
-        object.push_str(&serde_json::to_string(&name).ok()?);
-        object.push(':');
-        object.push_str(&value);
+fn keep_if(keep: bool, json: &mut Json, out: &mut String) -> Option<bool> {
+    let value = json.value()?;
+    if keep {
+        out.push_str(value);
     }
-    object.push('}');
-    Some(object)
+    Some(keep)
 }
 
-fn or_raw(rewritten: Option<String>, raw: &str) -> Option<Cow<'_, str>> {
-    Some(rewritten.map_or(Cow::Borrowed(raw), Cow::Owned))
-}
-
-fn without(fields: Fields, unread: &[&str]) -> Option<String> {
-    rewrite(fields, |name, value| (!unread.contains(&name)).then_some(Cow::Borrowed(value)))
-}
-
-fn rewrite_items(raw: &str, mut edit: impl FnMut(&str) -> Option<Cow<'_, str>>) -> Option<String> {
-    let items: Vec<&RawValue> = serde_json::from_str(raw).ok()?;
-    let items: Vec<Cow<str>> = items.into_iter().filter_map(|item| edit(item.get())).collect();
-    Some(format!("[{}]", items.join(",")))
-}
-
-fn without_inline_data(part: &str) -> Option<String> {
-    rewrite(fields(part)?, |name, value| {
-        if name == "source" && field(value, "type") == Some(r#""base64""#) {
-            return or_raw(without(fields(value)?, &["data"]), value);
+fn write_object<'a>(
+    json: &mut Json<'a>,
+    out: &mut String,
+    mut write: impl FnMut(&str, &mut Json<'a>, &mut String) -> Option<bool>,
+) -> Option<bool> {
+    if json.peek()? != b'{' {
+        return keep_if(true, json, out);
+    }
+    out.push('{');
+    while json.next()? {
+        let name = json.name()?;
+        let start = out.len();
+        write_name(out, &name)?;
+        if !write(&name, json, out)? {
+            out.truncate(start);
         }
-        Some(Cow::Borrowed(value))
+    }
+    out.push('}');
+    Some(true)
+}
+
+fn write_array<'a>(
+    json: &mut Json<'a>,
+    out: &mut String,
+    mut write: impl FnMut(&mut Json<'a>, &mut String) -> Option<bool>,
+) -> Option<bool> {
+    if json.peek()? != b'[' {
+        return keep_if(true, json, out);
+    }
+    out.push('[');
+    while json.next()? {
+        let start = out.len();
+        if !out.ends_with('[') {
+            out.push(',');
+        }
+        if !write(json, out)? {
+            out.truncate(start);
+        }
+    }
+    out.push(']');
+    Some(true)
+}
+
+fn write_without(json: &mut Json, out: &mut String, unread: &[&str]) -> Option<bool> {
+    write_object(json, out, |name, json, out| keep_if(!unread.contains(&name), json, out))
+}
+
+fn write_part(json: &mut Json, out: &mut String) -> Option<bool> {
+    write_object(json, out, |name, json, out| {
+        let value = json.value()?;
+        if name == "source" && field(value, "type") == Some(r#""base64""#) {
+            return write_without(&mut Json::new(value), out, &["data"]);
+        }
+        out.push_str(value);
+        Some(true)
     })
 }
 
-fn tool_result(block: &str) -> Option<Cow<'_, str>> {
+fn write_tool_result(json: &mut Json, out: &mut String) -> Option<bool> {
+    let block = json.value()?;
     if field(block, "type") != Some(r#""tool_result""#) {
-        return None;
+        return Some(false);
     }
     if !block.contains(r#""base64""#) {
-        return Some(Cow::Borrowed(block));
+        out.push_str(block);
+        return Some(true);
     }
-    let rewritten = rewrite(fields(block)?, |name, value| match name {
-        "content" => or_raw(rewrite_items(value, |part| or_raw(without_inline_data(part), part)), value),
-        _ => Some(Cow::Borrowed(value)),
-    });
-    or_raw(rewritten, block)
+    write_object(&mut Json::new(block), out, |name, json, out| match name {
+        "content" => write_array(json, out, write_part),
+        _ => keep_if(true, json, out),
+    })
 }
 
-fn unsigned_block(block: &str) -> Option<Cow<'_, str>> {
-    if !block.contains(r#""signature""#) || field(block, "type") != Some(r#""thinking""#) {
-        return Some(Cow::Borrowed(block));
+fn write_unsigned_block(json: &mut Json, out: &mut String) -> Option<bool> {
+    let block = json.value()?;
+    if block.contains(r#""signature""#) && field(block, "type") == Some(r#""thinking""#) {
+        return write_without(&mut Json::new(block), out, &["signature"]);
     }
-    or_raw(without(fields(block)?, &["signature"]), block)
+    out.push_str(block);
+    Some(true)
 }
 
 fn is_read_stream_event(event: &str) -> bool {
-    match field(event, "type") {
+    let Some(event_fields) = Json::new(event).fields() else {
+        return false;
+    };
+    match last(&event_fields, "type") {
         Some(r#""content_block_start""# | r#""content_block_stop""#) => true,
         Some(r#""content_block_delta""#) => {
             !event.contains(r#""signature_delta""#)
-                || field(event, "delta").and_then(|delta| field(delta, "type")) != Some(r#""signature_delta""#)
+                || last(&event_fields, "delta").and_then(|delta| field(delta, "type"))
+                    != Some(r#""signature_delta""#)
         }
         _ => false,
     }
 }
 
-fn assistant_message(message: &str) -> Option<String> {
-    rewrite(fields(message)?, |name, value| match name {
-        "content" => or_raw(rewrite_items(value, unsigned_block), value),
-        "id" | "model" => Some(Cow::Borrowed(value)),
-        _ => None,
-    })
-}
-
-fn user_message(message: &str) -> Option<String> {
-    rewrite(fields(message)?, |name, value| match name {
-        "content" => Some(rewrite_items(value, tool_result).unwrap_or_else(|| "[]".into()).into()),
-        _ => Some(Cow::Borrowed(value)),
-    })
-}
-
-fn claude_payload(raw: &str) -> Option<String> {
-    let payload = fields(raw)?;
-    let value = |name: &str| payload.iter().rfind(|(field, _)| field == name).map(|(_, value)| value.get());
+fn write_claude_payload(raw: &str, out: &mut String) -> Option<bool> {
+    let payload = Json::new(raw).fields()?;
+    let value = |name: &str| last(&payload, name);
+    let json = &mut Json::new(raw);
     match (value("type")?, value("subtype")) {
-        (r#""stream_event""#, _) => Some(match value("event").filter(|event| is_read_stream_event(event)) {
-            Some(event) => format!(r#"{{"type":"stream_event","event":{event}}}"#),
-            None => r#"{"type":"stream_event"}"#.into(),
+        (r#""stream_event""#, _) => {
+            out.push_str(r#"{"type":"stream_event""#);
+            if let Some(event) = value("event").filter(|event| is_read_stream_event(event)) {
+                out.push_str(r#","event":"#);
+                out.push_str(event);
+            }
+            out.push('}');
+            Some(true)
+        }
+        (r#""assistant""#, _) => write_object(json, out, |name, json, out| match name {
+            "message" => write_object(json, out, |name, json, out| match name {
+                "content" => write_array(json, out, write_unsigned_block),
+                _ => keep_if(matches!(name, "id" | "model"), json, out),
+            }),
+            _ => keep_if(true, json, out),
         }),
-        (r#""assistant""#, _) => rewrite(payload, |name, value| match name {
-            "message" => or_raw(assistant_message(value), value),
-            _ => Some(Cow::Borrowed(value)),
-        }),
-        (r#""user""#, _) => rewrite(payload, |name, value| match name {
-            "tool_use_result" | "toolUseResult" => rewrite(fields(value)?, |name, value| {
-                READ_RESULT_KEYS.contains(&name).then_some(Cow::Borrowed(value))
-            })
-            .map(Cow::Owned),
-            "message" => or_raw(user_message(value), value),
-            _ => Some(Cow::Borrowed(value)),
+        (r#""user""#, _) => write_object(json, out, |name, json, out| match name {
+            "tool_use_result" | "toolUseResult" => {
+                if json.peek()? != b'{' {
+                    return keep_if(false, json, out);
+                }
+                write_object(json, out, |name, json, out| keep_if(READ_RESULT_KEYS.contains(&name), json, out))
+            }
+            "message" => write_object(json, out, |name, json, out| {
+                if name == "content" && json.peek()? != b'[' {
+                    json.value()?;
+                    out.push_str("[]");
+                    return Some(true);
+                }
+                match name {
+                    "content" => write_array(json, out, write_tool_result),
+                    _ => keep_if(true, json, out),
+                }
+            }),
+            _ => keep_if(true, json, out),
         }),
         (r#""result""#, Some(r#""success""#)) if value("is_error") == Some("false") => {
-            without(payload, &["result", "modelUsage", "permission_denials"])
+            write_without(json, out, &["result", "modelUsage", "permission_denials"])
         }
-        (r#""system""#, Some(r#""init""#)) => without(payload, &["tools", "slash_commands", "plugins"]),
-        (r#""system""#, Some(r#""hook_response""#)) => without(payload, &["output", "stdout", "stderr"]),
+        (r#""system""#, Some(r#""init""#)) => write_without(json, out, &["tools", "slash_commands", "plugins"]),
+        (r#""system""#, Some(r#""hook_response""#)) => write_without(json, out, &["output", "stdout", "stderr"]),
         _ => None,
     }
 }
 
-fn codex_item(item: &str) -> Option<Cow<'_, str>> {
-    let Some(parts) = fields(item) else {
-        return Some(Cow::Borrowed(item));
-    };
+fn write_codex_item(json: &mut Json, out: &mut String) -> Option<bool> {
+    json.peek()?;
+    let start = json.at;
+    let parts = json.fields()?;
     let is_tool = parts.iter().any(|(name, value)| {
-        name == "type" && matches!(value.get(), r#""commandExecution""# | r#""mcpToolCall""#)
+        name == "type" && matches!(*value, r#""commandExecution""# | r#""mcpToolCall""#)
     });
-    or_raw(is_tool.then(|| without(parts, &UNREAD_TOOL_KEYS)).flatten(), item)
+    if !is_tool {
+        out.push_str(json.raw.get(start..json.at)?);
+        return Some(true);
+    }
+    out.push('{');
+    for (name, value) in parts {
+        if !UNREAD_TOOL_KEYS.contains(&name.as_ref()) {
+            write_name(out, &name)?;
+            out.push_str(value);
+        }
+    }
+    out.push('}');
+    Some(true)
 }
 
-fn known_row<'a>(sent: &mut SentRows, row: Cow<'a, str>) -> Option<Cow<'a, str>> {
-    Some(sent.known_position(&row).map_or(row, |at| at.to_string().into()))
+fn write_known_row<'a>(
+    json: &mut Json<'a>,
+    out: &mut String,
+    sent: &mut SentRows,
+    write: impl FnOnce(&mut Json<'a>, &mut String) -> Option<bool>,
+) -> Option<bool> {
+    let start = out.len();
+    write(json, out)?;
+    if let Some(position) = sent.known_position(&out[start..]) {
+        out.truncate(start);
+        out.push_str(&position.to_string());
+    }
+    Some(true)
 }
 
-fn codex_thread(thread: &str, sent: &mut SentRows) -> Option<String> {
-    rewrite(fields(thread)?, |name, value| match name {
-        "turns" => or_raw(
-            rewrite_items(value, |turn| {
-                let compact = fields(turn).and_then(|parts| {
-                    rewrite(parts, |name, value| match name {
-                        "items" => or_raw(rewrite_items(value, |item| known_row(sent, codex_item(item)?)), value),
-                        _ => Some(Cow::Borrowed(value)),
-                    })
-                });
-                or_raw(compact, turn)
+fn write_read_thread(json: &mut Json, out: &mut String) -> Option<bool> {
+    write_object(json, out, |name, json, out| keep_if(READ_THREAD_KEYS.contains(&name), json, out))
+}
+
+fn write_codex_result(json: &mut Json, out: &mut String, sent: &mut SentRows) -> Option<bool> {
+    write_object(json, out, |name, json, out| match name {
+        "data" => write_array(json, out, |json, out| write_known_row(json, out, sent, write_read_thread)),
+        "thread" => write_object(json, out, |name, json, out| match name {
+            "turns" => write_array(json, out, |json, out| {
+                write_object(json, out, |name, json, out| match name {
+                    "items" => write_array(json, out, |json, out| write_known_row(json, out, sent, write_codex_item)),
+                    _ => keep_if(true, json, out),
+                })
             }),
-            value,
-        ),
-        _ => READ_THREAD_KEYS.contains(&name).then_some(Cow::Borrowed(value)),
+            _ => keep_if(READ_THREAD_KEYS.contains(&name), json, out),
+        }),
+        _ => keep_if(name != "readStates", json, out),
     })
 }
 
-fn codex_result(result: &str, sent: &mut SentRows) -> Option<String> {
-    rewrite(fields(result)?, |name, value| match name {
-        "data" => or_raw(
-            rewrite_items(value, |thread| {
-                let row = fields(thread).and_then(|parts| {
-                    rewrite(parts, |name, value| READ_THREAD_KEYS.contains(&name).then_some(Cow::Borrowed(value)))
-                });
-                known_row(sent, or_raw(row, thread)?)
-            }),
-            value,
-        ),
-        "thread" => or_raw(codex_thread(value, sent), value),
-        "readStates" => None,
-        _ => Some(Cow::Borrowed(value)),
-    })
-}
-
-fn codex_payload(raw: &str, session_id: &str) -> Option<String> {
-    let payload = fields(raw)?;
-    let value = |name: &str| payload.iter().rfind(|(field, _)| field == name).map(|(_, value)| value.get());
-    match (value("method"), value("id")) {
+fn write_codex_payload(raw: &str, session_id: &str, out: &mut String) -> Option<bool> {
+    let payload = Json::new(raw).fields()?;
+    let json = &mut Json::new(raw);
+    match (last(&payload, "method"), last(&payload, "id")) {
         (Some(method @ (r#""item/started""# | r#""item/completed""# | r#""turn/diff/updated""#)), None) => {
             let is_diff = method == r#""turn/diff/updated""#;
-            rewrite(payload, |name, value| match name {
-                "params" => or_raw(
-                    fields(value).and_then(|params| {
-                        rewrite(params, |name, value| match name {
-                            "item" => codex_item(value),
-                            "diff" if is_diff => None,
-                            _ => Some(Cow::Borrowed(value)),
-                        })
-                    }),
-                    value,
-                ),
-                _ => Some(Cow::Borrowed(value)),
+            write_object(json, out, |name, json, out| match name {
+                "params" => write_object(json, out, |name, json, out| match name {
+                    "item" => write_codex_item(json, out),
+                    _ => keep_if(!is_diff || name != "diff", json, out),
+                }),
+                _ => keep_if(true, json, out),
             })
         }
         (None, Some(id)) => {
@@ -390,13 +420,15 @@ fn codex_payload(raw: &str, session_id: &str) -> Option<String> {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .remove(&(session_id.to_string(), id.to_string()))?;
-            value("result")?;
+            last(&payload, "result")?;
             let mut sent = SentRows::after(Some(&known));
-            let reply = rewrite(payload, |name, value| match name {
-                "result" => or_raw(codex_result(value, &mut sent), value),
-                _ => Some(Cow::Borrowed(value)),
+            let start = out.len() + 1;
+            write_object(json, out, |name, json, out| match name {
+                "result" => write_codex_result(json, out, &mut sent),
+                _ => keep_if(true, json, out),
             })?;
-            Some(format!(r#"{{"tag":"{}",{}"#, sent.remember(), &reply[1..]))
+            out.insert_str(start, &format!(r#""tag":"{}","#, sent.remember()));
+            Some(true)
         }
         _ => None,
     }
@@ -413,20 +445,26 @@ fn expect_known_reply(session_id: &str, message: &serde_json::Value, known: Opti
     replies.insert((session_id.to_string(), id.to_string()), known);
 }
 
-fn compact_event(raw: &str, compact_payload: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let (head, payload) = raw.split_once(r#""payload":"#)?;
-    let payload = compact_payload(payload.strip_suffix('}')?)?;
-    Some(format!(r#"{head}"payload":{payload}}}"#))
+fn compact_event(
+    raw: &str,
+    write_payload: impl Fn(&str, &mut String) -> Option<bool>,
+) -> Option<String> {
+    const KEY: &str = r#""payload":"#;
+    let (head, payload) = raw.split_at(raw.find(KEY)? + KEY.len());
+    let mut event = String::from(head);
+    write_payload(payload.strip_suffix('}')?, &mut event)?;
+    event.push('}');
+    Some(event)
 }
 
 fn event_channel<T>(
     on_event: Channel<InvokeResponseBody>,
-    compact_payload: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    write_payload: impl Fn(&str, &mut String) -> Option<bool> + Send + Sync + 'static,
 ) -> Channel<T> {
     Channel::new(move |body| {
         on_event.send(match body {
             InvokeResponseBody::Json(raw) => {
-                InvokeResponseBody::Json(compact_event(&raw, &compact_payload).unwrap_or(raw))
+                InvokeResponseBody::Json(compact_event(&raw, &write_payload).unwrap_or(raw))
             }
             body => body,
         })
@@ -462,9 +500,9 @@ pub async fn dispatch(
         ) => {
             let compact_provider = is_compact(&view).then(|| provider.trim().to_ascii_lowercase());
             let event_session = session_id.clone();
-            let on_event = event_channel(on_event, move |payload| match compact_provider.as_deref()? {
-                "claude" => claude_payload(payload),
-                "codex" => codex_payload(payload, &event_session),
+            let on_event = event_channel(on_event, move |payload, out| match compact_provider.as_deref()? {
+                "claude" => write_claude_payload(payload, out),
+                "codex" => write_codex_payload(payload, &event_session, out),
                 _ => None,
             });
             match ensure_option_paths_allowed(ctx, options.as_ref()) {
@@ -889,7 +927,7 @@ mod tests {
         ];
         for (full, compact) in cases {
             let frame = |payload: &str| format!(r#"{{"sessionId":"s","sequence":7,"stream":"json","payload":{payload}}}"#);
-            assert_eq!(compact_event(&frame(&full), claude_payload).unwrap_or(frame(&full)), frame(&compact));
+            assert_eq!(compact_event(&frame(&full), write_claude_payload).unwrap_or(frame(&full)), frame(&compact));
         }
     }
 
@@ -903,10 +941,16 @@ mod tests {
                 sender.send(raw).unwrap();
                 Ok(())
             });
-            let filter = move |payload: &str| compact.then(|| claude_payload(payload)).flatten();
+            let filter = move |payload: &str, out: &mut String| write_claude_payload(payload, out).filter(|_| compact);
             event_channel(on_event, filter).send(event.clone()).unwrap();
             assert_eq!(sent.recv().unwrap(), expected);
         }
+    }
+
+    fn codex_payload(raw: &str, session_id: &str) -> Option<String> {
+        let mut out = String::new();
+        write_codex_payload(raw, session_id, &mut out)?;
+        Some(out)
     }
 
     #[test]
