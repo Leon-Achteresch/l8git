@@ -73,20 +73,22 @@ fn follow_cache() -> &'static std::sync::Mutex<Vec<(String, FollowWindow)>> {
 }
 
 pub(super) fn release_history_cache(repo: &str) {
+    release_log_windows(repo);
     if let Ok(mut cache) = follow_cache().lock() {
         cache.retain(|(key, _)| key.split('\0').next() != Some(repo));
     }
 }
 
 pub(crate) fn sweep_history_cache() -> bool {
+    let log_windows = sweep_log_windows();
     let mut cache = follow_cache().lock().unwrap_or_else(|error| error.into_inner());
     cache.retain(|(_, window)| window.used.elapsed() < crate::cache_sweep::UNUSED_FOR);
-    !cache.is_empty()
+    log_windows || !cache.is_empty()
 }
 
-type HistoryState = [u8; 32];
+pub(super) type HistoryState = [u8; 32];
 
-fn history_state(repo: &PathBuf) -> Option<HistoryState> {
+pub(super) fn history_state(repo: &PathBuf) -> Option<HistoryState> {
     let (refs, config) = std::thread::scope(|scope| {
         let config = scope.spawn(|| run_git(repo, &["config", "--null", "--list"]));
         (run_git(repo, &["show-ref", "--head"]), config.join())
@@ -169,7 +171,6 @@ pub async fn repo_history_page(path: String, filter: HistoryFilter, skip: usize,
         let mut args = vec!["log".to_string(), "-z".into(), "--date-order".into()];
         // `--skip` drops commits before `--follow` sees them, losing renames and file commits:
         // `follow_page` fetches through the page and skips in Rust instead.
-        if !follow { args.extend([format!("--max-count={limit}"), format!("--skip={skip}")]); }
         args.push(COMMIT_TEXT_ENCODING.into());
         args.extend(["--no-show-signature".into(), "--no-notes".into(), COMMIT_PRETTY_FORMAT.into()]);
         for (flag, value) in [("--author", &filter.author), ("--since", &filter.since), ("--until", &filter.until), ("--grep", &filter.query)] {
@@ -195,13 +196,23 @@ pub async fn repo_history_page(path: String, filter: HistoryFilter, skip: usize,
         if !filter.file.is_empty() { args.push(filter.file.clone()); }
         let tag_repo = repo.clone();
         let tags = std::thread::spawn(move || tags_by_target(&tag_repo));
+        // Relative dates ("2 weeks ago") move with the clock, so only absolute day bounds are cached.
+        let cacheable = [&filter.since, &filter.until].iter().all(|v| v.trim().is_empty() || is_date_only(v.trim()));
         let mut entries: Vec<HistoryEntry> = if follow {
-            // Relative dates ("2 weeks ago") move with the clock, so only absolute day bounds are cached.
-            let cacheable = [&filter.since, &filter.until].iter().all(|v| v.trim().is_empty() || is_date_only(v.trim()));
             follow_page(&repo, &args, cacheable, skip, limit)?
         } else {
-            let raw = run_git(&repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
-            parse_commit_log(&raw)?.into_iter().map(|commit| HistoryEntry { commit, path: None, previous_path: None }).collect()
+            let read = |skip: usize, count: usize| {
+                let mut full = args.clone();
+                full.splice(1..1, [format!("--max-count={count}"), format!("--skip={skip}")]);
+                run_git(&repo, &full.iter().map(String::as_str).collect::<Vec<_>>())
+            };
+            let commits = if cacheable && skip > 0 {
+                let selective = [&filter.author, &filter.query, &filter.file].iter().any(|v| !v.trim().is_empty());
+                log_page(&repo, &args.join("\0"), skip, limit, if selective { skip.min(READ_AHEAD) } else { READ_AHEAD }, read)?
+            } else {
+                parse_commit_log(&read(skip, limit)?)?
+            };
+            commits.into_iter().map(|commit| HistoryEntry { commit, path: None, previous_path: None }).collect()
         };
         let tags = tags.join().map_err(|_| "tag thread panicked")?;
         for entry in &mut entries { apply_tags(std::slice::from_mut(&mut entry.commit), &tags); }

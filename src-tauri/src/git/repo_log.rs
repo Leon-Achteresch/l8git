@@ -11,18 +11,134 @@ fn fetch_commits(
     limit: usize,
     hide_t3_checkpoints: bool,
 ) -> Result<Vec<Commit>, String> {
-    let (tag_map, head, commits) = std::thread::scope(|scope| {
+    let (tag_map, commits) = std::thread::scope(|scope| {
         let tags = scope.spawn(|| tags_by_target(repo));
-        let head = scope.spawn(|| run_git(repo, &["rev-parse", "-q", "--verify", "HEAD"]));
-        let commits = fetch_commits_raw(repo, skip, limit, hide_t3_checkpoints);
-        (tags.join(), head.join(), commits)
+        let read = |skip: usize, count: usize| {
+            let head = scope.spawn(|| run_git(repo, &["rev-parse", "-q", "--verify", "HEAD"]));
+            let log = run_git_command(
+                git_command(),
+                repo,
+                &as_strs(&log_args(skip, count, hide_t3_checkpoints)),
+            );
+            if head.join().map_err(|_| "HEAD thread panicked")?.is_err() {
+                return Ok(String::new());
+            }
+            log
+        };
+        let commits = if skip == 0 {
+            read(skip, limit).and_then(|log| parse_commit_log(&log))
+        } else {
+            let query = if hide_t3_checkpoints { "log" } else { "log\0t3" };
+            log_page(repo, query, skip, limit, READ_AHEAD, read)
+        };
+        (tags.join(), commits)
     });
-    if head.map_err(|_| "HEAD thread panicked")?.is_err() {
-        return Ok(vec![]);
-    }
     let mut commits = commits?;
     apply_tags(&mut commits, &tag_map.map_err(|_| "tag thread panicked")?);
     Ok(commits)
+}
+
+pub(super) const READ_AHEAD: usize = 1000;
+const SLOW_WALK: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 100 });
+const LOG_WINDOWS: usize = 4;
+const LOG_WINDOW_BYTES: usize = 4 << 20;
+const FIELDS_PER_COMMIT: usize = 9;
+
+struct LogWindow {
+    key: String,
+    state: Option<HistoryState>,
+    start: usize,
+    rows: usize,
+    complete: bool,
+    log: String,
+    used: std::time::Instant,
+}
+
+impl LogWindow {
+    fn covers(&self, skip: usize, limit: usize) -> bool {
+        let end = self.start + self.rows;
+        skip >= self.start && (skip.saturating_add(limit) <= end || (self.complete && skip <= end))
+    }
+
+    fn page(&self, skip: usize, limit: usize) -> Result<Vec<Commit>, String> {
+        parse_commit_fields(
+            self.log
+                .split_terminator('\0')
+                .skip((skip - self.start) * FIELDS_PER_COMMIT)
+                .take(limit * FIELDS_PER_COMMIT),
+        )
+    }
+}
+
+#[cfg(test)]
+static LOG_READS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn log_windows() -> &'static std::sync::Mutex<Vec<LogWindow>> {
+    static WINDOWS: std::sync::Mutex<Vec<LogWindow>> = std::sync::Mutex::new(Vec::new());
+    &WINDOWS
+}
+
+pub(super) fn release_log_windows(repo: &str) {
+    let mut windows = log_windows().lock().unwrap_or_else(|error| error.into_inner());
+    windows.retain(|window| window.key.split('\0').next() != Some(repo));
+}
+
+pub(super) fn sweep_log_windows() -> bool {
+    let mut windows = log_windows().lock().unwrap_or_else(|error| error.into_inner());
+    windows.retain(|window| window.used.elapsed() < crate::cache_sweep::UNUSED_FOR);
+    !windows.is_empty()
+}
+
+pub(super) fn log_page(
+    repo: &PathBuf,
+    query: &str,
+    skip: usize,
+    limit: usize,
+    ahead: usize,
+    read: impl FnOnce(usize, usize) -> Result<String, String>,
+) -> Result<Vec<Commit>, String> {
+    let key = format!("{}\0{query}", repo.display());
+    let slow = log_windows().lock().is_ok_and(|windows| windows.iter().any(|window| window.key == key));
+    let state = if slow { history_state(repo) } else { None };
+    if let (Some(_), Ok(mut windows)) = (&state, log_windows().lock()) {
+        let window = windows
+            .iter_mut()
+            .find(|window| window.key == key && window.state == state && window.covers(skip, limit));
+        if let Some(window) = window {
+            window.used = std::time::Instant::now();
+            return window.page(skip, limit);
+        }
+    }
+    let count = if state.is_some() { limit.max(ahead) } else { limit };
+    #[cfg(test)]
+    LOG_READS.lock().unwrap().push(key.clone());
+    let started = std::time::Instant::now();
+    let log = read(skip, count)?;
+    if started.elapsed() < SLOW_WALK {
+        if slow {
+            log_windows().lock().unwrap_or_else(|error| error.into_inner()).retain(|window| window.key != key);
+        }
+        return parse_commit_fields(log.split_terminator('\0').take(limit * FIELDS_PER_COMMIT));
+    }
+    let rows = (memchr::memchr_iter(0, log.as_bytes()).count() + 1) / FIELDS_PER_COMMIT;
+    let mut window =
+        LogWindow { key, state, start: skip, rows, complete: rows < count, log, used: std::time::Instant::now() };
+    let page = window.page(skip, limit)?;
+    if window.log.len() > LOG_WINDOW_BYTES || (state.is_some() && history_state(repo) != state) {
+        window.state = None;
+    }
+    if window.state.is_none() {
+        window.log = String::new();
+    }
+    let mut windows = log_windows().lock().unwrap_or_else(|error| error.into_inner());
+    windows.retain(|other| other.key != window.key);
+    if windows.len() >= LOG_WINDOWS {
+        windows.remove(0);
+    }
+    windows.push(window);
+    drop(windows);
+    crate::cache_sweep::schedule();
+    Ok(page)
 }
 
 /// Writes tag names onto the commits they point at.
@@ -37,26 +153,21 @@ pub(super) fn apply_tags(commits: &mut [Commit], tag_map: &HashMap<String, Vec<S
     }
 }
 
-/// The log read on its own: no tag decoration, and no `rev-parse` guard for an
-/// empty repository. Callers that already know HEAD resolves save a process
-/// spawn, and callers that want tags can fetch them concurrently and decorate
-/// afterwards.
-fn fetch_commits_raw(
-    repo: &PathBuf,
-    skip: usize,
-    limit: usize,
-    hide_t3_checkpoints: bool,
-) -> Result<Vec<Commit>, String> {
-    read_commits(git_command(), repo, skip, limit, hide_t3_checkpoints)
+fn as_strs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
 }
 
 fn read_commits(
     command: std::process::Command,
     repo: &PathBuf,
-    skip: usize,
     limit: usize,
     hide_t3_checkpoints: bool,
 ) -> Result<Vec<Commit>, String> {
+    let args = log_args(0, limit, hide_t3_checkpoints);
+    parse_commit_log(&run_git_command(command, repo, &as_strs(&args))?)
+}
+
+fn log_args(skip: usize, limit: usize, hide_t3_checkpoints: bool) -> Vec<String> {
     let max_count = format!("--max-count={limit}");
     let mut args: Vec<String> = vec!["log".into(), "-z".into(), max_count];
     if hide_t3_checkpoints {
@@ -73,10 +184,7 @@ fn read_commits(
     if skip > 0 {
         args.insert(3, format!("--skip={skip}"));
     }
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let log = run_git_command(command, repo, &arg_refs)?;
-
-    parse_commit_log(&log)
+    args
 }
 
 // With format (rather than tformat), -z separates commits. The extra NUL
@@ -134,7 +242,10 @@ impl<'a> CommitFields<'a> {
 }
 
 pub(super) fn parse_commit_log(log: &str) -> Result<Vec<Commit>, String> {
-    let mut fields = log.split_terminator('\0');
+    parse_commit_fields(log.split_terminator('\0'))
+}
+
+fn parse_commit_fields<'a>(mut fields: impl Iterator<Item = &'a str>) -> Result<Vec<Commit>, String> {
     let mut commits = Vec::new();
     while let Some(hash) = fields.next() {
         commits.push(CommitFields::read(hash, &mut fields)?.into_commit(Vec::new()));
@@ -232,7 +343,7 @@ async fn open_repo_target(
         let early_git = local_git();
         let early_repo = repo.clone();
         let early_log = std::thread::spawn(move || {
-            read_commits(early_git, &early_repo, 0, DEFAULT_INITIAL_COMMITS, hide_t3)
+            read_commits(early_git, &early_repo, DEFAULT_INITIAL_COMMITS, hide_t3)
         });
         let repo_branches = repo.clone();
         let branches_handle =
@@ -305,7 +416,7 @@ async fn open_repo_target(
         let commits = if head_exists {
             match early_log.join() {
                 Ok(Ok(commits)) => Ok(commits),
-                _ => fetch_commits_raw(&repo, 0, DEFAULT_INITIAL_COMMITS, hide_t3),
+                _ => read_commits(git_command(), &repo, DEFAULT_INITIAL_COMMITS, hide_t3),
             }
         } else {
             Ok(Vec::new())
@@ -376,4 +487,69 @@ pub async fn repo_log_page(
         fetch_commits(&repo, skip, capped, hide_t3)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn later_pages_reuse_one_read_until_the_history_moves() {
+        let sandbox = git_dirs::tests::Sandbox::new();
+        let (repo, linked) = (sandbox.main(), sandbox.0.join("linked"));
+        assert!(sandbox.init(&[]));
+        let path = repo.to_string_lossy().to_string();
+        assert!(repo_log_page(path.clone(), 2, 2, None).await.unwrap().is_empty());
+        for n in 0..12 {
+            sandbox.commit(&repo, &n.to_string());
+        }
+        sandbox.git(&repo, &["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
+        let reads = || LOG_READS.lock().unwrap().iter().filter(|key| key.starts_with(&path)).count();
+        let check = |skip: usize, limit: usize| {
+            let (path, sandbox, repo) = (path.clone(), &sandbox, &repo);
+            async move {
+                let page = repo_log_page(path, skip, limit, None).await.unwrap();
+                let hashes: Vec<_> = page.iter().map(|commit| commit.hash.clone()).collect();
+                let (skip, count) = (format!("--skip={skip}"), format!("--max-count={limit}"));
+                let direct =
+                    sandbox.git(repo, &["log", "--exclude=refs/t3/*", "--all", "--date-order", &skip, &count, "--format=%H"]);
+                assert_eq!(hashes.join("\n"), direct);
+                page
+            }
+        };
+
+        check(0, 3).await;
+        let before = reads();
+        for skip in [3, 3, 6, 9, 12, 4] {
+            check(skip, 3).await;
+        }
+        assert_eq!(reads(), before + 1);
+
+        sandbox.git(&repo, &["tag", "seen", "HEAD~4"]);
+        assert_eq!(check(3, 3).await[1].tags, ["seen"]);
+        assert_eq!(reads(), before + 2);
+        sandbox.commit(&linked, "detached");
+        check(3, 3).await;
+        assert_eq!(reads(), before + 3);
+        sandbox.git(&repo, &["reset", "-q", "--hard", "HEAD~3"]);
+        check(3, 3).await;
+        check(2, 3).await;
+        assert_eq!(reads(), before + 5);
+        sandbox.git(&repo, &["config", "core.abbrev", "12"]);
+        assert_eq!(check(3, 3).await[0].short_hash.len(), 12);
+
+        let filter = HistoryFilter { refs: vec!["main".into()], ..Default::default() };
+        for skip in [1, 1, 2] {
+            let main_only = repo_history_page(path.clone(), filter.clone(), skip, 2).await.unwrap();
+            let hashes: Vec<_> = serde_json::to_value(&main_only).unwrap().as_array().unwrap().iter()
+                .map(|entry| entry["hash"].as_str().unwrap().to_string()).collect();
+            let skip = format!("--skip={skip}");
+            assert_eq!(hashes.join("\n"), sandbox.git(&repo, &["log", &skip, "--max-count=2", "--format=%H", "main"]));
+        }
+
+        let cached = || log_windows().lock().unwrap().iter().any(|window| window.key.starts_with(&path));
+        assert!(cached());
+        release_repo_caches(&path);
+        assert!(!cached());
+    }
 }
