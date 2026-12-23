@@ -7,6 +7,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::Response;
 use axum::routing::get;
+use axum::serve::{Listener, ListenerExt};
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -59,8 +60,16 @@ pub async fn serve(state: Arc<ServerState>, port: u16) -> Result<(), String> {
     serve_on(state, listener).await
 }
 
+fn send_without_delay(listener: tokio::net::TcpListener) -> impl Listener<Io = tokio::net::TcpStream, Addr = std::net::SocketAddr> {
+    listener.tap_io(|stream| {
+        if let Err(error) = stream.set_nodelay(true) {
+            log::debug!("l8gitd could not set TCP_NODELAY: {error}");
+        }
+    })
+}
+
 pub async fn serve_on(state: Arc<ServerState>, listener: tokio::net::TcpListener) -> Result<(), String> {
-    axum::serve(listener, router(state))
+    axum::serve(send_without_delay(listener), router(state))
         .await
         .map_err(|e| format!("Server beendet: {e}"))
 }
@@ -389,6 +398,15 @@ mod tests {
         let (tx, rx) = mpsc::channel(OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
         (state, conn, Arc::new(Mutex::new(HashMap::new())), rx)
+    }
+
+    #[tokio::test]
+    async fn accepted_sockets_send_small_frames_without_delay() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = send_without_delay(listener);
+        let (accepted, _client) = tokio::join!(listener.accept(), tokio::net::TcpStream::connect(address));
+        assert!(accepted.0.nodelay().unwrap());
     }
 
     async fn drain(rx: &mut mpsc::Receiver<Bytes>) -> Value {
