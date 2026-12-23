@@ -623,6 +623,16 @@
   height: 3px !important;
 }
 
+[data-radix-scroll-area-viewport] {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-radix-scroll-area-viewport]::-webkit-scrollbar {
+  display: none;
+}
+
 .terminal-viewport .xterm {
   height: 100%;
   padding: 0;
