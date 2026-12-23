@@ -89,7 +89,7 @@ export default function RepoHistoryScreen() {
         setTarget({
           hash: item.commit.hash,
           subject: item.commit.subject || item.commit.short_hash,
-          parents: item.commit.parents,
+          merge: item.commit.merge,
         });
 
       return (
@@ -98,11 +98,10 @@ export default function RepoHistoryScreen() {
             hash={item.commit.hash}
             subject={item.commit.subject || '(no subject)'}
             author={item.commit.author}
-            email={item.commit.email}
             avatarUrl={item.commit.author_avatar ?? null}
             date={item.commit.date}
             tags={item.commit.tags}
-            parents={item.commit.parents}
+            merge={item.commit.merge}
             connectTop={index > 0}
             connectBottom={!isLast}
             first={index === 0}

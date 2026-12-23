@@ -17,6 +17,7 @@ import {
   type GitRemoteRow,
   type HeadCommit,
   type RepoFullStatus,
+  type RepoHead,
   type RepoOverview,
   type StatusEntry,
 } from '~/lib/repo/types';
@@ -128,7 +129,7 @@ export function useRepoSummary(
   hostId: string,
   repoPath: string,
   enabled: boolean
-): UseQueryResult<RepoOverview | null> {
+): UseQueryResult<RepoHead | null> {
   const invoke = useHostInvoke(hostId);
 
   return useQuery({
@@ -136,7 +137,7 @@ export function useRepoSummary(
     enabled: enabled && Boolean(hostId && repoPath),
     staleTime: 20_000,
     queryFn: async () => {
-      const rows = await invoke<RepoOverview[]>('repos_overview', { paths: [repoPath] });
+      const rows = await invoke<RepoHead[]>('repos_overview', { paths: [repoPath], view: 'head' });
       return rows[0] ?? null;
     },
   });

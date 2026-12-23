@@ -148,7 +148,8 @@ export function useBranchActivity(
     queryKey: hostQueryKey(hostId, repoPath, BRANCHES_DOMAIN),
     enabled: Boolean(repoPath),
     staleTime: 60_000,
-    queryFn: () => invoke<BranchActivityEntry[]>('repo_branch_activity', { path: repoPath }),
+    queryFn: () =>
+      invoke<BranchActivityEntry[]>('repo_branch_activity', { path: repoPath, view: 'local' }),
   });
 }
 
