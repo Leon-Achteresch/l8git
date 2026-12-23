@@ -31,12 +31,13 @@ pub async fn repo_file_diff(
         let _guard = lock.lock().map_err(|e| e.to_string())?;
         let paths = WorktreePathGuard::new(&repo)?;
         let before = if include_fingerprint.unwrap_or(false) {
-            Some(file_snapshot::guarded_fingerprint(&paths, &repo, &file)?)
+            Some(file_snapshot::file_snapshot(&paths, &repo, &file)?)
         } else {
             None
         };
-        let mut response = file_diff_impl(&paths, &repo, &file, untracked)?;
-        if let Some(before) = before {
+        let unstaged_only = before.as_ref().is_some_and(|before| before.index_matches_head());
+        let mut response = file_diff_impl(&paths, &repo, &file, untracked, unstaged_only)?;
+        if let Some(before) = before.map(|before| before.token) {
             if file_snapshot::guarded_fingerprint(&paths, &repo, &file)? != before {
                 return Err(format!("__FILE_CHANGED__|{file}"));
             }
@@ -107,6 +108,7 @@ fn file_diff_impl(
     repo: &PathBuf,
     file: &str,
     untracked: bool,
+    unstaged_only: bool,
 ) -> Result<FileDiffResponse, String> {
     if untracked {
         let full = read_untracked_file(guard, file, false)?;
@@ -133,11 +135,14 @@ fn file_diff_impl(
         run_git(repo, &args)
     };
     let (staged, unstaged) = std::thread::scope(|scope| {
-        let staged = scope.spawn(|| diff(&["--cached"]));
+        let staged = (!unstaged_only).then(|| scope.spawn(|| diff(&["--cached"])));
         let unstaged = diff(&[]);
-        (staged.join(), unstaged)
+        (staged.map(|staged| staged.join()), unstaged)
     });
-    let staged = staged.map_err(|_| "staged diff thread panicked")??;
+    let staged = match staged {
+        Some(staged) => staged.map_err(|_| "staged diff thread panicked")??,
+        None => String::new(),
+    };
     let unstaged = unstaged?;
     let staged_nonempty = (!staged.trim().is_empty()).then_some(staged);
     let unstaged_nonempty = (!unstaged.trim().is_empty()).then_some(unstaged);
