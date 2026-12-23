@@ -346,7 +346,7 @@ function bindSlot(slot: Slot, p: AcquireParams): void {
 
   if (p.snapshot) {
     try {
-      slot.term.write(p.snapshot);
+      slot.term.write(new TextDecoder().decode(p.snapshot));
     } catch (e) {
       console.warn("[l8git] snapshot replay failed:", e);
     }

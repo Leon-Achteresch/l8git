@@ -52,8 +52,8 @@ type Entry =
 
 const STAGGERED_ENTRIES = 25;
 
-const entryKey = (entry: Entry, index: number) =>
-  `${entry.kind === "review" ? "r" : "c"}-${entry.data.id}-${index}`;
+const entryKey = (entry: Entry) =>
+  entry.kind === "review" ? `r-${entry.data.id}` : `c-${entry.data.kind}-${entry.data.id}`;
 
 export function PullRequestConversationTab({
   path,
@@ -157,7 +157,7 @@ export function PullRequestConversationTab({
 
                   return (
                     <m.div
-                      key={entryKey(e, i)}
+                      key={entryKey(e)}
                       initial={i < STAGGERED_ENTRIES && { opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: i * 0.03 }}
@@ -205,7 +205,7 @@ export function PullRequestConversationTab({
                 const c = e.data;
                 return (
                   <m.div
-                    key={entryKey(e, i)}
+                    key={entryKey(e)}
                     initial={i < STAGGERED_ENTRIES && { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: i * 0.03 }}

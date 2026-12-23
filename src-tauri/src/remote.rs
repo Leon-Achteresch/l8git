@@ -10,7 +10,7 @@ use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_PORT: u16 = 8484;
-const START_TIMEOUT: Duration = Duration::from_secs(5);
+const START_TIMEOUT: Duration = Duration::from_secs(10);
 
 static CHILD: Lazy<Mutex<Option<Child>>> = Lazy::new(|| Mutex::new(None));
 static START: Mutex<()> = Mutex::new(());
@@ -110,7 +110,11 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 pub async fn remote_status() -> Result<RemoteStatus, String> {
-    blocking(|| Ok(status())).await
+    blocking(|| {
+        let _writing = CONFIG_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(status())
+    })
+    .await
 }
 
 fn status() -> RemoteStatus {

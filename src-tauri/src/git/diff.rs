@@ -277,10 +277,8 @@ pub async fn repo_file_content_at(
         if let Some(revision) = revision.filter(|revision| !revision.chars().any(char::is_control)) {
             let commit = format!("{}^{{commit}}", revision.trim());
             let literal = format!("./{}", file_reads::file_path(&file)?);
-            match tree_blob(&repo, &commit, &literal, u64::MAX) {
-                Some(TreeBlob::Found { bytes, .. }) => return Ok(decode_git_text(bytes)),
-                Some(TreeBlob::Missing) => return Ok(String::new()),
-                _ => {}
+            if let Some(TreeBlob::Found { bytes, .. }) = tree_blob(&repo, &commit, &literal, u64::MAX) {
+                return Ok(decode_git_text(bytes));
             }
         }
         match git_file_blob_oid(&repo, revision, &file)? {
