@@ -30,7 +30,14 @@ use crate::git::{run_git, run_git_merged_output};
 use crate::providers::{bitbucket_collect_pages, bitbucket_send_authed, http_client};
 
 pub(crate) fn sweep_patch_caches() -> bool {
-    sweep_file_cache() | sweep_diff_cache() | sweep_revalidated(&PULL_REQUEST_PAGES) | sweep_revalidated(&WORKFLOW_RUNS)
+    sweep_file_cache()
+        | sweep_diff_cache()
+        | sweep_revalidated(&PULL_REQUEST_PAGES)
+        | sweep_revalidated(&WORKFLOW_RUNS)
+        | sweep_revalidated(&WORKFLOW_JOBS)
+        | sweep_revalidated(&PR_HEADS)
+        | sweep_revalidated(&CHECK_PAGES)
+        | views::sweep_sent_rows()
 }
 
 fn into_array(value: Value) -> Vec<Value> {
@@ -159,7 +166,7 @@ pub struct PrConversation {
     reviews: Vec<PrReview>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrCheck {
     name: String,
     status: String,
@@ -1564,12 +1571,12 @@ pub async fn pr_checks(path: String, number: u64) -> Result<Vec<PrCheck>, String
     let client = http_client()?;
     match h.provider {
         Provider::GitHub => {
-            let d = gh_detail(&client, &cred, &h, number).await?;
-            gh_checks(&client, &cred, &h, &d.head_sha).await
+            let head_sha = gh_head_sha(&client, &cred, &h, number).await?;
+            gh_checks(&client, &cred, &h, &head_sha).await
         }
         Provider::Gitea => {
-            let d = gh_detail(&client, &cred, &h, number).await?;
-            gh_legacy_commit_statuses(&client, &cred, &h, &d.head_sha).await
+            let head_sha = gh_head_sha(&client, &cred, &h, number).await?;
+            gh_legacy_commit_statuses(&client, &cred, &h, &head_sha).await
         }
         Provider::Bitbucket => bb_checks(&client, &cred, &h, number).await,
         Provider::GitLab => gl_checks(&client, &cred, &h, number).await,
@@ -2138,7 +2145,7 @@ pub struct WorkflowRun {
     workflow_path: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkflowStep {
     name: String,
     status: String,
@@ -2148,7 +2155,7 @@ pub struct WorkflowStep {
     completed_at: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkflowJob {
     id: u64,
     run_id: u64,
@@ -2241,8 +2248,12 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
     let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/jobs?per_page=100"));
-    let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
-    let v = github_read_json(res, &h.host).await?;
+    github_revalidated(&client, &cred, &url, &WORKFLOW_JOBS, async |res| Ok(gh_map_workflow_jobs(&github_read_json(res, &h.host).await?))).await
+}
+
+static WORKFLOW_JOBS: LazyLock<Revalidated<Vec<WorkflowJob>>> = LazyLock::new(Default::default);
+
+fn gh_map_workflow_jobs(v: &Value) -> Vec<WorkflowJob> {
     let jobs = v["jobs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::with_capacity(jobs.len());
     for j in jobs {
@@ -2294,7 +2305,7 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
             steps,
         });
     }
-    Ok(out)
+    out
 }
 
 #[tauri::command]

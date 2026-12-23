@@ -25,6 +25,7 @@ export type RemoteCiCheck = {
   description?: string | null;
   output_title?: string | null;
   output_summary?: string | null;
+  output_summary_tag?: string;
   app_name?: string | null;
   check_suite_id?: string | null;
   check_run_id?: string | null;

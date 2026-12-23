@@ -28,11 +28,20 @@ pub(super) async fn github_request(
     req.send().await.map_err(|e| format!("GitHub: {e}"))
 }
 
-pub(super) type Revalidated<T> = Mutex<HashMap<String, (String, Instant, T)>>;
+#[derive(Clone)]
+pub(super) struct Reply<T> {
+    etag: String,
+    used: Instant,
+    bytes: usize,
+    value: Arc<T>,
+}
+
+pub(super) type Revalidated<T> = Mutex<HashMap<String, Reply<T>>>;
 
 const MAX_REVALIDATED: usize = 64;
+const MAX_REVALIDATED_BYTES: usize = 8 * 1024 * 1024;
 
-pub(super) async fn github_revalidated<T: Clone>(
+pub(super) async fn github_revalidated<T: Clone + Serialize>(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     url: &str,
@@ -40,33 +49,39 @@ pub(super) async fn github_revalidated<T: Clone>(
     read: impl AsyncFnOnce(reqwest::Response) -> Result<T, String>,
 ) -> Result<T, String> {
     let entries = || cache.lock().unwrap_or_else(|error| error.into_inner());
-    let known = entries().get(url).map(|(etag, _, value)| (etag.clone(), value.clone()));
+    let known = entries().get(url).cloned();
     let mut request = github_builder(client, cred, reqwest::Method::GET, url);
-    if let Some((etag, _)) = &known {
-        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    if let Some(known) = &known {
+        request = request.header(reqwest::header::IF_NONE_MATCH, &known.etag);
     }
     let res = request.send().await.map_err(|e| format!("GitHub: {e}"))?;
-    let (etag, value) = match known {
-        Some(known) if res.status() == StatusCode::NOT_MODIFIED => known,
-        _ => {
-            let etag = header_value::<String>(&res, reqwest::header::ETAG.as_str());
-            let value = read(res).await?;
-            let Some(etag) = etag else { return Ok(value) };
-            (etag, value)
+    if let Some(known) = known.filter(|_| res.status() == StatusCode::NOT_MODIFIED) {
+        if let Some(entry) = entries().get_mut(url) {
+            entry.used = Instant::now();
         }
-    };
+        return Ok(T::clone(&known.value));
+    }
+    let etag = header_value::<String>(&res, reqwest::header::ETAG.as_str());
+    let value = read(res).await?;
+    let Some(etag) = etag else { return Ok(value) };
+    let bytes = serde_json::to_vec(&value).map_or(usize::MAX, |json| json.len());
+    if bytes > MAX_REVALIDATED_BYTES {
+        return Ok(value);
+    }
     let mut entries = entries();
-    if entries.len() >= MAX_REVALIDATED && !entries.contains_key(url) {
+    entries.remove(url);
+    let held: usize = entries.values().map(|entry| entry.bytes).sum();
+    if entries.len() >= MAX_REVALIDATED || held + bytes > MAX_REVALIDATED_BYTES {
         entries.clear();
     }
-    entries.insert(url.to_string(), (etag, Instant::now(), value.clone()));
+    entries.insert(url.to_string(), Reply { etag, used: Instant::now(), bytes, value: Arc::new(value.clone()) });
     crate::cache_sweep::schedule();
     Ok(value)
 }
 
 pub(super) fn sweep_revalidated<T>(cache: &Revalidated<T>) -> bool {
     let mut entries = cache.lock().unwrap_or_else(|error| error.into_inner());
-    entries.retain(|_, (_, used, _)| used.elapsed() < crate::cache_sweep::UNUSED_FOR);
+    entries.retain(|_, entry| entry.used.elapsed() < crate::cache_sweep::UNUSED_FOR);
     if entries.is_empty() {
         entries.shrink_to_fit();
     }
@@ -191,6 +206,21 @@ pub(super) async fn gh_detail(
     })
 }
 
+pub(super) static PR_HEADS: LazyLock<Revalidated<String>> = LazyLock::new(Default::default);
+
+pub(super) async fn gh_head_sha(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    h: &RemoteHandle,
+    number: u64,
+) -> Result<String, String> {
+    let url = github_repo_api_url(h, &format!("pulls/{number}"));
+    github_revalidated(client, cred, &url, &PR_HEADS, async |res| {
+        Ok(str_or_empty(&github_read_json(res, &h.host).await?["head"]["sha"]))
+    })
+    .await
+}
+
 pub(super) async fn gh_commits(
     client: &reqwest::Client,
     cred: &HttpsCredential,
@@ -247,24 +277,38 @@ pub(super) async fn gh_list<T>(
 ) -> Result<Vec<T>, String> {
     let (map, full_page) = (&map, &std::sync::atomic::AtomicUsize::new(0));
     let pages = fetch_pages(max_pages, |page| async move {
-        let url = format!("{list_url}?per_page={LIST_PAGE_SIZE}&limit={LIST_PAGE_SIZE}&page={page}");
-        let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-        let linked = res.headers().contains_key(reqwest::header::LINK).then(|| has_next_page(&res));
-        let total = header_value::<usize>(&res, "x-total-count");
-        let mut body = github_read_json(res, host).await?;
-        let items = into_array(match key {
-            Some(key) => body.get_mut(key).map(Value::take).unwrap_or_default(),
-            None => body,
-        });
-        let page_size = full_page.fetch_max(items.len(), std::sync::atomic::Ordering::Relaxed).max(items.len());
-        let more = linked.unwrap_or_else(|| match total {
-            Some(total) => !items.is_empty() && page as usize * page_size < total,
-            None => items.len() >= LIST_PAGE_SIZE,
-        });
-        Ok((items.into_iter().map(map).collect::<Vec<_>>(), more))
+        let res = github_request(client, cred, reqwest::Method::GET, &list_page_url(list_url, page), None).await?;
+        gh_list_page(res, host, key, page, full_page, map).await
     })
     .await?;
     Ok(pages.into_iter().flatten().collect())
+}
+
+fn list_page_url(list_url: &str, page: u64) -> String {
+    format!("{list_url}?per_page={LIST_PAGE_SIZE}&limit={LIST_PAGE_SIZE}&page={page}")
+}
+
+async fn gh_list_page<T>(
+    res: reqwest::Response,
+    host: &str,
+    key: Option<&str>,
+    page: u64,
+    full_page: &std::sync::atomic::AtomicUsize,
+    map: impl Fn(Value) -> T,
+) -> Result<(Vec<T>, bool), String> {
+    let linked = res.headers().contains_key(reqwest::header::LINK).then(|| has_next_page(&res));
+    let total = header_value::<usize>(&res, "x-total-count");
+    let mut body = github_read_json(res, host).await?;
+    let items = into_array(match key {
+        Some(key) => body.get_mut(key).map(Value::take).unwrap_or_default(),
+        None => body,
+    });
+    let page_size = full_page.fetch_max(items.len(), std::sync::atomic::Ordering::Relaxed).max(items.len());
+    let more = linked.unwrap_or_else(|| match total {
+        Some(total) => !items.is_empty() && page as usize * page_size < total,
+        None => items.len() >= LIST_PAGE_SIZE,
+    });
+    Ok((items.into_iter().map(map).collect(), more))
 }
 
 pub(super) async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String>>>(
@@ -641,6 +685,28 @@ pub(super) fn gh_map_review(r: &Value) -> PrReview {
     }
 }
 
+pub(super) static CHECK_PAGES: LazyLock<Revalidated<(Vec<PrCheck>, bool)>> = LazyLock::new(Default::default);
+
+async fn gh_check_list(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    host: &str,
+    list_url: &str,
+    key: &str,
+    map: impl Fn(Value) -> Option<PrCheck>,
+) -> Result<Vec<PrCheck>, String> {
+    let (map, full_page) = (&map, &std::sync::atomic::AtomicUsize::new(0));
+    let pages = fetch_pages(MAX_CHECK_PAGES, |page| async move {
+        github_revalidated(client, cred, &list_page_url(list_url, page), &CHECK_PAGES, async |res| {
+            let (checks, more) = gh_list_page(res, host, Some(key), page, full_page, map).await?;
+            Ok((checks.into_iter().flatten().collect(), more))
+        })
+        .await
+    })
+    .await?;
+    Ok(pages.into_iter().flatten().collect())
+}
+
 pub(super) async fn gh_legacy_commit_statuses(
     client: &reqwest::Client,
     cred: &HttpsCredential,
@@ -648,11 +714,7 @@ pub(super) async fn gh_legacy_commit_statuses(
     head_sha: &str,
 ) -> Result<Vec<PrCheck>, String> {
     let url = github_repo_api_url(h, &format!("commits/{head_sha}/status"));
-    let statuses = gh_list(client, cred, &h.host, &url, Some("statuses"), MAX_CHECK_PAGES, |s| {
-        gh_map_commit_status(&s, &h.host, head_sha)
-    })
-    .await?;
-    Ok(statuses.into_iter().flatten().collect())
+    gh_check_list(client, cred, &h.host, &url, "statuses", |s| gh_map_commit_status(&s, &h.host, head_sha)).await
 }
 
 fn gh_map_commit_status(s: &Value, host: &str, head_sha: &str) -> Option<PrCheck> {
@@ -704,7 +766,7 @@ pub(super) async fn gh_checks(
 ) -> Result<Vec<PrCheck>, String> {
     let url = github_repo_api_url(h, &format!("commits/{head_sha}/check-runs"));
     let (runs, legacy) = tokio::join!(
-        gh_list(client, cred, &h.host, &url, Some("check_runs"), MAX_CHECK_PAGES, |c| gh_map_check_run(&c)),
+        gh_check_list(client, cred, &h.host, &url, "check_runs", |c| Some(gh_map_check_run(&c))),
         gh_legacy_commit_statuses(client, cred, h, head_sha),
     );
     let mut out = runs?;
@@ -853,6 +915,56 @@ mod tests {
             read(&format!("list-{n}")).await.unwrap();
         }
         assert!(cache.lock().unwrap().len() <= MAX_REVALIDATED);
+    }
+
+    #[tokio::test]
+    async fn revalidated_replies_stay_within_the_byte_cap() {
+        let server = Fixture::start(|line, _| {
+            let megabytes: usize = line.split(['/', ' ']).nth(2).unwrap().parse().unwrap();
+            reply(200, "ETag: \"1\"\r\n", &json!("x".repeat(megabytes * 1024 * 1024)).to_string())
+        });
+        let (client, cred) = setup();
+        let cache = Revalidated::<String>::default();
+        for path in ["3/a", "3/b", "3/b", "3/c", "9/d"] {
+            let url = format!("{}/{path}", server.url);
+            github_revalidated(&client, &cred, &url, &cache, async |res| github_read(res, "fixture").await).await.unwrap();
+            let held = cache.lock().unwrap().values().map(|entry| entry.bytes).sum::<usize>();
+            assert!((1..=MAX_REVALIDATED_BYTES).contains(&held), "{path} {held}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unchanged_check_pages_are_not_read_again() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let revision = Arc::new(AtomicU32::new(1));
+        let served = revision.clone();
+        let server = Fixture::start(move |line, headers| {
+            let page: u64 = line.split("&page=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+            let revision = if page == 2 { served.load(SeqCst) } else { 0 };
+            let etag = format!("W/\"{page}-{revision}\"");
+            if headers.contains(&etag) {
+                return reply(304, "", "");
+            }
+            let rows = (0..150u64)
+                .skip((page as usize - 1) * 100)
+                .take(100)
+                .map(|n| json!({ "id": n, "name": format!("check {n} r{revision}"), "status": "completed", "conclusion": "success" }))
+                .collect::<Vec<_>>();
+            let link = if page == 1 { "Link: <http://host/?page=2>; rel=\"next\"\r\n" } else { "" };
+            reply(200, &format!("ETag: {etag}\r\n{link}"), &json!({ "total_count": 150, "check_runs": rows }).to_string())
+        });
+        let (client, cred) = setup();
+        let url = format!("{}/check-runs", server.url);
+        let read = async || {
+            let checks = gh_check_list(&client, &cred, "fixture", &url, "check_runs", |c| Some(gh_map_check_run(&c))).await.unwrap();
+            serde_json::to_value(checks).unwrap()
+        };
+        let first = read().await;
+        assert_eq!((first.as_array().unwrap().len(), &first[149]["name"]), (150, &json!("check 149 r1")));
+        assert_eq!(read().await, first);
+        revision.store(2, SeqCst);
+        let changed = read().await;
+        assert_eq!((&changed[0], &changed[149]["name"]), (&first[0], &json!("check 149 r2")));
     }
 
     #[tokio::test]

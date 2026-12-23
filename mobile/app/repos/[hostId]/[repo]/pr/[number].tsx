@@ -309,6 +309,7 @@ export default function PullRequestDetailScreen() {
                     <View className="gap-3">
                       <ChecksSummary checks={checks.data ?? []} />
                       <ChecksList
+                        scope={scope}
                         checks={checks.data ?? []}
                         rerunningKey={rerunningKey}
                         onRerun={canRerunChecks ? rerunCheck : null}

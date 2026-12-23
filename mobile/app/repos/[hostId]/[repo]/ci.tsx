@@ -2,21 +2,23 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import {
   CirclePlay,
-  RotateCw,
   ShieldCheck,
   ShieldQuestion,
   type LucideIcon,
 } from 'lucide-react-native';
 import * as React from 'react';
-import { FlatList, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { FlatList, Platform, Pressable, ScrollView, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { EmptyState } from '~/components/empty-state';
 import { ChecksList, ChecksSummary } from '~/components/repo/ci/checks-section';
+import { CiRefreshControl, CiReloadButton } from '~/components/repo/ci/ci-refresh';
 import {
+  commitChecksKey,
   useCiRefresh,
   useRepoCommitChecks,
   useWorkflowRuns,
+  workflowRunsKey,
 } from '~/components/repo/ci/ci-queries';
 import type { WorkflowRun } from '~/components/repo/ci/ci-types';
 import { RunRow } from '~/components/repo/ci/run-row';
@@ -28,7 +30,7 @@ import { OfflineState, QueryErrorState } from '~/components/repo/repo-states';
 import { decodeRouteValue, useRepoRoute } from '~/lib/repo/route';
 import { shortHash } from '~/components/shared/format';
 import { SkeletonList } from '~/components/skeleton-list';
-import { Glass, GlassCircle } from '~/components/ui/glass';
+import { Glass } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { palette } from '~/lib/theme';
@@ -179,6 +181,7 @@ export default function RepoCiScreen() {
   }
 
   const active = mode === 'runs' ? runs : commitChecks;
+  const activeKey = mode === 'runs' ? workflowRunsKey(scope) : commitChecksKey(scope);
   const unknownHost = active.isError ? providerUnknownHost(errorMessage(active.error)) : null;
   const headSha = commitChecks.data?.head_sha?.trim() ?? '';
 
@@ -192,13 +195,7 @@ export default function RepoCiScreen() {
               {shortHash(headSha)}
             </Text>
           ) : null}
-          <GlassCircle
-            icon={RotateCw}
-            label="Reload CI"
-            size={36}
-            color={active.isFetching ? palette.foreground : palette.mutedForeground}
-            onPress={refresh}
-          />
+          <CiReloadButton queryKey={activeKey} label="Reload CI" size={36} onPress={refresh} />
         </View>
       </View>
 
@@ -230,15 +227,9 @@ export default function RepoCiScreen() {
         <ScrollView
           contentContainerClassName="gap-3 px-5 pb-28"
           showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={commitChecks.isRefetching}
-              onRefresh={refresh}
-              tintColor={palette.mutedForeground}
-            />
-          }>
+          refreshControl={<CiRefreshControl queryKeys={[activeKey]} onRefresh={refresh} />}>
           <ChecksSummary checks={commitChecks.data?.checks ?? []} />
-          <ChecksList checks={commitChecks.data?.checks ?? []} />
+          <ChecksList scope={scope} checks={commitChecks.data?.checks ?? []} />
         </ScrollView>
       ) : (runs.data?.length ?? 0) === 0 ? (
         <Animated.View entering={FadeIn.duration(180)} className="flex-1">
@@ -256,13 +247,7 @@ export default function RepoCiScreen() {
           renderItem={renderItem}
           contentContainerClassName="px-5 pb-28"
           showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={runs.isRefetching}
-              onRefresh={refresh}
-              tintColor={palette.mutedForeground}
-            />
-          }
+          refreshControl={<CiRefreshControl queryKeys={[activeKey]} onRefresh={refresh} />}
         />
       )}
     </View>

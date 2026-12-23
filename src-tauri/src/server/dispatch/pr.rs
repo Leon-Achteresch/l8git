@@ -57,12 +57,12 @@ pub async fn dispatch(
             crate::pr::pr_conversation_view(path, number, view).await
         }
 
-        "pr_checks" (path: String, number: u64, view: Option<String>) => {
-            crate::pr::pr_checks_view(path, number, view).await
+        "pr_checks" (path: String, number: u64, view: Option<String>, known: Option<String>) => {
+            crate::pr::pr_checks_view(path, number, view, known).await
         }
 
-        "repo_commit_checks" (path: String, view: Option<String>) => {
-            crate::pr::repo_commit_checks_view(path, view).await
+        "repo_commit_checks" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::pr::repo_commit_checks_view(path, view, known).await
         }
 
         "pr_add_comment" (
@@ -101,12 +101,12 @@ pub async fn dispatch(
             crate::pr::pr_checkout(path, number).await
         }
 
-        "list_workflow_runs" (path: String, view: Option<String>) => {
-            crate::pr::list_workflow_runs_view(path, view).await
+        "list_workflow_runs" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::pr::list_workflow_runs_view(path, view, known).await
         }
 
-        "get_workflow_jobs" (path: String, run_id: u64, view: Option<String>) => {
-            crate::pr::get_workflow_jobs_view(path, run_id, view).await
+        "get_workflow_jobs" (path: String, run_id: u64, view: Option<String>, known: Option<String>) => {
+            crate::pr::get_workflow_jobs_view(path, run_id, view, known).await
         }
 
         "rerun_workflow" (path: String, run_id: u64) => {
@@ -125,8 +125,8 @@ pub async fn dispatch(
             crate::pr::pr_rerun_check_suite(path, suite_id).await
         }
 
-        "pr_check_annotations" (path: String, check_run_id: String) => {
-            crate::pr::pr_check_annotations(path, check_run_id).await
+        "pr_check_annotations" (path: String, check_run_id: String, view: Option<String>) => {
+            crate::pr::pr_check_annotations_view(path, check_run_id, view).await
         }
 
         "pr_branch_protection" (path: String, branch: String) => {
@@ -252,6 +252,10 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(err.err(), Some(crate::coded!(WorkflowExtension)));
+
+        let args = json!({ "path": missing_repo(), "checkRunId": "1/annotations", "view": "summary" });
+        let err = super::dispatch("pr_check_annotations", args, &ctx).await.unwrap();
+        assert_eq!(err.err(), Some("Invalid check run".into()));
     }
 
     #[tokio::test]

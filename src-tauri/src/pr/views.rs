@@ -43,6 +43,80 @@ fn trim(value: &mut Value, unused: &[&str]) {
     }
 }
 
+const INLINE_SUMMARY_BYTES: usize = 512;
+
+fn hash_of(content: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn tag_of(content: impl Hash) -> String {
+    format!("{:016x}", hash_of(content))
+}
+
+type SentRows = HashMap<String, (Instant, Vec<u64>)>;
+
+static SENT_ROWS: LazyLock<Mutex<SentRows>> = LazyLock::new(Default::default);
+const MAX_SENT_LISTS: usize = 64;
+
+pub(super) fn sweep_sent_rows() -> bool {
+    let mut sent = SENT_ROWS.lock().unwrap_or_else(|error| error.into_inner());
+    sent.retain(|_, (used, _)| used.elapsed() < crate::cache_sweep::UNUSED_FOR);
+    if sent.is_empty() {
+        sent.shrink_to_fit();
+    }
+    !sent.is_empty()
+}
+
+fn tagged(tag: String, data: Value) -> Value {
+    let mut reply = json!({ "tag": tag });
+    reply["data"] = data;
+    reply
+}
+
+fn unless_known(data: Value, known: Option<String>) -> Value {
+    let Some(known) = known else { return data };
+    let Value::Array(rows) = data else {
+        let tag = tag_of(data.to_string());
+        return if known == tag { json!({ "tag": tag }) } else { tagged(tag, data) };
+    };
+    let hashes: Vec<u64> = rows.iter().map(|row| hash_of(row.to_string())).collect();
+    let tag = tag_of(&hashes);
+    let mut sent = SENT_ROWS.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = sent.get(&known).map(|(_, hashes)| hashes.iter().enumerate().map(|(at, hash)| (*hash, at)).collect::<HashMap<_, _>>());
+    if sent.len() >= MAX_SENT_LISTS && !sent.contains_key(&tag) {
+        sent.clear();
+    }
+    sent.insert(tag.clone(), (Instant::now(), hashes.clone()));
+    drop(sent);
+    crate::cache_sweep::schedule();
+    if known == tag {
+        return json!({ "tag": tag });
+    }
+    let known_row = |hash| previous.as_ref().and_then(|rows| rows.get(hash)).copied();
+    tagged(tag, rows.into_iter().zip(&hashes).map(|(row, hash)| known_row(hash).map_or(row, Value::from)).collect())
+}
+
+fn defer_long_summaries(checks: &mut Value) {
+    for check in checks.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        let Some(Value::String(summary)) = check.get("output_summary") else { continue };
+        if summary.trim().len() > INLINE_SUMMARY_BYTES && check.contains_key("check_run_id") {
+            let tag = tag_of(summary.as_str());
+            check.remove("output_summary");
+            check.insert("output_summary_tag".into(), tag.into());
+        }
+    }
+}
+
+fn compact_checks(checks: &[PrCheck], known: &Option<String>) -> Result<Value, String> {
+    let mut checks = slim(&checks, UNUSED_CHECK_FIELDS)?;
+    if known.is_some() {
+        defer_long_summaries(&mut checks);
+    }
+    Ok(checks)
+}
+
 fn is_compact(view: &Option<String>) -> bool {
     view.as_deref() == Some("compact")
 }
@@ -119,9 +193,7 @@ fn inbox_reply(
         "default_branch": default_branch,
         "error": error,
     });
-    let mut hasher = DefaultHasher::new();
-    reply.to_string().hash(&mut hasher);
-    let tag = format!("{:016x}", hasher.finish());
+    let tag = tag_of(reply.to_string());
     if known.as_deref() == Some(tag.as_str()) {
         return Ok(json!({ "tag": tag }));
     }
@@ -148,32 +220,57 @@ fn inbox_runs(runs: Vec<WorkflowRun>, prs: &[PullRequest], default_branch: Optio
     runs.into_iter().enumerate().filter(|(at, _)| kept.contains(at)).map(|(_, run)| run).collect()
 }
 
-pub async fn list_workflow_runs_view(path: String, view: Option<String>) -> Result<View<Vec<WorkflowRun>>, String> {
+pub async fn list_workflow_runs_view(path: String, view: Option<String>, known: Option<String>) -> Result<View<Vec<WorkflowRun>>, String> {
     let mut runs = list_workflow_runs(path).await?;
-    if is_compact(&view) {
-        for run in &mut runs {
-            run.run_started_at = run.run_started_at.take().filter(|started| *started != run.created_at);
-            run.run_attempt = run.run_attempt.filter(|attempt| *attempt > 1);
-        }
+    if !is_compact(&view) {
+        return Ok(View::Full(runs));
     }
-    compact(runs, view, UNUSED_RUN_FIELDS)
+    for run in &mut runs {
+        run.run_started_at = run.run_started_at.take().filter(|started| *started != run.created_at);
+        run.run_attempt = run.run_attempt.filter(|attempt| *attempt > 1);
+    }
+    Ok(View::Slim(unless_known(slim(&runs, UNUSED_RUN_FIELDS)?, known)))
 }
 
-pub async fn get_workflow_jobs_view(path: String, run_id: u64, view: Option<String>) -> Result<View<Vec<WorkflowJob>>, String> {
-    compact(get_workflow_jobs(path, run_id).await?, view, UNUSED_JOB_FIELDS)
+pub async fn get_workflow_jobs_view(path: String, run_id: u64, view: Option<String>, known: Option<String>) -> Result<View<Vec<WorkflowJob>>, String> {
+    let jobs = get_workflow_jobs(path, run_id).await?;
+    if !is_compact(&view) {
+        return Ok(View::Full(jobs));
+    }
+    Ok(View::Slim(unless_known(slim(&jobs, UNUSED_JOB_FIELDS)?, known)))
 }
 
-pub async fn pr_checks_view(path: String, number: u64, view: Option<String>) -> Result<View<Vec<PrCheck>>, String> {
-    compact(pr_checks(path, number).await?, view, UNUSED_CHECK_FIELDS)
+pub async fn pr_checks_view(path: String, number: u64, view: Option<String>, known: Option<String>) -> Result<View<Vec<PrCheck>>, String> {
+    let checks = pr_checks(path, number).await?;
+    if !is_compact(&view) {
+        return Ok(View::Full(checks));
+    }
+    Ok(View::Slim(unless_known(compact_checks(&checks, &known)?, known)))
 }
 
-pub async fn repo_commit_checks_view(path: String, view: Option<String>) -> Result<View<RepoCommitChecks>, String> {
+pub async fn repo_commit_checks_view(path: String, view: Option<String>, known: Option<String>) -> Result<View<RepoCommitChecks>, String> {
     let head = repo_commit_checks(path).await?;
     if !is_compact(&view) {
         return Ok(View::Full(head));
     }
-    let checks = slim(&head.checks, UNUSED_CHECK_FIELDS)?;
-    Ok(View::Slim(json!({ "head_sha": head.head_sha, "checks": checks })))
+    let checks = compact_checks(&head.checks, &known)?;
+    Ok(View::Slim(unless_known(json!({ "head_sha": head.head_sha, "checks": checks }), known)))
+}
+
+pub async fn pr_check_annotations_view(path: String, check_run_id: String, view: Option<String>) -> Result<View<Vec<CheckAnnotation>>, String> {
+    if view.as_deref() != Some("summary") {
+        return pr_check_annotations(path, check_run_id).await.map(View::Full);
+    }
+    let id: u64 = check_run_id.parse().map_err(|_| "Invalid check run")?;
+    let h = parse_origin_url(&repo_path(&path))?;
+    if h.provider != Provider::GitHub {
+        return Err(github_only(Label::Annotations));
+    }
+    let cred = credential(&h).await?;
+    let url = github_repo_api_url(&h, &format!("check-runs/{id}"));
+    let res = github_request(&http_client()?, &cred, reqwest::Method::GET, &url, None).await?;
+    let check = gh_map_check_run(&github_read_json(res, &h.host).await?);
+    Ok(View::Slim(json!(check.output_summary)))
 }
 
 pub async fn pr_conversation_view(path: String, number: u64, view: Option<String>) -> Result<View<PrConversation>, String> {
@@ -248,6 +345,46 @@ mod tests {
         let mut running = json!([{ "status": "queued", "conclusion": null, "html_url": null, "details_url": "https://ci/2" }]);
         trim(&mut running, UNUSED_CHECK_FIELDS);
         assert_eq!(running, json!([{ "status": "queued", "details_url": "https://ci/2" }]));
+    }
+
+    #[test]
+    fn a_known_tag_replaces_the_unchanged_reply() {
+        let rows = |title: &str| slim(&[PrCheck { output_title: Some(title.into()), ..check() }], UNUSED_CHECK_FIELDS).unwrap();
+        assert_eq!(unless_known(rows("ok"), None), rows("ok"));
+        let first = unless_known(rows("ok"), Some(String::new()));
+        assert_eq!(first["data"], rows("ok"));
+        let tag = first["tag"].as_str().map(String::from);
+        assert_eq!(unless_known(rows("ok"), tag.clone()), json!({ "tag": tag }));
+        let changed = unless_known(rows("bad"), tag);
+        assert!(changed["tag"] != first["tag"] && changed["data"] == rows("bad"));
+    }
+
+    #[test]
+    fn rows_the_reader_already_has_are_sent_as_their_position() {
+        let tag = |reply: &Value| reply["tag"].as_str().map(String::from);
+        let first = unless_known(json!([{ "id": 1 }, { "id": 2 }, { "id": 3 }]), Some(String::new()));
+        let next = json!([{ "id": 4 }, { "id": 1 }, { "id": 3 }, { "id": 2, "done": true }]);
+        let changed = unless_known(next.clone(), tag(&first));
+        assert_eq!(changed["data"], json!([{ "id": 4 }, 0, 2, { "id": 2, "done": true }]));
+        assert_eq!(unless_known(next.clone(), Some("unknown".into())), json!({ "tag": changed["tag"], "data": next }));
+        assert_eq!(unless_known(json!([]), tag(&changed))["data"], json!([]));
+        for n in 0..MAX_SENT_LISTS * 2 {
+            unless_known(json!([{ "fill": n }]), Some(String::new()));
+        }
+        assert!(SENT_ROWS.lock().unwrap().len() <= MAX_SENT_LISTS);
+    }
+
+    #[test]
+    fn only_tagged_replies_defer_long_check_summaries() {
+        let with = |summary: String| PrCheck { output_summary: Some(summary), ..check() };
+        let long = "x".repeat(INLINE_SUMMARY_BYTES + 1);
+        let checks = [with(long.clone()), with("short".into()), with(" ".repeat(5000)), PrCheck { check_run_id: None, ..with(long.clone()) }];
+        assert_eq!(compact_checks(&checks, &None).unwrap(), slim(&checks, UNUSED_CHECK_FIELDS).unwrap());
+        let deferred = compact_checks(&checks, &Some(String::new())).unwrap();
+        assert_eq!((&deferred[0]["output_summary"], &deferred[0]["output_summary_tag"]), (&Value::Null, &json!(tag_of(long.as_str()))));
+        for (row, check) in deferred.as_array().unwrap().iter().zip(&checks).skip(1) {
+            assert_eq!((row["output_summary"].as_str(), row.get("output_summary_tag")), (check.output_summary.as_deref(), None));
+        }
     }
 
     fn newest<'a>(runs: &'a [WorkflowRun], branch: &str, workflow: Option<u64>) -> Option<&'a WorkflowRun> {

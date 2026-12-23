@@ -1,4 +1,4 @@
-import { QueryClient, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, useQueryClient, type QueryFunctionContext } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { getClient, subscribeHostEvent, useConnections } from './connections';
@@ -43,6 +43,39 @@ export type HostInvoke = <T>(
   args?: Record<string, unknown>,
   options?: RequestOptions
 ) => Promise<T>;
+
+export type Tagged<T> = { tag?: string; data: T };
+
+export const taggedData = <T>(loaded: Tagged<T>): T => loaded.data;
+
+function fillKnownRows<T>(data: T, previous: T): T {
+  if (!Array.isArray(data) || !Array.isArray(previous)) {
+    return data;
+  }
+  return data.map((row) => (typeof row === 'number' ? previous[row] : row)) as T;
+}
+
+export async function loadTagged<T extends object>(
+  invoke: HostInvoke,
+  { client, queryKey }: Pick<QueryFunctionContext, 'client' | 'queryKey'>,
+  cmd: string,
+  args: Record<string, unknown>
+): Promise<Tagged<T>> {
+  const previous = client.getQueryData<Tagged<T>>(queryKey);
+  const reply = await invoke<T | Partial<Tagged<T>>>(cmd, {
+    ...args,
+    view: 'compact',
+    known: previous?.tag ?? '',
+  });
+  if (!('tag' in reply)) {
+    return { data: reply as T };
+  }
+  const { tag, data } = reply as Tagged<T>;
+  if (!previous) {
+    return { tag, data };
+  }
+  return data ? { tag, data: fillKnownRows(data, previous.data) } : previous;
+}
 
 export function useHostInvoke(hostId: string | null | undefined): HostInvoke {
   return React.useCallback<HostInvoke>(
