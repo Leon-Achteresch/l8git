@@ -6,9 +6,38 @@ import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type Branch } from "@/lib/repo-store";
 import { open as pickDirectory } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+
+const BranchSelect = memo(function BranchSelect({ id, value, emptyLabel, branches, onChange }: {
+  id: string;
+  value: string;
+  emptyLabel: string;
+  branches: Branch[];
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Select
+      value={value || "__none__"}
+      onValueChange={(next) => onChange(next === "__none__" ? "" : next)}
+    >
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__none__">{emptyLabel}</SelectItem>
+        {branches.map((b) => (
+          <SelectItem key={b.name} value={b.name}>
+            {b.name}
+            {b.is_current ? ` (${t("pr.branchCurrentBadge")})` : ""}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+});
 
 export function WorktreeAddDialog({
   open,
@@ -30,7 +59,8 @@ export function WorktreeAddDialog({
   const [baseBranch, setBaseBranch] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const localBranches = branches.filter((b) => !b.is_remote && !b.is_current);
+  const localBranches = useMemo(() => branches.filter((b) => !b.is_remote), [branches]);
+  const otherBranches = useMemo(() => localBranches.filter((b) => !b.is_current), [localBranches]);
 
   useEffect(() => {
     if (!open) {
@@ -149,22 +179,13 @@ export function WorktreeAddDialog({
           {mode === "existing" ? (
             <div className="grid gap-1">
               <Label htmlFor="wt-existing-branch">{t("worktreeAdd.branchLabel")}</Label>
-              <Select
-                value={existingBranch || "__none__"}
-                onValueChange={(value) => setExistingBranch(value === "__none__" ? "" : value)}
-              >
-                <SelectTrigger id="wt-existing-branch" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">{t("worktreeAdd.branchUnset")}</SelectItem>
-                  {localBranches.map((b) => (
-                    <SelectItem key={b.name} value={b.name}>
-                      {b.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <BranchSelect
+                id="wt-existing-branch"
+                value={existingBranch}
+                emptyLabel={t("worktreeAdd.branchUnset")}
+                branches={otherBranches}
+                onChange={setExistingBranch}
+              />
               <p className="text-[0.6875rem] text-muted-foreground">{t("worktreeAdd.existingBranchHint")}</p>
             </div>
           ) : (
@@ -175,25 +196,13 @@ export function WorktreeAddDialog({
               </div>
               <div className="grid gap-1">
                 <Label htmlFor="wt-base-branch">{t("worktreeAdd.baseBranchLabel")}</Label>
-                <Select
-                  value={baseBranch || "__none__"}
-                  onValueChange={(value) => setBaseBranch(value === "__none__" ? "" : value)}
-                >
-                  <SelectTrigger id="wt-base-branch" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">{t("worktreeAdd.baseFromHead")}</SelectItem>
-                    {branches
-                      .filter((b) => !b.is_remote)
-                      .map((b) => (
-                        <SelectItem key={b.name} value={b.name}>
-                          {b.name}
-                          {b.is_current ? ` (${t("pr.branchCurrentBadge")})` : ""}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
+                <BranchSelect
+                  id="wt-base-branch"
+                  value={baseBranch}
+                  emptyLabel={t("worktreeAdd.baseFromHead")}
+                  branches={localBranches}
+                  onChange={setBaseBranch}
+                />
                 <p className="text-[0.6875rem] text-muted-foreground">{t("worktreeAdd.basisHint")}</p>
               </div>
             </>

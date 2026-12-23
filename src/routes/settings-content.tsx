@@ -35,7 +35,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StaggerCard } from "@/components/motion/stagger-card";
 import { deferredDialog } from "@/components/ui/deferred-dialog";
@@ -98,6 +98,39 @@ interface NavItemDef {
 interface NavGroupDef {
   label: string;
   items: NavItemDef[];
+}
+
+function SettingsSearch({ onQuery }: { onQuery: (query: string) => void }) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const change = (value: string) => {
+    setQuery(value);
+    onQuery(value.trim().toLowerCase());
+  };
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        type="search"
+        aria-label={t("audit.settingsSearch")}
+        placeholder={t("audit.settingsSearch")}
+        value={query}
+        onChange={(e) => change(e.target.value)}
+        className="h-8 pl-8 pr-7 text-xs"
+      />
+      {query && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={() => change("")}
+          className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export function Settings() {
@@ -251,7 +284,9 @@ export function Settings() {
 
   const mainRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
-  const [settingsQuery, setSettingsQuery] = useState("");
+  const queryRef = useRef("");
+  const sectionsMountedRef = useRef(false);
+  const [isSearching, setIsSearching] = useState(false);
   const locationHash = useRouterState({ select: (s) => s.location.hash });
   const [activeSection, setActiveSection] = useState(locationHash ? locationHash.replace(/^#/, "") : "sidebar");
 
@@ -296,8 +331,6 @@ export function Settings() {
     }
   }
 
-  const isSearching = settingsQuery.trim().length > 0;
-  const normalizedQuery = settingsQuery.trim().toLowerCase();
   const aiKeyLoadedRef = useRef(false);
   const aiApiKeyDraftRef = useRef(aiApiKeyDraft);
   aiApiKeyDraftRef.current = aiApiKeyDraft;
@@ -340,21 +373,30 @@ export function Settings() {
 
   const [matchedSectionIds, setMatchedSectionIds] = useState<string[] | null>(null);
 
-  useEffect(() => {
-    if (!isSearching) {
-      setMatchedSectionIds(null);
-      return;
-    }
-    setMatchedSectionIds(
-      allSectionsMeta
-        .filter((meta) => {
-          const el = sectionRefs.current[meta.id];
-          const text = `${el?.textContent ?? ""} ${meta.title} ${meta.subtitle}`;
-          return text.toLowerCase().includes(normalizedQuery);
-        })
-        .map((meta) => meta.id),
-    );
-  }, [allSectionsMeta, isSearching, normalizedQuery]);
+  const matchSections = useCallback(() => {
+    const next = allSectionsMeta
+      .filter((meta) => {
+        const el = sectionRefs.current[meta.id];
+        const text = `${el?.textContent ?? ""} ${meta.title} ${meta.subtitle}`;
+        return text.toLowerCase().includes(queryRef.current);
+      })
+      .map((meta) => meta.id);
+    setMatchedSectionIds((prev) => (prev?.join() === next.join() ? prev : next));
+  }, [allSectionsMeta]);
+
+  useLayoutEffect(() => {
+    sectionsMountedRef.current = isSearching;
+    if (isSearching) matchSections();
+    else setMatchedSectionIds(null);
+  }, [isSearching, matchSections]);
+
+  const handleQuery = useCallback((query: string) => {
+    queryRef.current = query;
+    startTransition(() => {
+      setIsSearching(query !== "");
+      if (query && sectionsMountedRef.current) matchSections();
+    });
+  }, [matchSections]);
 
   function renderHeader(Icon: React.ElementType, title: string, subtitle: string) {
     return (
@@ -402,28 +444,7 @@ export function Settings() {
         </div>
 
         <div className="px-3 pb-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="search"
-              aria-label={t("audit.settingsSearch")}
-              placeholder={t("audit.settingsSearch")}
-              value={settingsQuery}
-              onChange={(e) => setSettingsQuery(e.target.value)}
-              className="h-8 pl-8 pr-7 text-xs"
-            />
-            {settingsQuery && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => setSettingsQuery("")}
-                className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </Button>
-            )}
-          </div>
+          <SettingsSearch onQuery={handleQuery} />
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2 pb-6">

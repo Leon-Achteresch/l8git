@@ -9,18 +9,52 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type { RebaseCommit } from '@/lib/repo-store';
+import type { Branch, RebaseCommit } from '@/lib/repo-store';
 import { useRepoStore } from '@/lib/repo-store';
 import { cn } from '@/lib/utils';
 import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, GitBranchPlus, Loader2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { notifyRebaseResult } from './rebase-feedback';
 import { describeRebaseError, isLocalChangesBlock } from './rebase-errors';
 import { SpinIcon } from "@/components/motion/kit";
 
 const CUSTOM_REF = '__custom__';
+
+const TargetSelect = memo(function TargetSelect({ value, branches, disabled, onChange }: {
+  value: string;
+  branches: Branch[];
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Select
+      value={value || '__none__'}
+      onValueChange={next => onChange(next === '__none__' ? '' : next)}
+      disabled={disabled}
+    >
+      <SelectTrigger id='rebase-target' className='w-full'>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value='__none__'>
+          {t('rebase.targetUnset')}
+        </SelectItem>
+        {branches.map(b => (
+          <SelectItem key={b.name} value={b.name}>
+            {b.name}
+            {b.is_remote ? ` (${t('appSearch.badgeRemote')})` : ''}
+          </SelectItem>
+        ))}
+        <SelectItem value={CUSTOM_REF}>
+          {t('rebase.customRefOption')}
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  );
+});
 
 export function RebaseDialog({
   open,
@@ -225,29 +259,12 @@ export function RebaseDialog({
         <form onSubmit={e => void submit(e)} className='grid gap-3'>
           <div className='grid gap-1'>
             <Label htmlFor='rebase-target'>{t('rebase.targetLabel')}</Label>
-            <Select
-              value={selected || '__none__'}
-              onValueChange={value => setSelected(value === '__none__' ? '' : value)}
+            <TargetSelect
+              value={selected}
+              branches={selectableBranches}
               disabled={busy}
-            >
-              <SelectTrigger id='rebase-target' className='w-full'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='__none__'>
-                  {t('rebase.targetUnset')}
-                </SelectItem>
-                {selectableBranches.map(b => (
-                  <SelectItem key={b.name} value={b.name}>
-                    {b.name}
-                    {b.is_remote ? ` (${t('appSearch.badgeRemote')})` : ''}
-                  </SelectItem>
-                ))}
-                <SelectItem value={CUSTOM_REF}>
-                  {t('rebase.customRefOption')}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+              onChange={setSelected}
+            />
             {selected === CUSTOM_REF ? (
               <Input
                 value={customRef}

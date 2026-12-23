@@ -43,7 +43,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { describeRebaseError, isLocalChangesBlock } from './rebase-errors';
@@ -81,32 +81,30 @@ const ACTION_BORDER: Record<RebaseTodoAction, string> = {
   drop: 'border-destructive/50',
 };
 
-function EntryRow({
-  entry,
-  index,
-  count,
-  disabled,
-  messageLoading = false,
-  registerRef,
-  onAction,
-  onMessage,
-  onMove,
-  onFocusIndex,
-  overlay = false,
-}: {
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
+const KEYBOARD_SENSOR_OPTIONS = { coordinateGetter: sortableKeyboardCoordinates };
+
+type EntryRowProps = {
   entry: RebaseEntry;
   index: number;
   count: number;
   disabled: boolean;
   messageLoading?: boolean;
-  registerRef?: (hash: string, el: HTMLDivElement | null) => void;
   onAction: (index: number, action: RebaseTodoAction) => void;
   onMessage: (index: number, message: string) => void;
   onMove: (index: number, target: number) => void;
-  onFocusIndex: (index: number) => void;
   overlay?: boolean;
+};
+
+const EntryRow = memo(function EntryRow({
+  registerRef,
+  onFocusIndex,
+  ...props
+}: EntryRowProps & {
+  registerRef?: (hash: string, el: HTMLDivElement | null) => void;
+  onFocusIndex: (index: number) => void;
 }) {
-  const { t } = useTranslation();
+  const { entry, index, disabled, onAction, onMove, overlay = false } = props;
   const {
     attributes,
     listeners,
@@ -161,6 +159,30 @@ function EntryRow({
         overlay && 'shadow-xl ring-2 ring-primary/30'
       )}
     >
+      <EntryRowContent {...props} attributes={attributes} listeners={listeners} />
+    </div>
+  );
+});
+
+const EntryRowContent = memo(function EntryRowContent({
+  entry,
+  index,
+  count,
+  disabled,
+  messageLoading = false,
+  onAction,
+  onMessage,
+  onMove,
+  overlay = false,
+  attributes,
+  listeners,
+}: EntryRowProps & Pick<ReturnType<typeof useSortable>, 'attributes' | 'listeners'>) {
+  const { t } = useTranslation();
+  const [actionsUsed, setActionsUsed] = useState(false);
+  const dropped = entry.action === 'drop';
+
+  return (
+    <>
       <div className='flex items-center gap-2'>
         <Button
           type='button'
@@ -174,7 +196,7 @@ function EntryRow({
         >
           <GripVertical />
         </Button>
-        {attached ? (
+        {isAttached(entry.action) ? (
           <CornerDownRight className='h-3.5 w-3.5 shrink-0 text-git-modified' />
         ) : null}
         <span className='shrink-0 font-mono text-[0.6875rem] text-muted-foreground'>
@@ -192,22 +214,28 @@ function EntryRow({
         <Select
           value={entry.action}
           onValueChange={value => onAction(index, value as RebaseTodoAction)}
+          onOpenChange={open => {
+            if (open) setActionsUsed(true);
+          }}
           disabled={disabled}
         >
           <SelectTrigger
             size='sm'
             aria-label={t('rebaseEditor.actionAria')}
             className={cn('w-44 shrink-0', ACTION_TEXT[entry.action])}
+            onFocus={() => setActionsUsed(true)}
           >
-            <SelectValue />
+            <SelectValue>{t(`rebaseEditor.action_${entry.action}`)}</SelectValue>
           </SelectTrigger>
-          <SelectContent>
-            {REBASE_ACTIONS.map(a => (
-              <SelectItem key={a} value={a}>
-                {t(`rebaseEditor.action_${a}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
+          {actionsUsed ? (
+            <SelectContent>
+              {REBASE_ACTIONS.map(a => (
+                <SelectItem key={a} value={a}>
+                  {t(`rebaseEditor.action_${a}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          ) : null}
         </Select>
         <div className='flex shrink-0 items-center'>
           <Button
@@ -247,9 +275,9 @@ function EntryRow({
           className='min-h-14 font-mono text-xs'
         />
       ) : null}
-    </div>
+    </>
   );
-}
+});
 
 export function RebaseInteractiveEditor({
   open,
@@ -298,10 +326,8 @@ export function RebaseInteractiveEditor({
   const pendingFocus = useRef<number | null>(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
+    useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS)
   );
 
   useEffect(() => {
@@ -425,36 +451,41 @@ export function RebaseInteractiveEditor({
     [entries, order]
   );
 
-  function registerRef(hash: string, el: HTMLDivElement | null) {
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const orderKey = entries.map(e => e.hash).join(' ');
+  const sortableIds = useMemo(() => orderKey.split(' '), [orderKey]);
+
+  const registerRef = useCallback((hash: string, el: HTMLDivElement | null) => {
     if (el) rowRefs.current.set(hash, el);
     else rowRefs.current.delete(hash);
-  }
+  }, []);
 
-  function setAction(index: number, action: RebaseTodoAction) {
+  const setAction = useCallback((index: number, action: RebaseTodoAction) => {
     setArmed(false);
     setEntries(prev =>
       prev.map((e, i) => (i === index ? { ...e, action } : e))
     );
-  }
+  }, []);
 
-  function setMessage(index: number, message: string) {
+  const setMessage = useCallback((index: number, message: string) => {
     setEntries(prev =>
       prev.map((e, i) => (i === index ? { ...e, message } : e))
     );
-  }
+  }, []);
 
-  function move(index: number, target: number) {
-    if (target < 0 || target >= entries.length) return;
+  const move = useCallback((index: number, target: number) => {
+    if (target < 0 || target >= entriesRef.current.length) return;
     setArmed(false);
     pendingFocus.current = target;
     setEntries(prev => moveEntry(prev, index, target));
-  }
+  }, []);
 
-  function focusIndex(index: number) {
-    const target =
-      entries[Math.max(0, Math.min(entries.length - 1, index))] ?? null;
+  const focusIndex = useCallback((index: number) => {
+    const list = entriesRef.current;
+    const target = list[Math.max(0, Math.min(list.length - 1, index))];
     if (target) rowRefs.current.get(target.hash)?.focus();
-  }
+  }, []);
 
   function handleDragStart(event: DragStartEvent) {
     setDragId(String(event.active.id));
@@ -596,7 +627,7 @@ export function RebaseInteractiveEditor({
               onDragEnd={handleDragEnd}
             >
               <SortableContext
-                items={entries.map(e => e.hash)}
+                items={sortableIds}
                 strategy={verticalListSortingStrategy}
               >
                 <div role='list' className='grid gap-1.5'>
