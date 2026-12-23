@@ -13,53 +13,53 @@ export type DiffLine = {
   newLineNo?: number;
 };
 
+const isMetaLine = (text: string, start: number) =>
+  text.startsWith('diff ', start) ||
+  text.startsWith('index ', start) ||
+  text.startsWith('similarity ', start) ||
+  text.startsWith('rename ', start);
+
 export function parseUnifiedDiff(text: string): DiffLine[] {
-  const lines = text.split('\n');
   const out: DiffLine[] = [];
 
   let oldLine = 0;
   let newLine = 0;
   let numbered = false;
 
-  for (const line of lines) {
-    if (line.startsWith('@@')) {
+  for (let start = 0; start <= text.length; ) {
+    const newline = text.indexOf('\n', start);
+    const end = newline < 0 ? text.length : newline;
+    const first = start < end ? text[start] : '';
+    if (first === ' ') {
+      out.push({
+        kind: 'ctx',
+        text: text.slice(start + 1, end),
+        oldLineNo: numbered ? oldLine : undefined,
+        newLineNo: numbered ? newLine : undefined,
+      });
+      oldLine++;
+      newLine++;
+    } else if (first === '+' && (numbered || !text.startsWith('+++ ', start))) {
+      out.push({ kind: 'add', text: text.slice(start + 1, end), newLineNo: numbered ? newLine : undefined });
+      newLine++;
+    } else if (first === '-' && (numbered || !text.startsWith('--- ', start))) {
+      out.push({ kind: 'del', text: text.slice(start + 1, end), oldLineNo: numbered ? oldLine : undefined });
+      oldLine++;
+    } else if (first === '@' && text.startsWith('@@', start)) {
+      const line = text.slice(start, end);
       numbered = true;
-      // Parse hunk header: @@ -oldStart[,oldCount] +newStart[,newCount] @@
       const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       if (m) {
         oldLine = parseInt(m[1], 10);
         newLine = parseInt(m[2], 10);
       }
       out.push({ kind: 'hunk', text: line });
-    } else if (
-      (!numbered && (line.startsWith('+++ ') || line.startsWith('--- '))) ||
-      line.startsWith('diff ') ||
-      line.startsWith('index ') ||
-      line.startsWith('similarity ') ||
-      line.startsWith('rename ')
-    ) {
-      if (line.startsWith('diff ')) numbered = false;
-      out.push({ kind: 'meta', text: line });
-    } else if (line.startsWith('+')) {
-      out.push({ kind: 'add', text: line.slice(1), newLineNo: numbered ? newLine : undefined });
-      newLine++;
-    } else if (line.startsWith('-')) {
-      out.push({ kind: 'del', text: line.slice(1), oldLineNo: numbered ? oldLine : undefined });
-      oldLine++;
-    } else if (line.startsWith('\\')) {
-      out.push({ kind: 'meta', text: line });
-    } else if (line.startsWith(' ')) {
-      out.push({
-        kind: 'ctx',
-        text: line.slice(1),
-        oldLineNo: numbered ? oldLine : undefined,
-        newLineNo: numbered ? newLine : undefined,
-      });
-      oldLine++;
-      newLine++;
     } else {
-      out.push({ kind: 'ctx', text: line });
+      const meta = first === '+' || first === '-' || first === '\\' || isMetaLine(text, start);
+      if (meta && text.startsWith('diff ', start)) numbered = false;
+      out.push({ kind: meta ? 'meta' : 'ctx', text: text.slice(start, end) });
     }
+    start = end + 1;
   }
   return out;
 }
