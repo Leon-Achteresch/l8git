@@ -47,7 +47,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 memchr = "2"
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6", "x11", "dbus", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
@@ -66,7 +66,7 @@ log = "0.4"
 httpdate = "1"
 percent-encoding = "2"
 
-axum = { version = "0.8", features = ["ws"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"], optional = true }
 x25519-dalek = { version = "2", optional = true }
 ring = { version = "0.17", default-features = false, optional = true }
 zeroize = { version = "1", optional = true }
