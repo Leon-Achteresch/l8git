@@ -6340,7 +6340,7 @@
     "loading_other": "Leyendo el historial … {{count}} commits",
     "canceled": "La carga se canceló.",
     "empty": "Este repositorio aún no tiene commits.",
-    "tooLarge": "Este repositorio tiene más de 400.000 archivos. El viaje en el tiempo no puede mostrarlo.",
+    "tooLarge": "Este repositorio tiene más de 400.000 archivos, o su último commit modifica más de esa cantidad. El viaje en el tiempo no puede mostrarlo.",
     "canvasLabel": "Árbol de archivos con {{files}} archivos el {{date}}",
     "details": "Detalles del commit",
     "noMessage": "Sin mensaje de commit",

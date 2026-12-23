@@ -6340,7 +6340,7 @@
     "loading_other": "Reading history … {{count}} commits",
     "canceled": "Loading was canceled.",
     "empty": "This repository has no commits yet.",
-    "tooLarge": "This repository has more than 400,000 files. Time travel cannot show it.",
+    "tooLarge": "This repository has more than 400,000 files, or its latest commit changes more than that. Time travel cannot show it.",
     "canvasLabel": "File tree with {{files}} files on {{date}}",
     "details": "Commit details",
     "noMessage": "No commit message",

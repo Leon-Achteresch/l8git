@@ -234,7 +234,7 @@ export function CommitHistoryPanel({
     if (sidebarTab !== 'history' || activePath !== path) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isInputFocused(e.target)) return;
+      if (e.defaultPrevented || isInputFocused(e.target) || useUiStore.getState().timeTravelPath) return;
       const {
         hashList,
         hashIndex,

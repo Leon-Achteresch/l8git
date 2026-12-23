@@ -74,6 +74,15 @@ describe("TravelModel", () => {
 });
 
 describe("TravelScene", () => {
+  it("names the living file of a group, not its deleted neighbour", () => {
+    const paths = Array.from({ length: 40_000 }, (_, i) => `f${String(i).padStart(5, "0")}`);
+    const alive = paths.map((_, i) => i).filter((i) => i > 1_000 || i === 1);
+    const model = new TravelModel({ paths, files: alive, authors: ["Ada"], truncated: true, commits: [{ hash: "1", ts: 1, author: 0, subject: "", changes: [] }] });
+    const scene = new TravelScene(model, false);
+    scene.relayout(1000, 700);
+    expect(scene.tiles.get(0)).toMatchObject({ file: 1, name: "f00001", count: 1 });
+  });
+
   it("shows exactly the live files and lets removed ones shrink away", () => {
     const model = new TravelModel(history);
     const scene = new TravelScene(model, true);

@@ -6340,7 +6340,7 @@
     "loading_other": "Lecture de l'historique … {{count}} commits",
     "canceled": "Le chargement a été annulé.",
     "empty": "Ce dépôt n'a pas encore de commits.",
-    "tooLarge": "Ce dépôt contient plus de 400 000 fichiers. Le voyage dans le temps ne peut pas l'afficher.",
+    "tooLarge": "Ce dépôt contient plus de 400 000 fichiers, ou son dernier commit en modifie davantage. Le voyage dans le temps ne peut pas l'afficher.",
     "canvasLabel": "Arborescence de {{files}} fichiers le {{date}}",
     "details": "Détails du commit",
     "noMessage": "Aucun message de commit",

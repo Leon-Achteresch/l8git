@@ -11,6 +11,7 @@ import { VIDEO_TOO_LARGE, recordVideo, videoFormat } from "@/lib/time-travel/vid
 import { formatDate } from "@/lib/format";
 import { toastError } from "@/lib/error-toast";
 import { repoLabel, useRepoStore } from "@/lib/repo-store";
+import { router } from "@/lib/router";
 import { useUiStore } from "@/lib/ui-store";
 import { History, Loader2, Telescope, Video, X } from "lucide-react";
 import { useReducedMotionConfig } from "motion/react";
@@ -86,7 +87,7 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
         animate: !reduced,
         formatDate: (seconds) => formatDate(new Date(seconds * 1000).toISOString()),
         signal: controller.signal,
-        onProgress: setExportShare,
+        onProgress: (share) => setExportShare(Math.round(share * 100) / 100),
       });
       setExportShare(null);
       if (await saveBytes(`${name.replace(/[^\p{L}\p{N}.-]+/gu, "_")}-time-travel.${video.extension}`, video.base64, video.type)) toast.success(t("timeTravel.videoSaved"));
@@ -169,7 +170,9 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
                   size="sm"
                   onClick={() => {
                     if (!inspect) return;
+                    useRepoStore.getState().setActive(path);
                     setSidebarTab("history");
+                    void router.navigate({ to: "/" });
                     requestCommitHistoryFocus(path, inspect);
                     onClose();
                   }}

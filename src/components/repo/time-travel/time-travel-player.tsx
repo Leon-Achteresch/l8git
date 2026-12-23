@@ -48,7 +48,7 @@ export function TimeTravelPlayer({
   onInspect: (hash: string) => void;
   onExport: ((mode: ColorMode, theme: SceneTheme) => void) | null;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const last = history.commits.length - 1;
   const model = useMemo(() => new TravelModel(history), [history]);
   const scene = useMemo(() => new TravelScene(model, false), [model]);
@@ -57,7 +57,7 @@ export function TimeTravelPlayer({
   const [speed, setSpeed] = useState(() => SPEEDS.find((rate) => rate * RIDE_SECONDS >= last) ?? SPEEDS[SPEEDS.length - 1]);
   const [mode, setMode] = useState<ColorMode>("heat");
   const [theme, setTheme] = useState(readTheme);
-  const [hover, setHover] = useState<string | null>(null);
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const position = useRef(last);
   const wake = useRef<() => void>(() => {});
@@ -195,9 +195,12 @@ export function TimeTravelPlayer({
   const commit = history.commits[index];
   const date = formatDate(new Date(commit.ts * 1000).toISOString());
   const author = history.authors[commit.author];
-  const dayOf = (at: number) => new Date(history.commits[at].ts * 1000).toLocaleDateString(undefined, { dateStyle: "medium" });
-  const hotspots = model.hotspots(RANKING_ROWS);
-  const authors = model.topAuthors(RANKING_ROWS);
+  const dayOf = (at: number) => new Date(history.commits[at].ts * 1000).toLocaleDateString(i18n.resolvedLanguage, { dateStyle: "medium" });
+  const tile = pointer && scene.hit(pointer.x, pointer.y);
+  const hover = !tile ? null : tile.file < 0 || tile.count > 1 ? t("timeTravel.folderInfo", { name: tile.dir.name || "/", count: tile.count }) : t("timeTravel.fileInfo", { path: history.paths[tile.file], count: tile.heat });
+  const [rankings, setRankings] = useState(() => ({ index, hotspots: model.hotspots(RANKING_ROWS), authors: model.topAuthors(RANKING_ROWS) }));
+  if (rankings.index !== index) setRankings({ index, hotspots: model.hotspots(RANKING_ROWS), authors: model.topAuthors(RANKING_ROWS) });
+  const { hotspots, authors } = rankings;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -210,10 +213,9 @@ export function TimeTravelPlayer({
             className="size-full"
             onPointerMove={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
-              const tile = scene.hit(event.clientX - box.left, event.clientY - box.top);
-              setHover(!tile ? null : tile.file < 0 || tile.count > 1 ? t("timeTravel.folderInfo", { name: tile.dir.name || "/", count: tile.count }) : t("timeTravel.fileInfo", { path: history.paths[tile.file], count: tile.heat }));
+              setPointer({ x: event.clientX - box.left, y: event.clientY - box.top });
             }}
-            onPointerLeave={() => setHover(null)}
+            onPointerLeave={() => setPointer(null)}
           />
         </div>
         <aside className="flex max-h-[45%] w-full shrink-0 flex-col overflow-y-auto border-t border-border/40 text-[13px] md:max-h-none md:w-80 md:border-t-0 md:border-l" aria-label={t("timeTravel.details")}>

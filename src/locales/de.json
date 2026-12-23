@@ -6340,7 +6340,7 @@
     "loading_other": "Historie wird gelesen … {{count}} Commits",
     "canceled": "Das Laden wurde abgebrochen.",
     "empty": "Dieses Repository hat noch keine Commits.",
-    "tooLarge": "Dieses Repository hat mehr als 400.000 Dateien. Die Zeitreise kann es nicht anzeigen.",
+    "tooLarge": "Dieses Repository hat mehr als 400.000 Dateien, oder sein neuester Commit ändert mehr als so viele. Die Zeitreise kann es nicht anzeigen.",
     "canvasLabel": "Dateibaum mit {{files}} Dateien am {{date}}",
     "details": "Commit-Details",
     "noMessage": "Keine Commit-Nachricht",

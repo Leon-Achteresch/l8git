@@ -12,6 +12,7 @@ const MAX_COMMITS: usize = 10_000;
 const MAX_CHANGES: usize = 400_000;
 const MAX_FILES: usize = 400_000;
 const MAX_SUBJECT_CHARS: usize = 300;
+const LATEST_DATE: i64 = 253_402_300_799;
 const PROGRESS_STEP: usize = 250;
 const CANCELED: &str = "__TIME_TRAVEL_CANCELED__";
 const TOO_LARGE: &str = "__TIME_TRAVEL_TOO_LARGE__";
@@ -198,6 +199,13 @@ enum Expect {
     Path(u32),
 }
 
+fn is_shallow_boundary(repo: &PathBuf, hash: &str) -> bool {
+    run_git(repo, &["rev-parse", "--git-path", "shallow"])
+        .ok()
+        .and_then(|path| std::fs::read_to_string(repo.join(path.trim_end())).ok())
+        .is_some_and(|boundaries| boundaries.lines().any(|line| line == hash))
+}
+
 fn collect(
     job: &TravelJob,
     repo: &PathBuf,
@@ -301,6 +309,9 @@ fn collect(
                 Expect::Path(kind) => {
                     if total_changes >= limits.changes {
                         commits.pop();
+                        if commits.is_empty() {
+                            return Err(TOO_LARGE.into());
+                        }
                         truncated = true;
                         return Ok(false);
                     }
@@ -316,7 +327,10 @@ fn collect(
                     };
                     expect = match expect {
                         Expect::Time => {
-                            commit.ts = String::from_utf8_lossy(record).parse().unwrap_or(0);
+                            commit.ts = String::from_utf8_lossy(record)
+                                .parse::<i64>()
+                                .unwrap_or(0)
+                                .clamp(0, LATEST_DATE);
                             Expect::Author
                         }
                         Expect::Author => {
@@ -336,6 +350,12 @@ fn collect(
             Ok(true)
         },
     )?;
+    if let Some(oldest) = commits.last_mut() {
+        if !truncated && is_shallow_boundary(repo, &oldest.hash) {
+            oldest.changes.clear();
+            truncated = true;
+        }
+    }
     commits.reverse();
     Ok(TravelHistory {
         paths: paths.names,
@@ -514,6 +534,39 @@ mod tests {
 
         let error = collect(&TravelJob::default(), &repo.0, Limits { files: 1, ..LIMITS }, |_| {});
         assert_eq!(error.unwrap_err(), TOO_LARGE);
+        let error = collect(&TravelJob::default(), &repo.0, Limits { changes: 1, ..LIMITS }, |_| {});
+        assert_eq!(error.unwrap_err(), TOO_LARGE);
+    }
+
+    #[test]
+    fn a_shallow_boundary_does_not_pretend_to_add_every_file() {
+        let repo = sample();
+        let clone = Repo(repo.0.with_extension("shallow"));
+        let url = format!("file://{}", repo.0.to_string_lossy().replace('\\', "/"));
+        let target = clone.0.to_string_lossy().into_owned();
+        repo.git(&["-c", "protocol.file.allow=always", "clone", "-q", "--depth", "2", &url, &target]);
+        let history = clone.history(LIMITS);
+        assert_eq!(history.commits.len(), 2);
+        assert!(history.truncated);
+        assert!(history.commits[0].changes.is_empty());
+        clone.assert_every_step_matches_git(&history);
+    }
+
+    #[test]
+    fn broken_commit_dates_stay_displayable() {
+        let repo = sample();
+        let raw = repo.git(&["cat-file", "commit", "HEAD"]);
+        let broken: Vec<String> = raw
+            .lines()
+            .map(|line| match line.strip_prefix("committer ") {
+                Some(_) => "committer Ada <ada@example.com> 99999999999999 +0000".into(),
+                None => line.into(),
+            })
+            .collect();
+        repo.write("commit.raw", &format!("{}\n", broken.join("\n")));
+        let hash = repo.git(&["hash-object", "-t", "commit", "-w", "--literally", "commit.raw"]);
+        repo.git(&["update-ref", "HEAD", hash.trim()]);
+        assert_eq!(repo.history(LIMITS).commits[4].ts, LATEST_DATE);
     }
 
     #[test]

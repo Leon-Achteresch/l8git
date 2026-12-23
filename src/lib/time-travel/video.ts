@@ -115,7 +115,7 @@ export async function recordVideo(options: {
     let before = performance.now();
     let laidOutAt = 0;
     let dirty = false;
-    const tick = (now: number) => {
+    const step = (now: number) => {
       const passed = Math.min(100, Math.max(0, now - before));
       before = now;
       elapsed += passed;
@@ -134,6 +134,13 @@ export async function recordVideo(options: {
       if (elapsed > duration + 1200) {
         if (recorder.state !== "inactive") recorder.stop();
       } else frame = requestAnimationFrame(tick);
+    };
+    const tick = (now: number) => {
+      try {
+        step(now);
+      } catch (error) {
+        settle?.(error);
+      }
     };
     frame = requestAnimationFrame(tick);
     await finished;

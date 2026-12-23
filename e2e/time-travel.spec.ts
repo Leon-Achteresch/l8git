@@ -48,6 +48,8 @@ async function openTimeTravel(page: Page, options: { query?: string; reply?: "hi
 
 test("slider, steps and playback show the commit at every position", async ({ page }) => {
   await openTimeTravel(page);
+  await expect(page.locator("main")).toHaveCount(1);
+  expect(await page.locator("main").evaluate((element) => !!element.closest("[inert]"))).toBe(true);
   await expect(page.getByTestId("travel-hash")).toHaveText("bbbbbbb");
   await expect(page.getByTestId("travel-author")).toHaveText("Ada Lovelace");
   await expect(page.getByTestId("travel-files")).toContainText("docs/old.md");

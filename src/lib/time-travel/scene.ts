@@ -4,8 +4,8 @@ import { baseName, type TravelDir, type TravelModel } from "@/lib/time-travel/mo
 export type ColorMode = "heat" | "author";
 export type SceneTheme = { background: string; tile: string; accent: string; text: string; muted: string; dark: boolean };
 
-type TileContent = { dir: TravelDir; name: string; count: number; heat: number; author: number; frame: boolean };
-export type Tile = Rect & TileContent & { file: number; goal: Rect; flash: number; pass: number };
+type TileContent = { dir: TravelDir; file: number; name: string; count: number; heat: number; author: number; frame: boolean };
+export type Tile = Rect & TileContent & { goal: Rect; flash: number; pass: number };
 
 const MIN_TILE_AREA = 90;
 const ROUNDED_FROM = 12;
@@ -184,7 +184,7 @@ export class TravelScene {
         }
         if (count === 0) continue;
         groups.push({
-          item: { dir, name: baseName(history.paths[hottest]), count, heat: heat[hottest], author: lastAuthor[hottest], frame: false },
+          item: { dir, file: hottest, name: baseName(history.paths[hottest]), count, heat: heat[hottest], author: lastAuthor[hottest], frame: false },
           key: dir.files[start],
           weight: 1,
         });
@@ -211,7 +211,7 @@ export class TravelScene {
   }
 
   private block(dir: TravelDir): TileContent {
-    return { dir, name: dir.name, count: dir.live, heat: dir.heat / Math.max(1, dir.live), author: -1, frame: false };
+    return { dir, file: -1, name: dir.name, count: dir.live, heat: dir.heat / Math.max(1, dir.live), author: -1, frame: false };
   }
 
   private place(key: number, content: TileContent, goal: Rect) {
@@ -220,6 +220,6 @@ export class TravelScene {
       Object.assign(known, content, { goal, pass: this.pass });
       return;
     }
-    this.tiles.set(key, { ...(this.animate ? centre(goal) : goal), ...content, file: key, goal, flash: 0, pass: this.pass });
+    this.tiles.set(key, { ...(this.animate ? centre(goal) : goal), ...content, goal, flash: 0, pass: this.pass });
   }
 }
