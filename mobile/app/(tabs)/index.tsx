@@ -95,13 +95,11 @@ export default function HomeScreen() {
   const openIdentity = React.useCallback(() => setIdentityOpen(true), []);
   const dismissNudge = React.useCallback(() => setNudgeDismissed(true), []);
 
-  const onRefresh = React.useCallback(async () => {
+  const onRefresh = React.useCallback(() => {
     setRefreshing(true);
-    try {
-      await Promise.all([refresh(), ...overviews.map((query) => query.refetch())]);
-    } finally {
-      setRefreshing(false);
-    }
+    return Promise.all([refresh(), ...overviews.map((query) => query.refetch())]).finally(() =>
+      setRefreshing(false)
+    );
   }, [refresh, overviews]);
 
   const openPr = React.useCallback(
