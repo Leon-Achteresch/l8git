@@ -8,6 +8,7 @@ import {
   Settings,
   type LucideIcon,
 } from "lucide-react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Kbd } from "@/components/ui/kbd";
@@ -61,21 +62,23 @@ const TOOLTIP_SIDE = {
   status: "top",
 } as const;
 
-function NavItem({
-  entry,
+const NavItem = memo(function NavItem({
+  to,
+  label,
+  icon: Icon,
+  active,
+  kbd,
   variant,
   showLabel,
   indicator,
-}: {
-  entry: NavEntry;
+}: NavEntry & {
   variant: ShellNavVariant;
   showLabel: boolean;
   indicator: boolean;
 }) {
-  const { label, icon: Icon, active, kbd } = entry;
   const link = (
     <Link
-      to={entry.to}
+      to={to}
       aria-label={label}
       aria-current={active ? "page" : undefined}
       className={cn(
@@ -164,7 +167,7 @@ function NavItem({
       </TooltipContent>
     </Tooltip>
   );
-}
+});
 
 /** Repository / Dashboard / Hub. */
 export function MainNav({ variant }: { variant: ShellNavVariant }) {
@@ -190,7 +193,7 @@ export function MainNav({ variant }: { variant: ShellNavVariant }) {
       {main.map((entry) => (
         <NavItem
           key={entry.to}
-          entry={entry}
+          {...entry}
           variant={variant}
           showLabel={showLabel}
           indicator
@@ -216,7 +219,7 @@ export function UtilityNav({ variant }: { variant: ShellNavVariant }) {
       {utility.map((entry) => (
         <NavItem
           key={entry.to}
-          entry={entry}
+          {...entry}
           variant={variant === "segmented" || variant === "list" ? "header" : variant}
           showLabel={false}
           indicator={false}

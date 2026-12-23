@@ -103,13 +103,15 @@ export function HomeView({ account, sidebar }: { account: HubAccount; sidebar: H
           <Panel title={t("hub.home.waitingForYou")} count={reviews.data?.length} className="xl:border-r xl:border-border/60">
             <PrList q={reviews} />
           </Panel>
-          <Panel title={t("hub.home.yourPrs")} count={mine.data?.length} className="border-t border-border/60 xl:border-t-0">
-            <PrList q={mine} />
-          </Panel>
+          <MountLater>
+            <Panel title={t("hub.home.yourPrs")} count={mine.data?.length} className="border-t border-border/60 xl:border-t-0">
+              <PrList q={mine} />
+            </Panel>
+          </MountLater>
         </div>
       </MountLater>
 
-      <MountLater steps={3}>
+      <MountLater steps={4}>
         <Panel title={t("hub.home.recentRepos")} className="border-t border-border/60">
           {sidebar.data ? (
             <div className="grid divide-border/40 md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40">

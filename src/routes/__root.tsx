@@ -1,6 +1,6 @@
 import { useInboxRefresh } from "@/lib/use-inbox-refresh";
 import { createRootRoute, Outlet, useRouterState } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 
 const AppUpdateDialog = lazy(() =>
@@ -46,6 +46,39 @@ export const Route = createRootRoute({
 });
 
 function RootLayout() {
+  return (
+    <MotionProvider>
+      <RootFrame>
+        <AppShell>
+          <RoutedMain />
+        </AppShell>
+      </RootFrame>
+    </MotionProvider>
+  );
+}
+
+function RoutedMain() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => {
+    if (pathname !== "/") scheduleStartupServices();
+  }, [pathname]);
+  const fillsHeight = pathname === "/settings" || pathname === "/hub";
+  return (
+    <main
+      id="main-content"
+      className={`min-h-0 flex-1 bg-background ${fillsHeight ? "overflow-hidden" : "overflow-y-auto"}`}
+      tabIndex={-1}
+    >
+      <div className={fillsHeight ? "h-full min-h-0 overflow-hidden" : "h-full"}>
+        <RouteErrorBoundary resetKey={pathname}>
+          <Outlet />
+        </RouteErrorBoundary>
+      </div>
+    </main>
+  );
+}
+
+function RootFrame({ children }: { children: ReactNode }) {
   useInboxRefresh();
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri()) return;
@@ -57,10 +90,6 @@ function RootLayout() {
     return useRepoStore.persist.onFinishHydration(seed);
   }, []);
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  useEffect(() => {
-    if (pathname !== "/") scheduleStartupServices();
-  }, [pathname]);
   useAppHotkeys({ onShowShortcuts: () => setHotkeysOpen(true) });
   const addRepo = useRepoStore((s) => s.addRepo);
   const uiDensity = useWorkspacePrefs((s) => s.uiDensity);
@@ -93,52 +122,36 @@ function RootLayout() {
     return () => unlisten?.();
   }, [addRepo]);
   return (
-    <MotionProvider>
-      <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-sidebar text-foreground">
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
-        >
-          Skip to content
-        </a>
-        <ContextReviewDialog open={contextReviewPending} />
-        <AppShell>
-          <main
-            id="main-content"
-            className={`min-h-0 flex-1 bg-background ${(pathname === "/settings" || pathname === "/hub") ? "overflow-hidden" : "overflow-y-auto"}`}
-            tabIndex={-1}
-          >
-            <div
-              className={(pathname === "/settings" || pathname === "/hub") ? "h-full min-h-0 overflow-hidden" : "h-full"}
-            >
-              <RouteErrorBoundary resetKey={pathname}>
-                <Outlet />
-              </RouteErrorBoundary>
-            </div>
-          </main>
-        </AppShell>
-        <div aria-live="off" className="contents">
-          <Toaster />
-        </div>
-        {reflogViewPath && (
-          <Suspense fallback={null}>
-            <ReflogPage path={reflogViewPath} onClose={closeReflogView} />
-          </Suspense>
-        )}
-        {commandLogOpen && (
-          <Suspense fallback={null}>
-            <GitCommandLogPage onClose={closeCommandLog} />
-          </Suspense>
-        )}
-        <RemoteProgressDock />
-        <IdleBackground />
-        <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
-        {updateDialogRequested && (
-          <Suspense fallback={null}>
-            <AppUpdateDialog />
-          </Suspense>
-        )}
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-sidebar text-foreground">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
+      >
+        Skip to content
+      </a>
+      <ContextReviewDialog open={contextReviewPending} />
+      {children}
+      <div aria-live="off" className="contents">
+        <Toaster />
       </div>
-    </MotionProvider>
+      {reflogViewPath && (
+        <Suspense fallback={null}>
+          <ReflogPage path={reflogViewPath} onClose={closeReflogView} />
+        </Suspense>
+      )}
+      {commandLogOpen && (
+        <Suspense fallback={null}>
+          <GitCommandLogPage onClose={closeCommandLog} />
+        </Suspense>
+      )}
+      <RemoteProgressDock />
+      <IdleBackground />
+      <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
+      {updateDialogRequested && (
+        <Suspense fallback={null}>
+          <AppUpdateDialog />
+        </Suspense>
+      )}
+    </div>
   );
 }

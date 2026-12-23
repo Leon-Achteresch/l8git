@@ -91,6 +91,19 @@ function AccordionTrigger({
   )
 }
 
+function AccordionBody({ style: _radixSize, ...props }: React.ComponentProps<typeof m.div>) {
+  return (
+    <m.div
+      {...props}
+      style={{ overflow: "hidden" }}
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: "auto", opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={easeOutSoft}
+    />
+  )
+}
+
 function AccordionContent({
   className,
   children,
@@ -107,16 +120,9 @@ function AccordionContent({
           asChild
           {...props}
         >
-          <m.div
-            className={cn("text-sm", className)}
-            style={{ overflow: "hidden" }}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={easeOutSoft}
-          >
+          <AccordionBody className={cn("text-sm", className)}>
             <div className="pt-0 pb-4">{children}</div>
-          </m.div>
+          </AccordionBody>
         </AccordionPrimitive.Content>
       ) : null}
     </AnimatePresence>
