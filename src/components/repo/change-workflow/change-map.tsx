@@ -150,6 +150,7 @@ export function ChangeMap({ path }: { path: string }) {
     return index.children.get(focus) ?? [];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, map.data, flat, filterText, only, focus]);
+  const tiles = useMemo(() => rows.slice(0, TILE_CAP), [rows]);
 
   const deps = useMemo(() => {
     if (!selected) return null;
@@ -370,7 +371,7 @@ export function ChangeMap({ path }: { path: string }) {
             <TileMap rows={rows} index={index} selected={selected} onChoose={choose} />
           ) : (
             <Suspense fallback={<p role="status" className="text-[0.6875rem] text-muted-foreground">{t("changeMap.loading3d")}</p>}>
-              <ChangeMap3D rows={rows.slice(0, TILE_CAP)} index={index} dependencies={edges} selected={selected} onChoose={choose} />
+              <ChangeMap3D rows={tiles} index={index} dependencies={edges} selected={selected} onChoose={choose} />
               <p className="text-[0.625rem] text-muted-foreground">{t("changeMap.spaceHint")}
                 {rows.length > TILE_CAP && ` · ${t("changeMap.moreRows", { count: rows.length - TILE_CAP })}`}
               </p>
