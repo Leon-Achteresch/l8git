@@ -33,7 +33,8 @@ pub async fn dispatch(
             limit: usize,
             hide_t3_checkpoints: Option<bool>,
             search_paths: Option<bool>,
-            scan_limit: Option<usize>
+            scan_limit: Option<usize>,
+            view: Option<String>
         ) => {
             crate::git::repo_search_commits(
                 path,
@@ -45,10 +46,11 @@ pub async fn dispatch(
                 scan_limit,
             )
             .await
+            .map(|hits| crate::git::search_view(hits, view))
         }
 
-        "open_repo" (path: String, hide_t3_checkpoints: Option<bool>) => {
-            crate::git::open_repo(path, hide_t3_checkpoints).await
+        "open_repo" (path: String, hide_t3_checkpoints: Option<bool>, view: Option<String>) => {
+            crate::git::open_repo_view(path, hide_t3_checkpoints, view).await
         }
 
         "git_init_repo" (path: String) => {
@@ -63,9 +65,10 @@ pub async fn dispatch(
             path: String,
             skip: usize,
             limit: usize,
-            hide_t3_checkpoints: Option<bool>
+            hide_t3_checkpoints: Option<bool>,
+            view: Option<String>
         ) => {
-            crate::git::repo_log_page(path, skip, limit, hide_t3_checkpoints).await
+            crate::git::repo_log_view(path, skip, limit, hide_t3_checkpoints, view).await
         }
 
         "branch_push_remote" (path: String) => {
@@ -448,8 +451,8 @@ pub async fn dispatch(
             crate::git::git_stash_branch(path, index, name, expected_hash).await
         }
 
-        "repo_branch_activity" (path: String) => {
-            crate::git::repo_branch_activity(path).await
+        "repo_branch_activity" (path: String, view: Option<String>) => {
+            crate::git::branch_activity_view(path, view).await
         }
 
         "repo_blame" (path: String, file: String, commit: Option<String>) => {
@@ -620,8 +623,8 @@ pub async fn dispatch(
             crate::git::repo_activity_buckets(path, since_days, bucket, include_merges).await
         }
 
-        "repos_overview" (paths: Vec<String>) => {
-            crate::git::repos_overview(paths).await
+        "repos_overview" (paths: Vec<String>, view: Option<String>) => {
+            crate::git::repos_overview_view(paths, view).await
         }
 
         "repo_range_commits" (
