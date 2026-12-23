@@ -3,6 +3,7 @@ import { PlugZap, TriangleAlert, WifiOff } from 'lucide-react-native';
 import * as React from 'react';
 import { KeyboardAvoidingView, Linking, Platform, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 
 import { EmptyState } from '~/components/empty-state';
 import { SkeletonList } from '~/components/skeleton-list';
@@ -19,25 +20,26 @@ import {
 import { tryChatStore, useChatStore, type NativeAgentProvider } from '~/lib/agents/stores';
 import { useAgentConnection } from '~/lib/agents/use-agent-connection';
 
-import {
-  loadAgentComposerDraft,
-  saveAgentComposerDraft,
-} from '@desktop/lib/agents/composer-drafts';
-import type {
-  AgentConversation,
-  AgentPendingRequest,
-  AgentTokenUsage,
-} from '@desktop/lib/agents/types';
+import { saveAgentComposerDraft } from '@desktop/lib/agents/composer-drafts';
+import type { AgentPendingRequest } from '@desktop/lib/agents/types';
 
 import { providerCapabilities, providerLabel } from './capabilities';
 import { AgentChatHeader, type AgentTurnState } from './chat-header';
-import { AgentComposer } from './composer';
+import { AgentComposer, type AgentComposerHandle } from './composer';
 import { bindAgentThreadTarget } from './route';
 import { AgentSettingsSheet, useAgentSettings } from './settings-sheet';
 import { AgentTranscript } from './transcript';
 import { AgentUsageFooter } from './usage-footer';
 
 const NO_REQUESTS: AgentPendingRequest[] = [];
+const NO_SUMMARY = {
+  loaded: false,
+  started: false,
+  title: undefined,
+  model: undefined,
+  usage: undefined,
+  activeTurnId: null,
+};
 
 const STARTERS = [
   'Summarise the current diff and flag anything risky.',
@@ -87,9 +89,7 @@ export function AgentChatScreen({
   const settings = useAgentSettings(provider);
   const capabilities = providerCapabilities(provider);
 
-  const [draft, setDraft] = React.useState(
-    () => loadAgentComposerDraft(provider, path, threadId).text
-  );
+  const composerRef = React.useRef<AgentComposerHandle>(null);
   const [sending, setSending] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [scrollSignal, setScrollSignal] = React.useState(0);
@@ -98,18 +98,20 @@ export function AgentChatScreen({
     bindAgentThreadTarget({ hostId, provider, threadId, path });
   }, [hostId, path, provider, threadId]);
 
-  React.useEffect(() => {
-    const timer = setTimeout(
-      () => saveAgentComposerDraft(provider, path, threadId, { text: draft, attachments: [] }),
-      300
-    );
-    return () => clearTimeout(timer);
-  }, [draft, path, provider, threadId]);
-
-  const conversation = useChatStore<AgentConversation | undefined>(
+  const { loaded, started, title, model, usage, activeTurnId } = useChatStore(
     provider,
-    (state) => (threadId ? state.conversations[threadId] : undefined),
-    undefined
+    useShallow((state) => {
+      const conversation = threadId ? state.conversations[threadId] : undefined;
+      return {
+        loaded: conversation !== undefined,
+        started: (conversation?.turns.length ?? 0) > 0,
+        title: conversation?.title,
+        model: conversation?.model,
+        usage: conversation?.tokenUsage,
+        activeTurnId: conversation?.activeTurnId ?? null,
+      };
+    }),
+    NO_SUMMARY
   );
   const threadRequests = useChatStore<AgentPendingRequest[]>(
     provider,
@@ -134,10 +136,8 @@ export function AgentChatScreen({
     [capabilities.approvals, globalRequests, threadRequests]
   );
 
-  const activeTurnId = conversation?.activeTurnId ?? null;
   const busy = Boolean(activeTurnId);
   const bound = connection.status === 'ready';
-  const usage: AgentTokenUsage | null = conversation?.tokenUsage ?? null;
 
   React.useEffect(() => {
     if (!bound || !threadId) {
@@ -179,14 +179,13 @@ export function AgentChatScreen({
     previousRequests.current = requests.length;
   }, [requests.length]);
 
-  const send = React.useCallback(() => {
-    const text = draft.trim();
+  const send = React.useCallback((text: string) => {
     const store = tryChatStore(provider);
     if (!text || !store) {
       return;
     }
     agentSendHaptic();
-    setDraft('');
+    composerRef.current?.setDraft('');
     saveAgentComposerDraft(provider, path, threadId, { text: '', attachments: [] });
     setSending(true);
     setScrollSignal((value) => value + 1);
@@ -206,11 +205,11 @@ export function AgentChatScreen({
         }
       })
       .catch((error: unknown) => {
-        setDraft(text);
+        composerRef.current?.setDraft(text);
         pushAgentNotice(errorMessage(error), { tone: 'attention' });
       })
       .finally(() => setSending(false));
-  }, [busy, capabilities.steer, draft, path, provider, router, threadId]);
+  }, [busy, capabilities.steer, path, provider, router, threadId]);
 
   const interrupt = React.useCallback(() => {
     const store = tryChatStore(provider);
@@ -306,7 +305,7 @@ export function AgentChatScreen({
         />
       );
     }
-    if (connection.status !== 'ready' || (threadId && !conversation)) {
+    if (connection.status !== 'ready' || (threadId && !loaded)) {
       return (
         <View className="flex-1 px-4 pt-4">
           <SkeletonList rows={5} avatar />
@@ -314,12 +313,12 @@ export function AgentChatScreen({
       );
     }
 
-    const empty = (conversation?.turns.length ?? 0) === 0 && requests.length === 0;
+    const empty = !started && requests.length === 0;
 
     return (
       <AgentTranscript
         provider={provider}
-        conversation={conversation}
+        threadId={threadId}
         requests={requests}
         scrollSignal={scrollSignal}
         header={
@@ -331,7 +330,7 @@ export function AgentChatScreen({
                 title={`Talk to ${providerLabel(provider)}`}
                 description={`A fresh conversation in ${repoName(path)}.`}
               />
-              <StarterCard onPick={setDraft} />
+              <StarterCard onPick={(text) => composerRef.current?.setDraft(text)} />
             </View>
           ) : null
         }
@@ -344,7 +343,7 @@ export function AgentChatScreen({
       <SafeAreaView edges={['top']} className="flex-1">
       <AgentChatHeader
         provider={provider}
-        title={conversation?.title ?? 'New conversation'}
+        title={title ?? 'New conversation'}
         subtitle={subtitle}
         turnState={turnState}
         onBack={() => (router.canGoBack() ? router.back() : router.replace('/agents'))}
@@ -356,12 +355,13 @@ export function AgentChatScreen({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View className="flex-1">{body()}</View>
 
-        <AgentUsageFooter usage={usage} model={conversation?.model ?? settings.model} />
+        <AgentUsageFooter usage={usage} model={model ?? settings.model} />
 
         <AgentComposer
+          ref={composerRef}
           provider={provider}
-          value={draft}
-          onChangeText={setDraft}
+          path={path}
+          threadId={threadId}
           onSend={send}
           onInterrupt={interrupt}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -377,7 +377,7 @@ export function AgentChatScreen({
         visible={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         provider={provider}
-        locked={(conversation?.turns.length ?? 0) > 0}
+        locked={started}
       />
       </SafeAreaView>
     </View>

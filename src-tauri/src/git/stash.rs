@@ -1,12 +1,9 @@
 use crate::error::{required, Label};
-use std::collections::HashSet;
 use super::*;
 
 fn stash_mutex(repo: &PathBuf) -> Result<std::sync::Arc<std::sync::Mutex<()>>, String> {
     static LOCKS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, std::sync::Weak<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
-    let common = run_git(repo, &["rev-parse", "--git-common-dir"])?;
-    let common = common.strip_suffix('\n').unwrap_or(&common);
-    let key = repo.join(common).canonicalize().map_err(|e| e.to_string())?;
+    let key = repo_common_dir(repo)?;
     let mut locks = LOCKS.get_or_init(Default::default).lock().map_err(|e| e.to_string())?;
     locks.retain(|_, weak| weak.strong_count() > 0);
     if let Some(lock) = locks.get(&key).and_then(|weak| weak.upgrade()) { return Ok(lock); }
@@ -109,58 +106,80 @@ fn stash_trees(repo: &PathBuf, index: u32, expected: Option<&str>) -> Result<Sta
     })
 }
 
-fn stash_changed_files(
+fn stash_tracked_changes(
     repo: &PathBuf,
     trees: &StashTrees,
-) -> Result<Vec<CommitChangedFile>, String> {
-    let numstat = run_git(
+) -> Result<(String, HashMap<String, NumStat>), String> {
+    let shown = run_git(
+        repo,
+        &[
+            "-c",
+            "diff.algorithm=default",
+            "-c",
+            "diff.relative=false",
+            "-c",
+            "diff.ignoreSubmodules=none",
+            "show",
+            "--no-color",
+            "--first-parent",
+            "--stat=200",
+            "--numstat",
+            "-z",
+            "-M",
+            "--format=fuller",
+            &trees.commit,
+        ],
+    )?;
+    let (header, numstat) = split_numstat(&shown).ok_or("Incomplete Git stash statistics")?;
+    Ok((header, parse_numstat(numstat)))
+}
+
+fn stash_untracked_files(
+    repo: &PathBuf,
+    trees: &StashTrees,
+) -> Result<HashMap<String, NumStat>, String> {
+    let Some(untracked) = &trees.untracked else {
+        return Ok(HashMap::new());
+    };
+    let added = run_git(
         repo,
         &[
             "diff-tree",
+            "--root",
             "-r",
             "--no-commit-id",
             "--numstat",
             "-z",
-            "-M",
-            &trees.base,
-            &trees.commit,
+            untracked,
         ],
     )?;
-    let mut map = parse_numstat(&numstat);
-    let mut untracked_paths = HashSet::new();
-    if let Some(untracked) = &trees.untracked {
-        let added = run_git(
-            repo,
-            &[
-                "diff-tree",
-                "--root",
-                "-r",
-                "--no-commit-id",
-                "--numstat",
-                "-z",
-                untracked,
-            ],
-        )?;
-        let added = parse_numstat(&added);
-        untracked_paths.extend(added.keys().cloned());
-        map.extend(added);
-    }
-    let mut files: Vec<CommitChangedFile> = map
+    Ok(parse_numstat(&added))
+}
+
+fn stash_files(
+    mut tracked: HashMap<String, NumStat>,
+    untracked: HashMap<String, NumStat>,
+) -> Vec<CommitChangedFile> {
+    tracked.retain(|path, _| !untracked.contains_key(path));
+    let mut files: Vec<CommitChangedFile> = tracked
         .into_iter()
-        .map(|entry| {
-            let mut file = CommitChangedFile::from_numstat(entry);
-            file.untracked = untracked_paths.contains(&file.path);
-            file
-        })
+        .map(CommitChangedFile::from_numstat)
+        .chain(untracked.into_iter().map(|entry| CommitChangedFile {
+            untracked: true,
+            ..CommitChangedFile::from_numstat(entry)
+        }))
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(files)
+    files
 }
 
 #[tauri::command]
 pub async fn list_stashes(path: String) -> Result<Vec<StashEntry>, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
+        if git_dirs(&repo).is_some_and(|dirs| dirs.has_no_stash()) {
+            return Ok(Vec::new());
+        }
         let sep = "\x1f";
         let fmt = format!("%gd{sep}%H{sep}%cI{sep}%gs");
         let out = run_git(
@@ -284,21 +303,15 @@ pub async fn git_stash_show(
     spawn_git(move || {
         let repo = PathBuf::from(&path);
         let trees = stash_trees(&repo, index, expected_hash.as_deref())?;
-        let header = run_git(
-            &repo,
-            &[
-                "show",
-                "--no-color",
-                "--no-patch",
-                "--stat=200",
-                "--format=fuller",
-                &trees.commit,
-            ],
-        )?;
-        let files = stash_changed_files(&repo, &trees)?;
+        let (tracked, untracked) = std::thread::scope(|scope| {
+            let untracked = scope.spawn(|| stash_untracked_files(&repo, &trees));
+            (stash_tracked_changes(&repo, &trees), untracked.join())
+        });
+        let (header, tracked) = tracked?;
+        let untracked = untracked.map_err(|_| "stash files thread panicked")??;
         Ok(StashInspectResponse {
             header: header.trim().to_string(),
-            files,
+            files: stash_files(tracked, untracked),
         })
     })
     .await

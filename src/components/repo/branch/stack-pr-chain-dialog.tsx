@@ -246,7 +246,7 @@ export function StackPrChainDialog({
             {t("stack.chainEmpty")}
           </p>
         ) : (
-          <ScrollArea className="min-h-0 flex-1">
+          <ScrollArea className="flex min-h-0 flex-1 flex-col">
             <ul className="space-y-1.5 pr-2">
               {entries.map((entry) => (
                 <li

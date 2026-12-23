@@ -55,7 +55,9 @@ export default function AgentReviewScreen() {
     worktreePath
   );
   const summaryQuery = useReviewSummary(session, live);
+  const { refetch: refetchSummary } = summaryQuery;
   const summary = summaryQuery.data ?? null;
+  const mergeBase = summary?.mergeBase;
   const queryClient = useQueryClient();
   const busy = useAgentSessionBusy(hostId, worktreePath);
   const finishAvailable = mobileFinishAvailable(online, connection);
@@ -119,24 +121,24 @@ export default function AgentReviewScreen() {
 
   const openFile = React.useCallback(
     (file: AgentReviewFile) => {
-      if (!session || !summary || finish.worktreeRemoved || pendingDiscard.current) {
+      if (!session || mergeBase === undefined || finish.worktreeRemoved || pendingDiscard.current) {
         return;
       }
       router.push(
         agentReviewFileHref(
           session.hostId,
           session.worktreePath,
-          summary.mergeBase,
+          mergeBase,
           file.path
         )
       );
     },
-    [router, session, summary, finish.worktreeRemoved]
+    [router, session, mergeBase, finish.worktreeRemoved]
   );
 
   const confirmDiscard = React.useCallback(
     (file: AgentReviewFile) => {
-      if (!session || !summary || busy || !online || finish.worktreeRemoved || pendingDiscard.current) {
+      if (!session || mergeBase === undefined || busy || !online || finish.worktreeRemoved || pendingDiscard.current) {
         return;
       }
       const operation = {};
@@ -152,7 +154,7 @@ export default function AgentReviewScreen() {
         try {
           const discarded = await discardReviewFileWithPreview(
             session,
-            summary.mergeBase,
+            mergeBase,
             file,
             (preview) => {
               setDiscardPhase('confirm');
@@ -183,13 +185,13 @@ export default function AgentReviewScreen() {
           );
           if (discarded && inScope()) {
             if (progressContext) reviewProgressStore.getState().invalidate(progressContext);
-            await summaryQuery.refetch();
+            await refetchSummary();
           } else if (inScope() && currentReview.current.blocked) {
             pushAgentNotice(
               'The review is unavailable right now. Reconnect or wait for the agent turn to finish, then review the file again.',
               { tone: 'attention' }
             );
-            await summaryQuery.refetch();
+            await refetchSummary();
           }
         } catch (cause) {
           if (!inScope()) return;
@@ -201,7 +203,7 @@ export default function AgentReviewScreen() {
               : message,
             { tone: 'attention' }
           );
-          await summaryQuery.refetch();
+          await refetchSummary();
         } finally {
           if (pendingDiscard.current === operation) {
             pendingDiscard.current = null;
@@ -210,7 +212,21 @@ export default function AgentReviewScreen() {
         }
       })();
     },
-    [busy, online, reviewScope, session, summary, summaryQuery, finish.worktreeRemoved, progressContext]
+    [busy, online, reviewScope, session, mergeBase, refetchSummary, finish.worktreeRemoved, progressContext]
+  );
+
+  const renderFile = React.useCallback(
+    ({ item, index }: { item: AgentReviewFile; index: number }) => (
+      <ReviewFileRow
+        file={item}
+        first={index === 0}
+        last={index === files.length - 1}
+        reviewed={typeof marks[item.path] === 'string'}
+        onPress={openFile}
+        onLongPress={confirmDiscard}
+      />
+    ),
+    [files.length, marks, openFile, confirmDiscard]
   );
 
   const locked = busy || discardPhase !== null || !online || finish.status === 'running';
@@ -308,20 +324,12 @@ export default function AgentReviewScreen() {
       ) : (
         <FlatList
           data={files}
+          windowSize={9}
           keyExtractor={(item) => item.path}
           contentContainerStyle={{ paddingBottom: bottom + 96 }}
           contentContainerClassName="px-5"
           showsVerticalScrollIndicator={false}
-          renderItem={({ item, index }) => (
-            <ReviewFileRow
-              file={item}
-              first={index === 0}
-              last={index === files.length - 1}
-              reviewed={typeof marks[item.path] === 'string'}
-              onPress={() => openFile(item)}
-              onLongPress={() => confirmDiscard(item)}
-            />
-          )}
+          renderItem={renderFile}
         />
       )}
 

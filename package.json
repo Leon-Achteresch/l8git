@@ -17,7 +17,7 @@
     "benchmark:startup": "node scripts/benchmark-startup.mjs",
     "benchmark:scroll": "vite build --config vite.ui-test.config.ts && node scripts/benchmark-scroll.mjs",
     "tauri": "tauri",
-    "tauri:icon": "bunx tauri icon \"public/icons/ios/AppIcon~ios-marketing.png\""
+    "tauri:icon": "bunx tauri icon \"assets/icons/ios/AppIcon~ios-marketing.png\""
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.143",

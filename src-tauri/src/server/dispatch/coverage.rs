@@ -15,7 +15,7 @@ pub const LOCAL_ONLY_COMMANDS: &[&str] = &[
     "remote_add_root", "remote_pair", "remote_remove_root", "remote_set_config",
     "remote_start", "remote_status", "remote_stop",
     // Hub tokens act on hosting accounts; keep that proxy off the remote server.
-    "hub_api", "hub_download", "hub_screenshot_attachment", "hub_task_worktree", "hub_apply_suggestions", "hub_identity_profile", "hub_connect", "hub_disconnect", "hub_oauth_available", "hub_oauth_poll",
+    "hub_api", "hub_download", "hub_download_save", "hub_job_log", "hub_screenshot_attachment", "hub_task_worktree", "hub_apply_suggestions", "hub_identity_profile", "hub_connect", "hub_disconnect", "hub_oauth_available", "hub_oauth_poll",
     "hub_oauth_start", "hub_use_for_git",
     // Would let a remote client make the host POST to any URL.
     "hub_t3_send",
@@ -164,12 +164,12 @@ mod tests {
     use super::*;
     use crate::server::dispatch::{camel_case, dispatch};
     use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
-    fn ctx(cmd: &str) -> (DispatchCtx, mpsc::Receiver<Value>) {
+    fn ctx(cmd: &str) -> (DispatchCtx, mpsc::Receiver<axum::body::Bytes>) {
         let state = ServerState::new("host".into(), [5u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(crate::server::state::OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
@@ -214,8 +214,8 @@ mod tests {
             let (c, _rx) = ctx(&arm.name);
             let result = dispatch(&arm.name, json!({}), &c).await;
             assert_eq!(
-                result,
-                Err(crate::coded!(ServerMissingArgument, name = camel_case(&required))),
+                result.err(),
+                Some(crate::coded!(ServerMissingArgument, name = camel_case(&required))),
                 "{} did not report its first required argument",
                 arm.name
             );

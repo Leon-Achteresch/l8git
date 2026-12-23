@@ -419,3 +419,41 @@ async fn special_filenames_are_literal_and_editor_paths_preserve_whitespace() {
             .is_err());
     }
 }
+
+#[tokio::test]
+async fn fingerprinted_diffs_match_plain_diffs_in_every_index_state() {
+    let repo = TestRepo::new("snapshot-diff-parity");
+    let file = "a b.txt";
+    repo.commit(file, "one\n", "initial");
+    let check = |step: &'static str, staged: bool, unstaged: bool| {
+        let path = repo.s();
+        async move {
+            let read = |fingerprint| git::repo_file_diff(path.clone(), file.into(), false, fingerprint);
+            let mut fingerprinted = json(&read(Some(true)).await.unwrap());
+            assert!(fingerprinted["fingerprint"].take().is_string(), "{step}");
+            assert_eq!(fingerprinted, json(&read(None).await.unwrap()), "{step}");
+            assert_eq!(fingerprinted["staged"].is_string(), staged, "{step}");
+            assert_eq!(fingerprinted["unstaged"].is_string(), unstaged, "{step}");
+        }
+    };
+    check("clean", false, false).await;
+    repo.write(file, "two\n");
+    check("unstaged", false, true).await;
+    repo.git(&["add", "--", file]);
+    check("staged", true, false).await;
+    repo.write(file, "three\n");
+    check("both", true, true).await;
+    repo.git(&["reset", "-q", "--hard"]);
+    repo.git(&["update-index", "--chmod=+x", "--", file]);
+    check("staged mode", true, cfg!(unix)).await;
+    repo.git(&["reset", "-q", "--hard"]);
+    repo.git(&["rm", "-q", "--cached", "--", file]);
+    repo.git(&["add", "-N", "--", file]);
+    check("intent to add", true, true).await;
+    repo.git(&["reset", "-q", "--hard"]);
+    repo.commit(file, "", "empty");
+    check("clean empty file", false, false).await;
+    repo.git(&["rm", "-q", "--cached", "--", file]);
+    repo.git(&["add", "-N", "--", file]);
+    check("intent to add an empty file", true, true).await;
+}

@@ -13,9 +13,9 @@ import {
   WifiOff,
 } from 'lucide-react-native';
 import * as React from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { FlatList, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Animated, { LinearTransition } from 'react-native-reanimated';
 
 import { useHostOverviews, useHostRepoEntries } from '~/components/dashboard/queries';
 import { EmptyState } from '~/components/empty-state';
@@ -39,7 +39,24 @@ import { useOpenAgentThread } from '~/components/agents/chat/route';
 import { useConnections, useOnlineHostIds } from '~/lib/connections';
 import type { InboxCiItem, InboxPrItem } from '~/lib/inbox';
 import { ciLink, prLink } from '~/lib/repo/route';
+import type { RepoOverview } from '~/lib/repo/types';
 import { palette } from '~/lib/theme';
+
+type RepoCardItem = { hostId: string; overview: RepoOverview };
+
+const repoCardKey = ({ hostId, overview }: RepoCardItem) => `${hostId}:${overview.path}`;
+
+const repoCardLayout = (_: unknown, index: number) => ({
+  length: REPO_CARD_WIDTH + REPO_CARD_GAP,
+  offset: 20 + (REPO_CARD_WIDTH + REPO_CARD_GAP) * index,
+  index,
+});
+
+const renderRepoCard = ({ item }: { item: RepoCardItem }) => (
+  <View style={{ width: REPO_CARD_WIDTH + REPO_CARD_GAP }}>
+    <RepoCard hostId={item.hostId} overview={item.overview} />
+  </View>
+);
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -64,7 +81,7 @@ export default function HomeScreen() {
     agents,
     errors,
     loading,
-    fetching,
+    retrying,
     refresh,
     repoCount,
     hostCount,
@@ -78,13 +95,11 @@ export default function HomeScreen() {
   const openIdentity = React.useCallback(() => setIdentityOpen(true), []);
   const dismissNudge = React.useCallback(() => setNudgeDismissed(true), []);
 
-  const onRefresh = React.useCallback(async () => {
+  const onRefresh = React.useCallback(() => {
     setRefreshing(true);
-    try {
-      await Promise.all([refresh(), ...overviews.map((query) => query.refetch())]);
-    } finally {
-      setRefreshing(false);
-    }
+    return Promise.all([refresh(), ...overviews.map((query) => query.refetch())]).finally(() =>
+      setRefreshing(false)
+    );
   }, [refresh, overviews]);
 
   const openPr = React.useCallback(
@@ -143,7 +158,7 @@ export default function HomeScreen() {
         <HostStories />
 
         <View className="px-5">
-          <InboxErrors errors={errors} busy={fetching} onRetry={() => void onRefresh()} />
+          <InboxErrors errors={errors} busy={retrying} onRetry={() => void onRefresh()} />
           <InboxIdentityNudge
             hosts={nudgeDismissed ? [] : unidentifiedHosts}
             onPress={openIdentity}
@@ -175,22 +190,20 @@ export default function HomeScreen() {
               onAction={() => router.push('/repos')}
               className="px-5 pb-0 pt-0"
             />
-            <ScrollView
+            <FlatList
               horizontal
+              data={repoCards}
+              keyExtractor={repoCardKey}
+              renderItem={renderRepoCard}
+              getItemLayout={repoCardLayout}
+              initialNumToRender={3}
+              windowSize={5}
               showsHorizontalScrollIndicator={false}
               decelerationRate="fast"
               snapToInterval={REPO_CARD_WIDTH + REPO_CARD_GAP}
               snapToAlignment="start"
-              contentContainerStyle={{ paddingHorizontal: 20, gap: REPO_CARD_GAP }}>
-              {repoCards.map(({ hostId, overview }, index) => (
-                <RepoCard
-                  key={`${hostId}:${overview.path}`}
-                  hostId={hostId}
-                  overview={overview}
-                  index={index}
-                />
-              ))}
-            </ScrollView>
+              contentContainerStyle={{ paddingLeft: 20, paddingRight: 20 - REPO_CARD_GAP }}
+            />
           </View>
         ) : hostCount > 0 && repoCount === 0 ? (
           <EmptyState
@@ -219,63 +232,50 @@ export default function HomeScreen() {
                 <InboxSection
                   icon={Eye}
                   title="Awaiting your review"
-                  count={sections.reviewRequested.length}
+                  items={sections.reviewRequested}
                   hint="No pull request is waiting for your review."
                   loading={loading}
-                  index={0}>
-                  {sections.reviewRequested.map((item, index) => (
-                    <Animated.View key={item.key} entering={FadeIn.duration(180)}>
-                      <InboxPrRow item={item} showHost={showHost} divider={index > 0} onOpen={openPr} />
-                    </Animated.View>
-                  ))}
-                </InboxSection>
+                  index={0}
+                  renderRow={(item, divider) => (
+                    <InboxPrRow item={item} showHost={showHost} divider={divider} onOpen={openPr} />
+                  )}
+                />
 
                 <InboxSection
                   icon={TriangleAlert}
                   title="Failing pipelines"
-                  count={sections.redRuns.length}
+                  items={sections.redRuns}
                   color={palette.destructive}
                   hint="Every tracked branch is green."
                   loading={loading}
-                  index={1}>
-                  {sections.redRuns.map((item, index) => (
-                    <Animated.View key={item.key} entering={FadeIn.duration(180)}>
-                      <InboxCiRow item={item} showHost={showHost} divider={index > 0} onOpen={openCi} />
-                    </Animated.View>
-                  ))}
-                </InboxSection>
+                  index={1}
+                  renderRow={(item, divider) => (
+                    <InboxCiRow item={item} showHost={showHost} divider={divider} onOpen={openCi} />
+                  )}
+                />
 
                 <InboxSection
                   icon={Bot}
                   title="Agents awaiting approval"
-                  count={agents.length}
+                  items={agents}
                   hint="Approval requests from connected hosts appear here."
-                  index={2}>
-                  {agents.map((item, index) => (
-                    <Animated.View key={item.key} entering={FadeIn.duration(180)}>
-                      <InboxAgentRow
-                        item={item}
-                        showHost={showHost}
-                        divider={index > 0}
-                        onOpen={openAgent}
-                      />
-                    </Animated.View>
-                  ))}
-                </InboxSection>
+                  index={2}
+                  renderRow={(item, divider) => (
+                    <InboxAgentRow item={item} showHost={showHost} divider={divider} onOpen={openAgent} />
+                  )}
+                />
 
                 <InboxSection
                   icon={GitPullRequest}
                   title="My open pull requests"
-                  count={sections.myPrs.length}
+                  items={sections.myPrs}
                   hint="You have no open pull requests."
                   loading={loading}
-                  index={3}>
-                  {sections.myPrs.map((item, index) => (
-                    <Animated.View key={item.key} entering={FadeIn.duration(180)}>
-                      <InboxPrRow item={item} showHost={showHost} divider={index > 0} onOpen={openPr} />
-                    </Animated.View>
-                  ))}
-                </InboxSection>
+                  index={3}
+                  renderRow={(item, divider) => (
+                    <InboxPrRow item={item} showHost={showHost} divider={divider} onOpen={openPr} />
+                  )}
+                />
               </View>
             </Animated.View>
           )

@@ -2,12 +2,12 @@ pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Option<Result<Vec<u8>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
         "pr_create_web_url" (path: String, branch: String) => {
-            crate::pr::pr_create_web_url(path, branch)
+            crate::pr::pr_create_web_url(path, branch).await
         }
 
         "pr_create" (
@@ -33,8 +33,8 @@ pub async fn dispatch(
             crate::pr::pr_list_page(path, page, history).await
         }
 
-        "pr_list" (path: String) => {
-            crate::pr::pr_list(path).await
+        "pr_list" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::pr::pr_list_view(path, view, known).await
         }
 
         "pr_detail" (path: String, number: u64) => {
@@ -53,16 +53,16 @@ pub async fn dispatch(
             crate::pr::pr_file_patch(path, number, file, expected_head_sha, expected_base_sha).await
         }
 
-        "pr_conversation" (path: String, number: u64) => {
-            crate::pr::pr_conversation(path, number).await
+        "pr_conversation" (path: String, number: u64, view: Option<String>) => {
+            crate::pr::pr_conversation_view(path, number, view).await
         }
 
-        "pr_checks" (path: String, number: u64) => {
-            crate::pr::pr_checks(path, number).await
+        "pr_checks" (path: String, number: u64, view: Option<String>, known: Option<String>) => {
+            crate::pr::pr_checks_view(path, number, view, known).await
         }
 
-        "repo_commit_checks" (path: String) => {
-            crate::pr::repo_commit_checks(path).await
+        "repo_commit_checks" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::pr::repo_commit_checks_view(path, view, known).await
         }
 
         "pr_add_comment" (
@@ -101,12 +101,12 @@ pub async fn dispatch(
             crate::pr::pr_checkout(path, number).await
         }
 
-        "list_workflow_runs" (path: String) => {
-            crate::pr::list_workflow_runs(path).await
+        "list_workflow_runs" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::pr::list_workflow_runs_view(path, view, known).await
         }
 
-        "get_workflow_jobs" (path: String, run_id: u64) => {
-            crate::pr::get_workflow_jobs(path, run_id).await
+        "get_workflow_jobs" (path: String, run_id: u64, view: Option<String>, known: Option<String>) => {
+            crate::pr::get_workflow_jobs_view(path, run_id, view, known).await
         }
 
         "rerun_workflow" (path: String, run_id: u64) => {
@@ -125,8 +125,8 @@ pub async fn dispatch(
             crate::pr::pr_rerun_check_suite(path, suite_id).await
         }
 
-        "pr_check_annotations" (path: String, check_run_id: String) => {
-            crate::pr::pr_check_annotations(path, check_run_id).await
+        "pr_check_annotations" (path: String, check_run_id: String, view: Option<String>) => {
+            crate::pr::pr_check_annotations_view(path, check_run_id, view).await
         }
 
         "pr_branch_protection" (path: String, branch: String) => {
@@ -151,19 +151,19 @@ pub async fn dispatch(
         }
 
         "list_workflow_files" (path: String) => {
-            crate::pr::list_workflow_files(path)
+            crate::pr::list_workflow_files(path).await
         }
 
         "read_workflow_file" (path: String, filename: String) => {
-            crate::pr::read_workflow_file(path, filename)
+            crate::pr::read_workflow_file(path, filename).await
         }
 
         "save_workflow_file" (path: String, filename: String, content: String) => {
-            crate::pr::save_workflow_file(path, filename, content)
+            crate::pr::save_workflow_file(path, filename, content).await
         }
 
-        "pr_provider_capabilities" (path: String) => {
-            crate::pr::pr_provider_capabilities(path)
+        "pr_provider_capabilities" (path: String, view: Option<String>) => {
+            crate::pr::pr_provider_capabilities_view(path, view).await
         }
 
         "create_remote_repo" (
@@ -188,11 +188,11 @@ pub async fn dispatch(
             treeish: Option<String>,
             file_path: String
         ) => {
-            crate::media::repo_file_bytes_at(path, treeish, file_path).await
+            crate::media::repo_file_bytes_json(path, treeish, file_path).await
         }
 
         "list_repo_tools" (path: String) => {
-            crate::repo_tools::list_repo_tools(path)
+            crate::repo_tools::list_repo_tools(path).await
         }
     }
 }
@@ -200,11 +200,11 @@ pub async fn dispatch(
 #[cfg(test)]
 mod tests {
     use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
-    fn ctx() -> (DispatchCtx, mpsc::Receiver<Value>) {
+    fn ctx() -> (DispatchCtx, mpsc::Receiver<axum::body::Bytes>) {
         let state = ServerState::new("host".into(), [7u8; 32], vec![]);
         let (tx, rx) = mpsc::channel(crate::server::state::OUTBOX_CAPACITY);
         let conn = Arc::new(ConnectionHandle::new(1, tx));
@@ -236,13 +236,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(out, json!([]));
+        assert_eq!(out, b"[]");
 
         let out = super::dispatch("list_workflow_files", json!({ "path": missing_repo() }), &ctx)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(out, json!([]));
+        assert_eq!(out, b"[]");
 
         let err = super::dispatch(
             "read_workflow_file",
@@ -251,7 +251,30 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(err, Err(crate::coded!(WorkflowExtension)));
+        assert_eq!(err.err(), Some(crate::coded!(WorkflowExtension)));
+
+        let args = json!({ "path": missing_repo(), "checkRunId": "1/annotations", "view": "summary" });
+        let err = super::dispatch("pr_check_annotations", args, &ctx).await.unwrap();
+        assert_eq!(err.err(), Some("Invalid check run".into()));
+    }
+
+    #[tokio::test]
+    async fn only_the_inbox_view_shortens_the_provider_capabilities() {
+        let (ctx, _rx) = ctx();
+        let repo = std::env::temp_dir().join(format!("l8gitd-dispatch-pr-view-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/app.git"]] {
+            assert!(crate::cmd::git_command().arg("-C").arg(&repo).args(args).status().unwrap().success());
+        }
+        let read = async |view: serde_json::Value| {
+            let args = json!({ "path": repo.to_string_lossy(), "view": view });
+            super::dispatch("pr_provider_capabilities", args, &ctx).await.unwrap().unwrap()
+        };
+        let full = serde_json::to_vec(&crate::pr::pr_provider_capabilities(repo.to_string_lossy().into()).await.unwrap()).unwrap();
+        let (missing, unknown, inbox) = (read(json!(null)).await, read(json!("other")).await, read(json!("inbox")).await);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert_eq!((missing, unknown), (full.clone(), full));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&inbox).unwrap(), json!({ "host": "github.com", "inbox": true }));
     }
 
     #[tokio::test]
@@ -260,7 +283,7 @@ mod tests {
         let err = super::dispatch("pr_set_auto_merge", json!({ "path": "." }), &ctx)
             .await
             .unwrap();
-        assert_eq!(err, Err(crate::coded!(ServerMissingArgument, name = "prNodeId")));
+        assert_eq!(err.err(), Some(crate::coded!(ServerMissingArgument, name = "prNodeId")));
 
         let err = super::dispatch(
             "get_workflow_jobs",

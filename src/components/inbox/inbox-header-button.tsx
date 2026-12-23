@@ -90,6 +90,7 @@ export function InboxHeaderButton() {
               <m.button
                 type="button"
                 layoutId={SURFACE_ID}
+                layoutDependency={open}
                 transition={transition}
                 aria-label={count > 0 ? `${label}: ${detail}` : label}
                 aria-haspopup="dialog"
@@ -125,6 +126,7 @@ export function InboxHeaderButton() {
           <m.div
             ref={panelRef}
             layoutId={SURFACE_ID}
+            layoutDependency={open}
             transition={transition}
             role="dialog"
             aria-label={label}

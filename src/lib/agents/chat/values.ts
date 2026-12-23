@@ -13,6 +13,12 @@ export function arrayValue(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+const MAX_PROGRESS_ENTRIES = 100;
+
+export function appendProgress(log: unknown, entry: unknown): unknown[] {
+  return [...arrayValue(log).slice(1 - MAX_PROGRESS_ENTRIES), entry];
+}
+
 export function errorMessage(error: unknown): string {
   return formatBackendError(error);
 }

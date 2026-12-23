@@ -24,10 +24,10 @@ import { useRepoStore, type Branch } from "@/lib/repo-store";
 import type { StackLabel } from "@/lib/stack";
 import { useUiStore } from "@/lib/ui-store";
 import { splitConventionalSubjectDisplay } from "@/lib/conventional-commit";
-import { cn } from "@/lib/utils";
 import { AlertTriangle, CheckCircle2, CircleDot, Combine, FileDown, GitBranch, GitBranchPlus, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
+import { useRowT } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { CommitAuthorDate } from "./commit-author-date";
@@ -51,7 +51,50 @@ const CommitTagDialog = deferredDialog(() => import("./commit-tag-dialog").then(
 const NewBranchDialog = deferredDialog(() => import("@/components/repo/branch/new-branch-dialog").then(m => m.NewBranchDialog));
 
 const EMPTY_BRANCHES: Branch[] = [];
+const EMPTY_STRING_ARRAY: readonly string[] = [];
+const EMPTY_COAUTHORS: ReturnType<typeof parseCoAuthors> = [];
 const MAX_VISIBLE_BRANCHES = 2;
+
+// `@container` lives once on the CommitList `<ul>` instead of on every recycled row.
+const ROW_BASE_CLASS =
+  "relative mx-1.5 my-px flex cursor-pointer items-stretch rounded-md outline-none transition-[background-color,box-shadow] duration-150 focus-visible:outline-none";
+
+const BISECT_CLASSES: Record<BisectRole, string> = {
+  bad: "bg-git-removed/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-removed before:content-['']",
+  good: "bg-git-added/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-added before:content-['']",
+  current: "before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-branch before:content-['']",
+  result: "bg-git-modified/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-modified before:content-['']",
+  "pending-bad": "before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-sm before:bg-git-removed before:content-['']",
+  "pending-good": "before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-sm before:bg-git-added before:content-['']",
+};
+
+function commitRowClassName(
+  selected: boolean,
+  multiSelected: boolean,
+  searchHit: boolean,
+  bisectRole: BisectRole | null,
+  pulsing: boolean,
+): string {
+  // Precomputed combinations avoid tailwind-merge on every virtualized scroll frame.
+  let bg: string;
+  if (selected) {
+    bg = "bg-muted";
+  } else if (multiSelected) {
+    bg =
+      "bg-git-branch/12 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-branch before:content-['']";
+  } else if (bisectRole) {
+    // bad, good, and result specify their own background color; avoid emitting
+    // a competing bg-* class alongside them (matching tailwind-merge's last-wins behavior).
+    const hasOwnBg = bisectRole === "bad" || bisectRole === "good" || bisectRole === "result";
+    const baseBg = hasOwnBg ? "" : searchHit ? "bg-git-branch/10 " : "bg-card ";
+    bg = `${baseBg}hover:bg-muted/50 ${BISECT_CLASSES[bisectRole]}`;
+  } else if (searchHit) {
+    bg = "bg-git-branch/10 hover:bg-muted/50";
+  } else {
+    bg = "bg-card hover:bg-muted/50";
+  }
+  return pulsing ? `l8-commit-pulse ${ROW_BASE_CLASS} ${bg}` : `${ROW_BASE_CLASS} ${bg}`;
+}
 
 export type BisectRole = 'bad' | 'good' | 'current' | 'result' | 'pending-bad' | 'pending-good';
 
@@ -86,7 +129,7 @@ function CommitRowInner({
   bisectRole: BisectRole | null;
 }) {
   const { commit } = row;
-  const { t } = useTranslation();
+  const t = useRowT();
   const rowRef = useRef<HTMLDivElement>(null);
   useSkipTransitionOnRecycle(rowRef, commit.hash);
 
@@ -96,9 +139,15 @@ function CommitRowInner({
   );
 
   const isMergeCommit = commit.parents.length > 1;
-  const coAuthors = useMemo(() => parseCoAuthors(commit.body), [commit.body]);
+  const coAuthors = useMemo(
+    () => (commit.body ? parseCoAuthors(commit.body) : EMPTY_COAUTHORS),
+    [commit.body],
+  );
   const branchNames = useMemo(
-    () => branchesAtCommit.map((b) => b.name.replace(/^refs\/heads\//, "")),
+    () =>
+      branchesAtCommit.length === 0
+        ? EMPTY_STRING_ARRAY
+        : branchesAtCommit.map((b) => b.name.replace(/^refs\/heads\//, "")),
     [branchesAtCommit],
   );
 
@@ -113,35 +162,12 @@ function CommitRowInner({
       key={focusPulseToken != null ? `pulse-${focusPulseToken}` : "row"}
       ref={rowRef}
       onClick={handleClick}
-      className={cn(
-        focusPulseToken != null && "l8-commit-pulse",
-        "@container relative mx-1.5 my-px flex cursor-pointer items-stretch rounded-md outline-none transition-[background-color,box-shadow] duration-150 focus-visible:outline-none",
-        "bg-card",
-        !selected &&
-          !multiSelected &&
-          "hover:bg-muted/50",
-        searchHit &&
-          !selected &&
-          !multiSelected &&
-          "bg-git-branch/10",
-        selected &&
-          "bg-muted",
-        multiSelected &&
-          !selected &&
-          "bg-git-branch/12 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-branch before:content-['']",
-        // Bisect role styles (only when not selected to avoid clashing)
-        !selected && bisectRole === 'bad' &&
-          "bg-git-removed/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-removed before:content-['']",
-        !selected && bisectRole === 'good' &&
-          "bg-git-added/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-added before:content-['']",
-        !selected && bisectRole === 'current' &&
-          "before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-branch before:content-['']",
-        !selected && bisectRole === 'result' &&
-          "bg-git-modified/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-modified before:content-['']",
-        !selected && bisectRole === 'pending-bad' &&
-          "before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-sm before:bg-git-removed before:content-['']",
-        !selected && bisectRole === 'pending-good' &&
-          "before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-sm before:bg-git-added before:content-['']",
+      className={commitRowClassName(
+        selected,
+        multiSelected,
+        searchHit,
+        bisectRole,
+        focusPulseToken != null,
       )}
     >
       <div className="shrink-0" style={{ width: colW }} />
@@ -235,7 +261,6 @@ function CommitRowInner({
               branches={branchNames}
             >
               <CommitAuthorDate
-                key={JSON.stringify([commit.email, commit.author_avatar])}
                 author={commit.author}
                 email={commit.email}
                 authorAvatar={commit.author_avatar}

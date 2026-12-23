@@ -1,10 +1,13 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { laneColor } from "@/lib/graph";
 import type { TagRef } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { ChunkedList } from "@/components/ui/chunked-list";
-import { TagRow } from "./tag-row";
+import { RemoteTagDeleteDialog, TagRow, TagRowMenuContent } from "./tag-row";
 
 export function TagSection({
   path,
@@ -21,9 +24,46 @@ export function TagSection({
 }) {
   const { t } = useTranslation();
   const isEmpty = tags.length === 0;
+  const tagNames = useMemo(() => new Set(tags.map((tag) => tag.name)), [tags]);
+  const menuTriggerRef = useRef<HTMLSpanElement>(null);
+  const [menuTagName, setMenuTagName] = useState<string | null>(null);
+  const [remoteDeleteTag, setRemoteDeleteTag] = useState<string | null>(null);
+
+  const openTagMenu = useCallback((name: string, clientX: number, clientY: number) => {
+    flushSync(() => setMenuTagName(name));
+    menuTriggerRef.current?.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+      }),
+    );
+  }, []);
+
+  const tagKey = useCallback((tag: TagRef) => tag.name, []);
+  const renderTag = useCallback(
+    (tag: TagRef) => (
+      <TagRow key={tag.name} path={path} tag={tag} laneColor={laneColor(tag.name)} />
+    ),
+    [path],
+  );
+
+  const liveMenuTag = menuTagName && tagNames.has(menuTagName) ? menuTagName : null;
 
   return (
-    <section className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden">
+    <section
+      className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden"
+      onContextMenu={(event) => {
+        if (!path || event.defaultPrevented) return;
+        const row = (event.target as Element | null)?.closest<HTMLElement>("[data-tag-name]");
+        const name = row?.dataset.tagName;
+        if (!name || !tagNames.has(name)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openTagMenu(name, event.clientX, event.clientY);
+      }}
+    >
       {!hideHeader && (
         <header
           className={cn(
@@ -49,11 +89,45 @@ export function TagSection({
           {emptyLabel ?? t("tag.defaultEmpty")}
         </p>
       ) : (
-        <ChunkedList className="mb-0.5 min-w-0" rowsClassName="space-y-px" gap="1px" rowRem={1.625}>
-          {tags.map((tag) => (
-            <TagRow key={tag.name} path={path} tag={tag} laneColor={laneColor(tag.name)} />
-          ))}
-        </ChunkedList>
+        <ChunkedList
+          className="mb-0.5 min-w-0"
+          rowsClassName="space-y-px"
+          gap="1px"
+          rowRem={1.625}
+          items={tags}
+          getKey={tagKey}
+          renderItem={renderTag}
+        />
+      )}
+
+      {path && (
+        <>
+          <ContextMenu
+            key={`${path}\n${menuTagName && !liveMenuTag ? "stale" : "ok"}`}
+            onOpenChange={(open) => {
+              if (!open) setMenuTagName(null);
+            }}
+          >
+            <ContextMenuTrigger asChild>
+              <span ref={menuTriggerRef} hidden aria-hidden="true" />
+            </ContextMenuTrigger>
+            {liveMenuTag && (
+              <TagRowMenuContent
+                path={path}
+                tagName={liveMenuTag}
+                onRemoteDelete={setRemoteDeleteTag}
+              />
+            )}
+          </ContextMenu>
+          {remoteDeleteTag && (
+            <RemoteTagDeleteDialog
+              open
+              onClose={() => setRemoteDeleteTag(null)}
+              path={path}
+              tagName={remoteDeleteTag}
+            />
+          )}
+        </>
       )}
     </section>
   );

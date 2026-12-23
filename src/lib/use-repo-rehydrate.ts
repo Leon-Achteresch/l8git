@@ -4,14 +4,23 @@ import { isPreviewRepo } from "@/lib/preview-repo";
 import { isTauri } from "@tauri-apps/api/core";
 
 let preparedPath: string | null = null;
+let pollPreparedPath: string | null = null;
 
 /** Start native reads alongside the first React render, not in its passive effects. */
 export function prepareStartupRepository() {
   const { activePath, setActive, reloadLocalStatus } = useRepoStore.getState();
   if (!activePath || preparedPath === activePath) return;
   preparedPath = activePath;
+  pollPreparedPath = activePath;
   setActive(activePath);
   void reloadLocalStatus(activePath);
+}
+
+/** True once if `prepareStartupRepository` already kicked off initial reads for `path`. */
+export function consumeStartupPollPrepared(path: string): boolean {
+  if (pollPreparedPath !== path) return false;
+  pollPreparedPath = null;
+  return true;
 }
 
 export function useRepoRehydrate() {

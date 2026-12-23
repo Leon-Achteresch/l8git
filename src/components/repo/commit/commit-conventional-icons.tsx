@@ -15,23 +15,27 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { parseConventionalCommit } from "@/lib/conventional-commit";
 import { cn } from "@/lib/utils";
 
-const TYPE_ICONS: Record<string, LucideIcon> = {
-  feat: Sparkles,
-  fix: Bug,
-  docs: BookOpen,
-  style: Paintbrush,
-  refactor: RefreshCw,
-  perf: Gauge,
-  test: FlaskConical,
-  build: Package,
-  ci: GitBranch,
-  chore: ClipboardList,
-  revert: Undo2,
+const typeIcon = (Icon: LucideIcon) => <Icon className="size-3" strokeWidth={2} />;
+
+const TYPE_ICONS: Record<string, ReactNode> = {
+  feat: typeIcon(Sparkles),
+  fix: typeIcon(Bug),
+  docs: typeIcon(BookOpen),
+  style: typeIcon(Paintbrush),
+  refactor: typeIcon(RefreshCw),
+  perf: typeIcon(Gauge),
+  test: typeIcon(FlaskConical),
+  build: typeIcon(Package),
+  ci: typeIcon(GitBranch),
+  chore: typeIcon(ClipboardList),
+  revert: typeIcon(Undo2),
 };
+
+const PLAIN_ICON = <GitCommit className="size-3 text-muted-foreground/70" strokeWidth={2} />;
 
 const TYPE_LABELS: Record<string, string> = {
   feat: "Feature",
@@ -82,7 +86,7 @@ function CommitConventionalIconsInner({
           CELL_DEFAULT,
         )}
       >
-        <GitCommit className="size-3 text-muted-foreground/70" strokeWidth={2} />
+        {PLAIN_ICON}
       </span>
     );
   }
@@ -91,10 +95,10 @@ function CommitConventionalIconsInner({
     subject,
     body,
   );
-  const TypeIcon = typeKey && isRecognizedType ? TYPE_ICONS[typeKey] : null;
+  const icon = typeKey && isRecognizedType ? TYPE_ICONS[typeKey] : null;
 
   const inner =
-    breaking || TypeIcon ? (
+    breaking || icon ? (
       <span className="inline-flex shrink-0 items-center gap-0.5">
         {breaking && (
           <span
@@ -107,17 +111,17 @@ function CommitConventionalIconsInner({
             <OctagonAlert className="size-3" strokeWidth={2.25} />
           </span>
         )}
-        {TypeIcon && typeKey && (
+        {icon && typeKey && (
           <span
             className={cn("inline-flex rounded-sm p-0.5")}
             title={TYPE_LABELS[typeKey] ?? typeKey}
           >
-            <TypeIcon className="size-3" strokeWidth={2} />
+            {icon}
           </span>
         )}
       </span>
     ) : (
-      <GitCommit className="size-3 text-muted-foreground/70" strokeWidth={2} />
+      PLAIN_ICON
     );
 
   return (

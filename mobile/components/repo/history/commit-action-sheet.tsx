@@ -21,7 +21,7 @@ import { shortHash } from '~/components/shared/format';
 export type CommitTarget = {
   hash: string;
   subject: string;
-  parents?: readonly string[];
+  merge: boolean;
 };
 
 type Step = 'menu' | 'checkout' | 'cherry-pick' | 'revert' | 'reset' | 'tag';
@@ -74,7 +74,7 @@ export function CommitActionSheet({
     }
   }, [commit]);
 
-  const isMerge = (commit?.parents?.length ?? 0) > 1;
+  const isMerge = commit?.merge ?? false;
   const label = commit ? shortHash(commit.hash) : '';
 
   const checkout = useRepoMutation<{ hash: string }, unknown>(scope, (invoke, vars) =>

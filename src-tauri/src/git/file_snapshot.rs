@@ -1,6 +1,9 @@
+use super::commit_scan::stream_git;
+use super::staging::{next_field, scans_whole_index, selected_by};
 use super::{run_git, WorktreePathGuard};
 use crate::cmd::git_command;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,11 +17,31 @@ fn changed(file: &str) -> String {
     format!("__FILE_CHANGED__|{file}")
 }
 
-fn source_entry(repo: &PathBuf, file: &str) -> Result<String, String> {
-    match run_git(
-        repo,
-        &["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", file],
-    ) {
+const PATH_BYTES_PER_COMMAND: usize = 12 * 1024;
+pub(super) const EMPTY_BLOBS: [&str; 2] = [
+    "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+];
+
+fn index_entries(repo: &PathBuf, files: &[&str]) -> Result<String, String> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "ls-files",
+        "-v",
+        "--stage",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+    ];
+    args.extend_from_slice(files);
+    run_git(repo, &args)
+}
+
+fn source_entries(repo: &PathBuf, files: &[&str]) -> Result<String, String> {
+    let mut args = vec!["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"];
+    args.extend_from_slice(files);
+    match run_git(repo, &args) {
         Ok(entry) => Ok(entry),
         Err(error) => {
             // An unborn branch has no HEAD tree. An unreadable existing tree
@@ -145,32 +168,247 @@ fn worktree_entry(
 /// restore sources and the complete selected worktree target, including link
 /// targets and exact paths. Callers hold the repository mutation mutex.
 pub(crate) fn fingerprint(repo: &PathBuf, file: &str) -> Result<String, String> {
-    let guard = WorktreePathGuard::new(repo)?;
+    guarded_fingerprint(&WorktreePathGuard::new(repo)?, repo, file)
+}
+
+pub(crate) fn guarded_fingerprint(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<String, String> {
+    guarded_snapshot(guard, repo, file).map(|(token, _)| token)
+}
+
+pub(crate) fn guarded_snapshot(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<(String, bool), String> {
+    let snapshot = file_snapshot(guard, repo, file)?;
+    let tracked = snapshot.index.split_terminator('\0').any(|record| !record.starts_with("? "));
+    Ok((snapshot.token, tracked))
+}
+
+pub(super) struct FileSnapshot {
+    pub(super) token: String,
+    pub(super) index: String,
+    source: String,
+}
+
+impl FileSnapshot {
+    pub(super) fn index_matches_head(&self) -> bool {
+        let indexed = self.index.strip_suffix('\0').and_then(|record| {
+            let (entry, path) = record.split_once('\t')?;
+            let [_, mode, oid, "0"] = entry.split(' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            Some((mode, oid, path))
+        });
+        let committed = self.source.strip_suffix('\0').and_then(|record| {
+            let (entry, path) = record.split_once('\t')?;
+            let [mode, "blob", oid] = entry.split(' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            Some((mode, oid, path))
+        });
+        indexed.is_some_and(|(_, oid, _)| !EMPTY_BLOBS.contains(&oid)) && indexed == committed
+    }
+}
+
+pub(super) fn file_snapshot(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<FileSnapshot, String> {
     let path = guard.path(file)?;
+    let (index, source) = git_entries(repo, &[file])?;
+    let token = file_token(guard, &path, file, &index, &source)?;
+    Ok(FileSnapshot { token, index, source })
+}
+
+fn git_entries(repo: &PathBuf, files: &[&str]) -> Result<(String, String), String> {
+    // Including nonignored untracked paths detects changes to ignore rules
+    // that would change the set of files removed by Git clean.
+    let (index, source) = std::thread::scope(|scope| {
+        let source = scope.spawn(|| source_entries(repo, files));
+        (index_entries(repo, files), source.join())
+    });
+    Ok((
+        index?,
+        source.map_err(|_| "source entry thread panicked")??,
+    ))
+}
+
+fn file_token(
+    guard: &WorktreePathGuard,
+    path: &Path,
+    file: &str,
+    index: &str,
+    source: &str,
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     frame(&mut hash, b"l8git-file-snapshot-v1");
     frame(&mut hash, file.as_bytes());
-    // Including nonignored untracked paths detects changes to ignore rules
-    // that would change the set of files removed by Git clean.
-    let index = run_git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "ls-files",
-            "-v",
-            "--stage",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            file,
-        ],
-    )?;
     frame(&mut hash, index.as_bytes());
-    frame(&mut hash, source_entry(repo, file)?.as_bytes());
+    frame(&mut hash, source.as_bytes());
     let root = path.parent().ok_or_else(|| changed(file))?;
-    worktree_entry(&mut hash, &guard, root, &path, file)?;
+    worktree_entry(&mut hash, guard, root, path, file)?;
     Ok(format!("sha256-v1:{}", crate::hex(&hash.finalize())))
+}
+
+pub(super) fn is_plain(file: &str) -> bool {
+    file.is_ascii()
+        && !file.contains(['\0', '\\'])
+        && file
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".."))
+}
+
+fn batchable(files: &[String]) -> Vec<&str> {
+    let plain = files
+        .iter()
+        .map(String::as_str)
+        .filter(|file| is_plain(file))
+        .collect::<BTreeSet<_>>();
+    let parents = plain
+        .iter()
+        .flat_map(|file| file.match_indices('/').map(|(at, _)| &file[..at]))
+        .collect::<HashSet<_>>();
+    plain
+        .iter()
+        .copied()
+        .filter(|file| !parents.contains(file))
+        .collect()
+}
+
+pub(super) fn path_batches<'a, 'b>(files: &'b [&'a str]) -> Vec<&'b [&'a str]> {
+    let mut batches = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (at, file) in files.iter().enumerate() {
+        if at > start && bytes + file.len() >= PATH_BYTES_PER_COMMAND {
+            batches.push(&files[start..at]);
+            (start, bytes) = (at, 0);
+        }
+        bytes += file.len() + 1;
+    }
+    if start < files.len() {
+        batches.push(&files[start..]);
+    }
+    batches
+}
+
+fn assign_records<'a>(
+    raw: &str,
+    owners: &mut HashMap<&'a str, (String, String)>,
+    field: fn(&mut (String, String)) -> &mut String,
+) {
+    for record in raw.split_inclusive('\0') {
+        let name = record.trim_end_matches('\0');
+        let path = name
+            .strip_prefix("? ")
+            .or_else(|| name.split_once('\t').map(|(_, path)| path))
+            .unwrap_or("");
+        let mut candidate = path.trim_end_matches('/');
+        loop {
+            if let Some(entry) = owners.get_mut(candidate) {
+                field(entry).push_str(record);
+                break;
+            }
+            let Some((parent, _)) = candidate.rsplit_once('/') else {
+                break;
+            };
+            candidate = parent;
+        }
+    }
+}
+
+type GitEntries<'a> = HashMap<&'a str, (String, String)>;
+
+pub(super) struct FileTokens<'a> {
+    entries: GitEntries<'a>,
+}
+
+fn scan_records<'a>(
+    repo: &PathBuf,
+    args: &[&str],
+    owner: impl Fn(&str) -> Option<&'a str>,
+) -> Result<Vec<(&'a str, String)>, String> {
+    stream_git(repo, args, |mut input| {
+        let (mut field, mut records) = (Vec::new(), Vec::new());
+        while let Some(record) = next_field(&mut input, &mut field)? {
+            let record = String::from_utf8_lossy(record);
+            let path = record
+                .strip_prefix("? ")
+                .or_else(|| record.split_once('\t').map(|(_, path)| path))
+                .unwrap_or("");
+            if let Some(file) = owner(path.trim_end_matches('/')) {
+                records.push((file, format!("{record}\0")));
+            }
+        }
+        Ok(records)
+    })
+}
+
+fn scan_entries<'a>(repo: &PathBuf, files: &[&'a str]) -> Result<GitEntries<'a>, String> {
+    let selected = files.iter().copied().collect::<HashSet<_>>();
+    let index_args = ["ls-files", "-v", "--stage", "--others", "--exclude-standard", "-z"];
+    let (index, source) = std::thread::scope(|scope| {
+        let source = scope.spawn(|| {
+            scan_records(repo, &["ls-tree", "-r", "-t", "-z", "HEAD"], |path| selected.get(path).copied())
+                .or_else(|error| source_entries(repo, &[])?.is_empty().then(Vec::new).ok_or(error))
+        });
+        let index = scan_records(repo, &index_args, |path| selected_by(&selected, path));
+        (index, source.join())
+    });
+    let mut entries: GitEntries = files.iter().map(|file| (*file, Default::default())).collect();
+    for (file, record) in index? {
+        entries.entry(file).or_default().0.push_str(&record);
+    }
+    for (file, record) in source.map_err(|_| "source entry thread panicked")?? {
+        entries.entry(file).or_default().1.push_str(&record);
+    }
+    Ok(entries)
+}
+
+impl<'a> FileTokens<'a> {
+    pub(super) fn read(repo: &PathBuf, files: &'a [String]) -> Self {
+        let files = batchable(files);
+        if scans_whole_index(repo, files.len()) {
+            if let Ok(entries) = scan_entries(repo, &files) {
+                return Self { entries };
+            }
+        }
+        let mut entries = HashMap::new();
+        for batch in path_batches(&files) {
+            if let Ok((index, source)) = git_entries(repo, batch) {
+                entries.extend(batch.iter().map(|file| (*file, Default::default())));
+                assign_records(&index, &mut entries, |entry| &mut entry.0);
+                assign_records(&source, &mut entries, |entry| &mut entry.1);
+            }
+        }
+        Self { entries }
+    }
+
+    pub(super) fn token(
+        &self,
+        guard: &WorktreePathGuard,
+        repo: &PathBuf,
+        file: &str,
+    ) -> Result<String, String> {
+        match self.entries.get(file) {
+            Some((index, source)) => file_token(guard, &guard.path(file)?, file, index, source),
+            None => guarded_fingerprint(guard, repo, file),
+        }
+    }
+}
+
+pub(crate) fn fingerprints<'a>(
+    repo: &'a PathBuf,
+    files: &'a [String],
+) -> Result<impl Iterator<Item = Result<String, String>> + 'a, String> {
+    let guard = WorktreePathGuard::new(repo)?;
+    let tokens = FileTokens::read(repo, files);
+    Ok(files.iter().map(move |file| tokens.token(&guard, repo, file)))
 }
 
 /// Preserve the reviewed raw worktree across a sequence of commits. Unlike a
@@ -250,8 +488,12 @@ pub(crate) fn review_content_fingerprint(
     files: &[String],
 ) -> Result<String, String> {
     let guard = WorktreePathGuard::new(repo)?;
-    let head = super::file_reads::commit_revision(repo, "HEAD")?;
-    let base = super::file_reads::commit_revision(repo, merge_base)?;
+    let (head, base) = std::thread::scope(|scope| {
+        let base = scope.spawn(|| super::file_reads::commit_revision(repo, merge_base));
+        (super::file_reads::commit_revision(repo, "HEAD"), base.join())
+    });
+    let head = head?;
+    let base = base.map_err(|_| "review base thread panicked")??;
     let mut files = files.iter().map(String::as_str).collect::<Vec<_>>();
     files.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     files.dedup();
@@ -353,6 +595,86 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn batched_tokens_match_single_file_tokens() {
+        let repo = TestRepo::new();
+        let guard = WorktreePathGuard::new(&repo.0).unwrap();
+        for dir in ["dir/sub", "gone", "fresh/deep", "ignored", "nested"] {
+            fs::create_dir_all(repo.0.join(dir)).unwrap();
+        }
+        for file in ["dir/a.txt", "dir/sub/b.txt", "dir-a.txt", "gone/c.txt", "wild[1].txt", "kept.txt", "moved.txt"] {
+            fs::write(repo.0.join(file), file).unwrap();
+        }
+        fs::write(repo.0.join(".gitignore"), "ignored/\n*.log\n").unwrap();
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-qm", "files"]);
+        fs::write(repo.0.join("dir/a.txt"), "changed").unwrap();
+        repo.git(&["add", "dir/a.txt"]);
+        fs::write(repo.0.join("dir/a.txt"), "changed again").unwrap();
+        fs::remove_dir_all(repo.0.join("gone")).unwrap();
+        repo.git(&["rm", "--cached", "-q", "moved.txt"]);
+        repo.git(&["update-index", "--assume-unchanged", "kept.txt"]);
+        for file in ["fresh/new.txt", "fresh/deep/x.txt", "fresh/y.log", "ignored/z.txt", "wild1.txt", "ä.txt", "tab\tname", "new.txt"] {
+            #[cfg(windows)]
+            if file.contains('\t') {
+                continue;
+            }
+            fs::write(repo.0.join(file), file).unwrap();
+        }
+        repo.git(&["init", "-q", "nested"]);
+        fs::write(repo.0.join("nested/inner.txt"), "inner").unwrap();
+        let mut files = [
+            "dir/a.txt", "dir/sub/b.txt", "dir/sub", "dir", "dir-a.txt", "gone/c.txt", "wild[1].txt",
+            "wild1.txt", "kept.txt", "moved.txt", "fresh", "fresh/", "fresh/new.txt", "ignored",
+            "ignored/z.txt", "nested", "nested/inner.txt", "./new.txt", "new.txt", "missing.txt", "ä.txt",
+            "tab\tname",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        if cfg!(windows) {
+            files.pop();
+        }
+        for subset in [&files[..], &files[..2], &files[4..10], &files[10..12], &files[13..14], &files[15..16]] {
+            let tokens = FileTokens::read(&repo.0, subset);
+            for file in subset {
+                assert_eq!(
+                    tokens.token(&guard, &repo.0, file),
+                    guarded_fingerprint(&guard, &repo.0, file),
+                    "{file}"
+                );
+            }
+        }
+        let expected_batched = batchable(&files).len();
+        assert!(expected_batched >= 13);
+        assert_eq!(FileTokens::read(&repo.0, &files).entries.len(), expected_batched);
+        for unborn in [false, true] {
+            if unborn {
+                repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+            }
+            for subset in [&files[..], &files[2..4], &files[4..10], &files[10..11], &files[15..16], &files[16..17]] {
+                let tokens = FileTokens { entries: scan_entries(&repo.0, &batchable(subset)).unwrap() };
+                for file in subset {
+                    assert_eq!(
+                        tokens.token(&guard, &repo.0, file),
+                        guarded_fingerprint(&guard, &repo.0, file),
+                        "{file} {unborn}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn path_batches_cover_every_path_once_within_the_command_limit() {
+        let names = (0..3000).map(|n| format!("directory/file-{n}.txt")).collect::<Vec<_>>();
+        let files = names.iter().map(String::as_str).collect::<Vec<_>>();
+        let batches = path_batches(&files);
+        assert!(batches.len() > 1);
+        assert!(batches.iter().all(|batch| batch.iter().map(|file| file.len() + 1).sum::<usize>() <= PATH_BYTES_PER_COMMAND));
+        assert_eq!(batches.concat(), files);
+        assert!(path_batches(&[]).is_empty());
     }
 
     #[test]

@@ -1,9 +1,11 @@
 import { formatBackendError } from '@/lib/backend-error';
 import { openExternal } from "@/components/hub/hub-bits";
+import { downloadGithubFile } from "@/lib/github-expansion/api";
 import type { CiRun } from "@/lib/github-expansion/ci";
 import { safeExternalUrl } from "@/lib/github-ci-ui/ci-model";
-import { base64Bytes } from "@/lib/github-ci-ui/logs";
+import { base64Bytes, decodeLogText } from "@/lib/github-ci-ui/logs";
 import { errorKind } from "@/lib/github-ci-ui/reads";
+import type { GithubTarget } from "@/lib/github-ui/target";
 import { cn } from "@/lib/utils";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -77,11 +79,31 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+function askSavePath(fileName: string): Promise<string | null> {
+  const ext = /\.([\w]+)$/.exec(fileName)?.[1];
+  return save({ defaultPath: fileName, filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : undefined });
+}
+
+export async function saveGithubFile({ account, fullName }: GithubTarget, kind: "run_logs" | "artifact", id: number, fileName: string): Promise<number | null> {
+  if (isTauri()) {
+    const path = await askSavePath(fileName);
+    if (!path) return null;
+    return invoke<number>("hub_download_save", { host: account.host, login: account.login, fullName, kind, id, path });
+  }
+  const file = await downloadGithubFile(account, fullName, kind, id);
+  return (await saveBytes(file.file_name || fileName, file.base64, file.content_type)) ? file.size : null;
+}
+
+export async function loadJobLog({ account, fullName }: Pick<GithubTarget, "account" | "fullName">, id: number): Promise<string> {
+  if (!isTauri()) return decodeLogText(await downloadGithubFile(account, fullName, "job_logs", id));
+  const bytes = await invoke<ArrayBuffer>("hub_job_log", { host: account.host, login: account.login, fullName, id });
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
 /** User-chosen save of downloaded bytes (ZIP or text). Returns false when the dialog is cancelled. */
 export async function saveBytes(fileName: string, base64: string, contentType: string): Promise<boolean> {
   if (isTauri()) {
-    const ext = /\.([\w]+)$/.exec(fileName)?.[1];
-    const path = await save({ defaultPath: fileName, filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : undefined });
+    const path = await askSavePath(fileName);
     if (!path) return false;
     await invoke("save_user_export_bytes", { path, base64 });
     return true;

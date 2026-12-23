@@ -11,7 +11,7 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { SubmoduleDetail } from "./submodule-detail";
@@ -66,6 +66,10 @@ export function SubmoduleList({
   const [selected, setSelected] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
+  const toggle = useCallback(
+    (entryPath: string) => setSelected((p) => (p === entryPath ? null : entryPath)),
+    [],
+  );
 
   const selectedEntry = submodules.find((m) => m.path === selected) ?? null;
 
@@ -279,9 +283,7 @@ export function SubmoduleList({
                     path={path}
                     entry={m}
                     selected={selected === m.path}
-                    onSelect={() =>
-                      setSelected((p) => (p === m.path ? null : m.path))
-                    }
+                    onSelect={toggle}
                   />
                   </StaggerItem>
                 ))}

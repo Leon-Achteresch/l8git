@@ -1,3 +1,5 @@
+import { stableRow } from '~/lib/stable-row';
+
 export type StatusEntry = {
   path: string;
   index_status: string;
@@ -24,6 +26,42 @@ export type RepoFullStatus = {
   has_upstream: boolean;
 };
 
+export type StatusRow = [
+  path: string,
+  codes: string,
+  additionsStaged: number,
+  deletionsStaged: number,
+  additionsUnstaged: number,
+  deletionsUnstaged: number,
+  flags: number,
+];
+
+export type CompactStatus = Omit<RepoFullStatus, 'entries'> & { rows: StatusRow[] };
+
+export function expandStatus(reply: RepoFullStatus | CompactStatus): RepoFullStatus {
+  if (!('rows' in reply)) {
+    return reply;
+  }
+  const { rows, ...status } = reply;
+  return {
+    ...status,
+    entries: rows.map(([path, codes, addStaged, delStaged, addUnstaged, delUnstaged, flags]) => ({
+      path,
+      index_status: codes[0],
+      worktree_status: codes[1],
+      staged: (flags & 1) !== 0,
+      unstaged: (flags & 2) !== 0,
+      untracked: (flags & 4) !== 0,
+      binary: (flags & 8) !== 0,
+      embedded_repo: (flags & 16) !== 0,
+      additions_staged: addStaged,
+      deletions_staged: delStaged,
+      additions_unstaged: addUnstaged,
+      deletions_unstaged: delUnstaged,
+    })),
+  };
+}
+
 export type RepoOverview = {
   path: string;
   name: string;
@@ -35,6 +73,8 @@ export type RepoOverview = {
   commits_last_30d: number[];
   error: string | null;
 };
+
+export type RepoHead = Pick<RepoOverview, 'path' | 'name' | 'branch' | 'ahead' | 'behind'>;
 
 export type FileDiffResponse = {
   staged: string | null;
@@ -102,9 +142,16 @@ function code(value: string, fallback: string): string {
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
+const itemCache: Record<ChangeSector, WeakMap<StatusEntry, ChangeItem>> = {
+  conflict: new WeakMap(),
+  staged: new WeakMap(),
+  unstaged: new WeakMap(),
+  untracked: new WeakMap(),
+};
+
 function itemFor(entry: StatusEntry, sector: ChangeSector): ChangeItem {
   const staged = sector === 'staged';
-  return {
+  return stableRow(itemCache[sector], entry, {
     key: `${sector}:${entry.path}`,
     path: entry.path,
     sector,
@@ -119,7 +166,7 @@ function itemFor(entry: StatusEntry, sector: ChangeSector): ChangeItem {
     additions: staged ? entry.additions_staged : entry.additions_unstaged,
     deletions: staged ? entry.deletions_staged : entry.deletions_unstaged,
     entry,
-  };
+  });
 }
 
 export function buildSections(entries: readonly StatusEntry[] | undefined): ChangeSections {

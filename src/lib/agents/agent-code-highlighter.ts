@@ -2,19 +2,11 @@
 //
 // One worker for the whole surface, created on the first request and stopped
 // after two idle minutes. Where workers are unavailable — a test runner, a
-// stripped-down webview — the same tokenization runs inline so highlighting
-// degrades in speed rather than disappearing.
-
-import type { Highlighter } from "shiki";
+// stripped-down webview — the code is returned as plain, unstyled tokens.
 
 import type {
   AgentCodeLanguage,
   AgentCodeTokenLines,
-} from "@/lib/agents/agent-code-types";
-import {
-  AGENT_CODE_DARK_THEME,
-  AGENT_CODE_LANGS,
-  AGENT_CODE_LIGHT_THEME,
 } from "@/lib/agents/agent-code-types";
 import type {
   AgentCodeWorkerRequest,
@@ -26,7 +18,7 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
-const WORKER_IDLE_MS = 120_000;
+export const AGENT_CODE_WORKER_IDLE_MS = 30_000;
 
 let worker: Worker | null = null;
 let workerUnavailable = false;
@@ -41,7 +33,7 @@ function stopWorkerWhenIdle(): void {
     if (pending.size > 0) return;
     worker?.terminate();
     worker = null;
-  }, WORKER_IDLE_MS);
+  }, AGENT_CODE_WORKER_IDLE_MS);
 }
 
 function getWorker(): Worker | null {
@@ -85,46 +77,8 @@ function getWorker(): Worker | null {
   return worker;
 }
 
-let inlineHighlighter: Promise<Highlighter> | null = null;
-
-function getInlineHighlighter(): Promise<Highlighter> {
-  if (!inlineHighlighter) {
-    inlineHighlighter = import("shiki").then(({ createHighlighter }) =>
-      createHighlighter({
-        themes: [AGENT_CODE_LIGHT_THEME, AGENT_CODE_DARK_THEME],
-        langs: [...AGENT_CODE_LANGS],
-      }),
-    );
-  }
-  return inlineHighlighter;
-}
-
-async function tokenizeInline(
-  code: string,
-  language: AgentCodeLanguage,
-): Promise<AgentCodeTokenLines> {
-  const highlighter = await getInlineHighlighter();
-  if (!highlighter.getLoadedLanguages().includes(language)) {
-    try {
-      await highlighter.loadLanguage(language as never);
-    } catch {
-      // Unknown grammar: fall through and render the code unstyled.
-    }
-  }
-  const lang = (highlighter.getLoadedLanguages().includes(language) ? language : "text") as never;
-  return highlighter
-    .codeToTokensWithThemes(code, {
-      lang,
-      themes: { light: AGENT_CODE_LIGHT_THEME, dark: AGENT_CODE_DARK_THEME },
-    })
-    .map((line) =>
-      line.map((token) => ({
-        content: token.content,
-        offset: token.offset,
-        light: token.variants.light?.color,
-        dark: token.variants.dark?.color,
-      })),
-    );
+function plainTokens(code: string): AgentCodeTokenLines {
+  return code.split("\n").map((line) => (line ? [{ content: line, offset: 0 }] : []));
 }
 
 export function tokenizeAgentCode(
@@ -132,12 +86,16 @@ export function tokenizeAgentCode(
   language: AgentCodeLanguage,
 ): Promise<AgentCodeTokenLines> {
   const instance = getWorker();
-  if (!instance) return tokenizeInline(code, language);
+  if (!instance) return Promise.resolve(plainTokens(code));
 
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
   const id = nextRequestId++;
   const request: AgentCodeWorkerRequest = { id, code, language };
   return new Promise<AgentCodeTokenLines>((resolve, reject) => {
     pending.set(id, { resolve, reject });
     instance.postMessage(request);
-  }).catch(() => tokenizeInline(code, language));
+  });
 }

@@ -1,4 +1,4 @@
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQueryClient, type QueryFunctionContext } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { getClient, useOnlineHostIds } from '~/lib/connections';
@@ -7,19 +7,16 @@ import {
   viewerLoginForHost,
 } from '~/lib/inbox-identity';
 import {
-  buildInboxSections,
-  emptyInboxSections,
   inboxBadgeCount,
-  normalizeHost,
-  type InboxProviderCapabilities,
-  type InboxPullRequest,
+  inboxSectionsForRepo,
+  loadRepoInbox,
+  mergeInboxSections,
   type InboxRepoError,
-  type InboxRepoInput,
   type InboxSections,
-  type InboxWorkflowRun,
+  type RepoInbox,
 } from '~/lib/inbox';
 import { hostQueryKey } from '~/lib/query';
-import { usePendingApprovals } from '~/lib/agents/approvals';
+import { usePendingApprovalCount, usePendingApprovals } from '~/lib/agents/approvals';
 import type { NativeAgentProvider } from '~/lib/agents/stores';
 import { useRepoRegistry, useRepoRegistryHydration } from '~/lib/repo/registry';
 
@@ -40,79 +37,12 @@ export type InboxAgentItem = {
   updatedAt: string;
 };
 
-type InboxRepoBase = Omit<InboxRepoInput, 'viewerLogin'>;
-
-type RepoInboxPayload = {
-  input: InboxRepoBase | null;
-  providerHost: string | null;
-  error: InboxRepoError | null;
-};
-
-async function loadRepoInbox(
-  hostId: string,
-  path: string,
-  repoName: string
-): Promise<RepoInboxPayload> {
-  const client = getClient(hostId);
-  if (!client) {
-    throw new Error('host is offline');
-  }
-
-  let caps: InboxProviderCapabilities;
-  try {
-    caps = await client.request<InboxProviderCapabilities>('pr_provider_capabilities', { path });
-  } catch {
-    return { input: null, providerHost: null, error: null };
-  }
-
-  const providerHost = normalizeHost(caps.host) || null;
-
-  let prs: InboxPullRequest[] = [];
-  let error: InboxRepoError | null = null;
-  try {
-    prs = await client.request<InboxPullRequest[]>('pr_list', { path });
-  } catch (cause) {
-    error = {
-      hostId,
-      path,
-      repoName,
-      message: cause instanceof Error ? cause.message : String(cause),
-    };
-  }
-
-  let defaultBranch: string | null = null;
-  try {
-    defaultBranch = await client.request<string | null>('pr_default_branch', { path });
-  } catch {
-    defaultBranch = null;
-  }
-
-  let runs: InboxWorkflowRun[] = [];
-  if (caps.can_workflows) {
-    try {
-      runs = await client.request<InboxWorkflowRun[]>('list_workflow_runs', { path });
-    } catch {
-      runs = [];
-    }
-  }
-
-  if (error && prs.length === 0 && runs.length === 0) {
-    return { input: null, providerHost, error };
-  }
-
-  return {
-    input: { hostId, path, repoName, prs, runs, defaultBranch },
-    providerHost,
-    error,
-  };
-}
-
 export type InboxState = {
   sections: InboxSections;
   agents: InboxAgentItem[];
   errors: InboxRepoError[];
   loading: boolean;
-  fetching: boolean;
+  retrying: boolean;
   failed: boolean;
   repoCount: number;
   hostCount: number;
@@ -170,6 +100,24 @@ export function useInboxRepos(): InboxRepoTarget[] {
   );
 }
 
+const inboxQuery = (repo: InboxRepoTarget) => ({
+  queryKey: hostQueryKey(repo.hostId, repo.path, INBOX_DOMAIN),
+  queryFn: ({ client, queryKey }: QueryFunctionContext) => {
+    const host = getClient(repo.hostId);
+    if (!host) {
+      throw new Error('host is offline');
+    }
+    return loadRepoInbox(
+      (cmd, args) => host.request(cmd, args),
+      repo,
+      client.getQueryData<RepoInbox>(queryKey)
+    );
+  },
+  staleTime: INBOX_STALE_MS,
+  refetchInterval: INBOX_REFETCH_MS,
+  retry: 1,
+});
+
 export function useInbox(): InboxState & { refresh: () => Promise<void> } {
   const logins = useViewerIdentityHydration();
   const repos = useInboxRepos();
@@ -177,15 +125,9 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
   const queryClient = useQueryClient();
 
   const queried = useQueries({
-    queries: repos.map((repo) => ({
-      queryKey: hostQueryKey(repo.hostId, repo.path, INBOX_DOMAIN),
-      queryFn: () => loadRepoInbox(repo.hostId, repo.path, repo.name),
-      staleTime: INBOX_STALE_MS,
-      refetchInterval: INBOX_REFETCH_MS,
-      retry: 1,
-    })),
+    queries: repos.map(inboxQuery),
     combine: (results) => {
-      const inputs: InboxRepoInput[] = [];
+      const repoSections: InboxSections[] = [];
       const errors: InboxRepoError[] = [];
       const providerHosts = new Set<string>();
       const unidentifiedHosts = new Set<string>();
@@ -201,7 +143,7 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
           if (!viewerLogin && providerHost) {
             unidentifiedHosts.add(providerHost);
           }
-          inputs.push({ ...result.data.input, viewerLogin });
+          repoSections.push(inboxSectionsForRepo(result.data.input, viewerLogin));
         }
         if (result.data?.error) {
           errors.push(result.data.error);
@@ -218,13 +160,11 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
         }
       });
 
-      const sections = inputs.length > 0 ? buildInboxSections(inputs) : emptyInboxSections();
-
       return {
-        sections,
+        sections: mergeInboxSections(repoSections),
         errors,
         loading: results.some((result) => result.isPending),
-        fetching: results.some((result) => result.isFetching),
+        retrying: errors.length > 0 && results.some((result) => result.isFetching),
         failed,
         repoCount: repos.length,
         hostCount: new Set(repos.map((repo) => repo.hostId)).size,
@@ -252,5 +192,24 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
 }
 
 export function useInboxBadgeCount(): number {
-  return useInbox().badgeCount;
+  const logins = useViewerIdentityHydration();
+  const repos = useInboxRepos();
+  const approvals = usePendingApprovalCount();
+
+  const inboxCount = useQueries({
+    queries: repos.map(inboxQuery),
+    combine: (results) =>
+      results.reduce(
+        (total, { data }) =>
+          data?.input
+            ? total +
+              inboxBadgeCount(
+                inboxSectionsForRepo(data.input, viewerLoginForHost(logins, data.providerHost))
+              )
+            : total,
+        0
+      ),
+  });
+
+  return inboxCount + approvals;
 }

@@ -247,6 +247,26 @@ async fn cherry_pick_replays_a_commit_onto_the_current_branch() {
 }
 
 #[tokio::test]
+async fn cherry_pick_keeps_the_given_order_and_reports_an_unknown_commit() {
+    let repo = TestRepo::new("cherry-pick-many");
+    repo.commit("base.txt", "base\n", "c1");
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    let picks = ["one", "two", "three"].map(|name| repo.commit(name, "x\n", name));
+    repo.git(&["checkout", "-q", "main"]);
+
+    let missing = "0123456789".repeat(4);
+    let unknown = |commits: Vec<String>| git::git_cherry_pick(repo.s(), commits, None);
+    let single = unknown(vec![missing.clone()]).await.unwrap_err();
+    assert_eq!(unknown(vec![picks[0].clone(), missing]).await.unwrap_err(), single);
+    assert_eq!(repo.subjects(), vec!["c1"]);
+
+    git::git_cherry_pick(repo.s(), vec![picks[2].clone(), picks[0].clone(), picks[1].clone()], None)
+        .await
+        .unwrap();
+    assert_eq!(repo.subjects(), vec!["two", "one", "three", "c1"]);
+}
+
+#[tokio::test]
 async fn cherry_pick_validates_its_arguments() {
     let (repo, tip) = diverged_repo("cherry-pick-validate");
 
@@ -532,6 +552,35 @@ async fn stash_show_and_file_diff_describe_the_stashed_change() {
     assert_eq!(show.files[0].deletions, 0);
 
     assert!(git::git_stash_file_diff(repo.s(), 0, "  ".into(), None, None).await.is_err());
+}
+
+#[tokio::test]
+async fn stash_show_reads_the_header_and_every_file_kind_at_once() {
+    let repo = TestRepo::new("stash-show-mixed");
+    let lines = (0..40).map(|n| format!("line {n}\n")).collect::<String>();
+    repo.commit("old name.txt", &lines, "c1");
+    repo.commit("edit.txt", "v1\n", "c2");
+    repo.git(&["mv", "old name.txt", "new name.txt"]);
+    repo.write("edit.txt", "v1\nv2\n");
+    repo.write("änder.txt", "one\ntwo\n");
+    git::git_stash_push(repo.s(), Some("7\t7\tmixed".into()), true, false).await.unwrap();
+
+    let show = git::git_stash_show(repo.s(), 0, None).await.unwrap();
+    let header = repo.git_out(&["show", "--no-color", "--no-patch", "--stat=200", "--format=fuller", "stash@{0}"]);
+    assert_eq!(show.header, header.trim());
+    let files = show
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.previous_path.as_deref(), file.additions, file.deletions, file.untracked))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        files,
+        [
+            ("edit.txt", None, 1, 0, false),
+            ("new name.txt", Some("old name.txt"), 0, 0, false),
+            ("änder.txt", None, 2, 0, true),
+        ]
+    );
 }
 
 #[tokio::test]

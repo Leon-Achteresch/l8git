@@ -3,8 +3,8 @@ import * as React from 'react';
 import { Pressable, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
-import { relativeTime } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { palette } from '~/lib/theme';
@@ -51,6 +51,7 @@ export function InboxRowFrame({
   accessibilityLabel,
   onPress,
 }: InboxRowFrameProps) {
+  const updated = useRelativeTime(updatedAt);
   const openExternal = React.useCallback(() => {
     if (externalUrl) {
       void WebBrowser.openBrowserAsync(externalUrl);
@@ -78,7 +79,7 @@ export function InboxRowFrame({
             <Text
               style={{ fontVariant: ['tabular-nums'] }}
               className="text-muted-foreground shrink-0 text-2xs">
-              {relativeTime(updatedAt)}
+              {updated}
             </Text>
           </View>
 

@@ -4,6 +4,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
 import { createCoalescedRefresh } from "@/lib/coalesced-refresh";
+import { consumeStartupPollPrepared } from "@/lib/use-repo-rehydrate";
 
 // Fallback poll interval once the file-system watcher is attached. A watcher
 // is authoritative for real changes; this interval is only a safety net for
@@ -75,7 +76,12 @@ export function useRepoStatusPoll() {
       scheduleAfter(pollIntervalMs());
     };
 
-    void tick();
+    if (consumeStartupPollPrepared(activePath)) {
+      // Startup already kicked off open_repo (which loads stashes) and repo_status.
+      void reloadRebaseState(activePath);
+    } else {
+      void tick();
+    }
     scheduleAfter(pollIntervalMs());
 
     // Attach the native file-system watcher; on change events we reload

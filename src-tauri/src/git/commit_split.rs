@@ -1,19 +1,21 @@
+use super::commit_scan::stream_git;
 use super::{
-    file_snapshot, patch_batch, repo_coordination_mutex, repo_mutation_mutex, run_git, spawn_git,
-    WorktreePathGuard,
+    active_operation, file_snapshot, git_dirs, patch_batch, repo_coordination_mutex,
+    repo_mutation_mutex, run_git, spawn_git, WorktreePathGuard,
 };
 use crate::cmd::git_command;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const REVIEW_CHANGED: &str = "__SPLIT_REVIEW_CHANGED__";
 const STAGING_CHANGED: &str = "__SPLIT_STAGING_CHANGED__";
+const OPERATION_IN_PROGRESS: &str = "__SPLIT_OPERATION_IN_PROGRESS__";
 const INVALID_SELECTION: &str = "__INVALID_SPLIT_SELECTION__";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -37,6 +39,7 @@ struct SourceState {
     head: Option<String>,
     branch: Option<String>,
     index_fingerprint: String,
+    unmerged: bool,
 }
 
 fn frame(hash: &mut Sha256, bytes: &[u8]) {
@@ -91,41 +94,50 @@ fn empty_index(repo: &PathBuf, index: Option<&Path>) -> Result<bool, String> {
 // Hash every logical index entry and its persistent flags, rather than stat
 // caches which ordinary Git reads may refresh. Raw NUL records keep odd and
 // non-UTF-8 names distinct; intent-to-add/skip/assume flags remain significant.
-fn index_fingerprint(repo: &PathBuf) -> Result<String, String> {
-    let entries = success(git_output(
-        repo,
-        &["ls-files", "--stage", "-v", "-z"],
-        None,
-    )?)?;
-    let debug = success(git_output(repo, &["ls-files", "--debug", "-z"], None)?)?;
+fn index_fingerprint(repo: &PathBuf) -> Result<(String, bool), String> {
+    let (entries, flags) = std::thread::scope(|scope| {
+        let entries = scope.spawn(|| stream_git(repo, &["ls-files", "--stage", "-v", "-z"], hash_entries));
+        let flags = stream_git(repo, &["ls-files", "--debug", "-z"], hash_flags);
+        (entries.join(), flags)
+    });
+    let (entries, unmerged) = entries.map_err(|_| "index entries thread panicked")??;
     let mut hash = Sha256::new();
-    frame(&mut hash, b"l8git-split-index-v1");
-    frame(&mut hash, &entries);
-    let mut remaining = debug.as_slice();
-    while !remaining.is_empty() {
-        let end = remaining
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or(STAGING_CHANGED)?;
-        frame(&mut hash, &remaining[..end]);
-        remaining = &remaining[end + 1..];
-        for field in 0..5 {
-            let end = remaining
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .ok_or(STAGING_CHANGED)?;
-            let line = &remaining[..end];
-            remaining = &remaining[end + 1..];
-            if field == 4 {
-                let flags = line
-                    .split(|byte| *byte == b'\t')
-                    .find_map(|part| part.strip_prefix(b"flags: "))
-                    .ok_or(STAGING_CHANGED)?;
-                frame(&mut hash, flags.strip_suffix(b"\r").unwrap_or(flags));
-            }
-        }
+    frame(&mut hash, b"l8git-split-index-v2");
+    hash.update(entries.finalize());
+    hash.update(flags?.finalize());
+    Ok((format!("sha256-split-index-v2:{}", crate::hex(&hash.finalize())), unmerged))
+}
+
+fn hash_entries(mut input: impl BufRead) -> Result<(Sha256, bool), String> {
+    let mut hash = Sha256::new();
+    let mut unmerged = false;
+    let mut entry = Vec::new();
+    while input.read_until(0, &mut entry).map_err(|error| error.to_string())? > 0 {
+        hash.update(&entry);
+        unmerged |= entry[0].eq_ignore_ascii_case(&b'M');
+        entry.clear();
     }
-    Ok(format!("sha256-split-index-v1:{}", crate::hex(&hash.finalize())))
+    Ok((hash, unmerged))
+}
+
+fn hash_flags(mut input: impl BufRead) -> Result<Sha256, String> {
+    let mut hash = Sha256::new();
+    let mut record = Vec::new();
+    while input.read_until(0, &mut record).map_err(|error| error.to_string())? > 0 {
+        frame(&mut hash, record.strip_suffix(b"\0").ok_or(STAGING_CHANGED)?);
+        for _ in 0..4 {
+            input.skip_until(b'\n').map_err(|error| error.to_string())?;
+        }
+        record.clear();
+        input.read_until(b'\n', &mut record).map_err(|error| error.to_string())?;
+        let flags = record
+            .strip_suffix(b"\n")
+            .and_then(|line| line.split(|byte| *byte == b'\t').find_map(|part| part.strip_prefix(b"flags: ")))
+            .ok_or(STAGING_CHANGED)?;
+        frame(&mut hash, flags.strip_suffix(b"\r").unwrap_or(flags));
+        record.clear();
+    }
+    Ok(hash)
 }
 
 fn one_record(output: Vec<u8>) -> Result<String, String> {
@@ -136,7 +148,13 @@ fn one_record(output: Vec<u8>) -> Result<String, String> {
 }
 
 fn source_state(repo: &PathBuf) -> Result<SourceState, String> {
-    let symbolic = git_output(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"], None)?;
+    let (symbolic, revision, index_fingerprint) = std::thread::scope(|scope| {
+        let symbolic = scope.spawn(|| git_output(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"], None));
+        let revision = scope.spawn(|| git_output(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None));
+        let index_fingerprint = index_fingerprint(repo);
+        (symbolic.join(), revision.join(), index_fingerprint)
+    });
+    let symbolic = symbolic.map_err(|_| "branch thread panicked")??;
     let branch = match symbolic.status.code() {
         Some(0) => Some(one_record(symbolic.stdout)?),
         Some(1) => None,
@@ -146,11 +164,7 @@ fn source_state(repo: &PathBuf) -> Result<SourceState, String> {
                 .unwrap_or_else(|| REVIEW_CHANGED.into()))
         }
     };
-    let revision = git_output(
-        repo,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        None,
-    )?;
+    let revision = revision.map_err(|_| "revision thread panicked")??;
     let head = if revision.status.success() {
         Some(one_record(revision.stdout)?)
     } else if let Some(branch) = &branch {
@@ -164,18 +178,26 @@ fn source_state(repo: &PathBuf) -> Result<SourceState, String> {
     } else {
         return Err(REVIEW_CHANGED.into());
     };
+    let (index_fingerprint, unmerged) = index_fingerprint?;
     Ok(SourceState {
         head,
         branch,
-        index_fingerprint: index_fingerprint(repo)?,
+        index_fingerprint,
+        unmerged,
     })
 }
 
-fn operation_guard(repo: &PathBuf) -> Result<(), String> {
-    if !run_git(repo, &["ls-files", "--unmerged", "-z"])?.is_empty() {
-        return Err("__SPLIT_OPERATION_IN_PROGRESS__".into());
-    }
-    for marker in [
+fn index_and_source(repo: &PathBuf) -> Result<(bool, Result<SourceState, String>), String> {
+    let (empty, state) = std::thread::scope(|scope| {
+        let empty = scope.spawn(|| empty_index(repo, None));
+        let state = source_state(repo);
+        (empty.join(), state)
+    });
+    Ok((empty.map_err(|_| "staged changes thread panicked")??, state))
+}
+
+fn operation_guard(repo: &Path) -> Result<(), String> {
+    let markers = [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
@@ -183,17 +205,9 @@ fn operation_guard(repo: &PathBuf) -> Result<(), String> {
         "rebase-apply",
         "sequencer",
         "BISECT_START",
-    ] {
-        let path = one_record(success(git_output(
-            repo,
-            &["rev-parse", "--path-format=absolute", "--git-path", marker],
-            None,
-        )?)?)?;
-        match fs::symlink_metadata(path) {
-            Ok(_) => return Err("__SPLIT_OPERATION_IN_PROGRESS__".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
+    ];
+    if active_operation(repo, &markers)?.is_some() {
+        return Err(OPERATION_IN_PROGRESS.into());
     }
     Ok(())
 }
@@ -213,13 +227,18 @@ fn validate_files(repo: &PathBuf, files: &[String]) -> Result<(), String> {
 fn snapshot_locked(repo: &PathBuf, files: &[String]) -> Result<CommitSplitSnapshot, String> {
     validate_files(repo, files)?;
     operation_guard(repo)?;
-    if !empty_index(repo, None)? {
+    let (empty, before) = index_and_source(repo)?;
+    if before.as_ref().is_ok_and(|state| state.unmerged) {
+        return Err(OPERATION_IN_PROGRESS.into());
+    }
+    if !empty {
         return Err(STAGING_CHANGED.into());
     }
-    let before = source_state(repo)?;
+    let before = before?;
     let worktree_fingerprint = file_snapshot::split_worktree_fingerprint(repo, files)?;
-    let after = source_state(repo)?;
-    if before.index_fingerprint != after.index_fingerprint || !empty_index(repo, None)? {
+    let (empty, after) = index_and_source(repo)?;
+    let after = after?;
+    if before.index_fingerprint != after.index_fingerprint || !empty {
         return Err(STAGING_CHANGED.into());
     }
     if before.head != after.head || before.branch != after.branch {
@@ -324,6 +343,13 @@ impl Drop for IndexLock {
 }
 
 fn index_path(repo: &PathBuf) -> Result<PathBuf, String> {
+    let index = git_dirs(repo)
+        .filter(|_| std::env::var_os("GIT_INDEX_FILE").is_none())
+        .map(|dirs| dirs.private.join("index"))
+        .filter(|index| fs::symlink_metadata(index).is_ok_and(|metadata| metadata.is_file()));
+    if let Some(index) = index {
+        return Ok(index);
+    }
     let path = one_record(success(git_output(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
@@ -343,15 +369,15 @@ fn validate_selections(
     let guard = WorktreePathGuard::new(repo)?;
     let planned = files.iter().collect::<HashSet<_>>();
     let mut selected = HashSet::new();
-    let mut patches = Vec::new();
     for selection in selections {
         if !planned.contains(&selection.file) || !selected.insert(&selection.file) {
             return Err(INVALID_SELECTION.into());
         }
+    }
+    crate::stack::map_bounded(selections, |selection| {
         guard.path(&selection.file)?;
         let Some(input) = &selection.patches else {
-            patches.push(None);
-            continue;
+            return Ok(None);
         };
         guard.regular_file(&selection.file)?;
         let index = run_git(
@@ -391,9 +417,36 @@ fn validate_selections(
             &["apply", "--cached", "--check", "--whitespace=nowarn"],
             &patch,
         )?;
-        patches.push(Some(patch));
+        Ok(Some(patch))
+    })
+    .into_iter()
+    .collect()
+}
+
+fn write_scratch(repo: &PathBuf, index: &Path, args: &[&str], input: String) -> Result<(), String> {
+    if input.is_empty() {
+        return Ok(());
     }
-    Ok(patches)
+    let span = crate::cmdlog::start(&repo.to_string_lossy(), args);
+    // The same stdin helper preserves raw bytes; only this isolated
+    // Git process sees the temporary index.
+    let mut child = git_command()
+        .arg("-C")
+        .arg(repo)
+        .env("GIT_INDEX_FILE", index)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let mut stdin = child.stdin.take().ok_or("Git input unavailable")?;
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let result = child.wait_with_output();
+    span.finish(result.as_ref().is_ok_and(|output| output.status.success()));
+    let written = writer.join().map_err(|_| "Git input writer panicked")?;
+    success(result.map_err(|error| error.to_string())?)?;
+    written.map_err(|error| error.to_string())
 }
 
 fn commit_group_locked(
@@ -411,34 +464,16 @@ fn commit_group_locked(
     let patches = validate_selections(repo, files, selections)?;
     let original = index_path(repo)?;
     let scratch = ScratchIndex::new(repo, &original)?;
-    for (selection, patch) in selections.iter().zip(patches) {
-        if let Some(patch) = patch {
-            // The same stdin helper preserves raw bytes; only this isolated
-            // Git process sees the temporary index.
-            let mut child = git_command()
-                .arg("-C")
-                .arg(repo)
-                .env("GIT_INDEX_FILE", &scratch.index)
-                .args(["apply", "--cached", "--whitespace=nowarn"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .map_err(|error| error.to_string())?;
-            let mut input = child.stdin.take().ok_or("Git input unavailable")?;
-            let writer = std::thread::spawn(move || input.write_all(patch.as_bytes()));
-            let result = child.wait_with_output();
-            let written = writer.join().map_err(|_| "Git input writer panicked")?;
-            success(result.map_err(|error| error.to_string())?)?;
-            written.map_err(|error| error.to_string())?;
-        } else {
-            success(git_output(
-                repo,
-                &["--literal-pathspecs", "add", "--", &selection.file],
-                Some(&scratch.index),
-            )?)?;
-        }
-    }
+    let whole = selections
+        .iter()
+        .zip(&patches)
+        .filter(|(_, patch)| patch.is_none())
+        .map(|(selection, _)| format!("{}\0", selection.file))
+        .collect::<String>();
+    let patches = patches.into_iter().flatten().collect::<String>();
+    write_scratch(repo, &scratch.index, &["apply", "--cached", "--whitespace=nowarn"], patches)?;
+    let add = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    write_scratch(repo, &scratch.index, &add, whole)?;
     if empty_index(repo, Some(&scratch.index))? {
         return Err("__SPLIT_NOTHING_STAGED__".into());
     }
@@ -656,6 +691,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn snapshot_reports_unmerged_entries_without_operation_markers() {
+        let repo = Repo::new(false);
+        let blob = repo.git(&["rev-parse", "HEAD:first.txt"]);
+        let mut entries = String::new();
+        for stage in 1..=3 {
+            entries.push_str(&format!("100644 {} {stage}\tconflict.txt\n", blob.trim()));
+        }
+        patch_batch::git_input(&repo.0, &["update-index", "--index-info"], &entries).unwrap();
+        assert_eq!(
+            git_commit_split_snapshot(repo.path(), strings(&["first.txt"]))
+                .await
+                .unwrap_err(),
+            OPERATION_IN_PROGRESS
+        );
+    }
+
+    #[tokio::test]
     async fn commits_reordered_groups_with_one_original_raw_worktree_token() {
         let repo = Repo::new(false);
         repo.write("first.txt", b"first reviewed\n");
@@ -685,6 +737,32 @@ mod tests {
         );
         assert_eq!(repo.git(&["status", "--porcelain"]), "");
         assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]), "3\n");
+    }
+
+    #[tokio::test]
+    async fn one_group_can_mix_hunks_of_several_files_with_whole_files() {
+        let repo = Repo::new(false);
+        repo.write("third.txt", b"third original\n");
+        repo.git(&["add", "--", "."]);
+        repo.git(&["commit", "-qm", "third"]);
+        repo.write("first.txt", b"first reviewed\nextra\n");
+        repo.write("later.txt", b"later reviewed\n");
+        repo.write("new file.txt", b"new\n");
+        fs::remove_file(repo.0.join("third.txt")).unwrap();
+        let files = ["first.txt", "later.txt", "new file.txt", "third.txt"];
+        let original = repo.snapshot(&files).await;
+        let selections = vec![
+            whole("third.txt"),
+            hunk("first.txt", "first original", "first reviewed"),
+            whole("new file.txt"),
+            hunk("later.txt", "later original", "later reviewed"),
+        ];
+        repo.commit(&files, &original, selections).await.unwrap();
+        assert_eq!(repo.git(&["show", "HEAD:first.txt"]), "first reviewed\n");
+        assert_eq!(repo.git(&["show", "HEAD:later.txt"]), "later reviewed\n");
+        assert_eq!(repo.git(&["show", "HEAD:new file.txt"]), "new\n");
+        assert_eq!(repo.git(&["ls-files", "--", "third.txt"]), "");
+        assert_eq!(repo.git(&["status", "--porcelain"]), " M first.txt\n");
     }
 
     #[tokio::test]

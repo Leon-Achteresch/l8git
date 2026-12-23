@@ -3,6 +3,7 @@ import * as React from 'react';
 import {
   FlatList,
   View,
+  type CellRendererProps,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -14,7 +15,7 @@ import { Button } from '~/components/ui/button';
 import { Glass } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
-import type { NativeAgentProvider } from '~/lib/agents/stores';
+import { useChatStore, type NativeAgentProvider } from '~/lib/agents/stores';
 
 import type {
   AgentConversation,
@@ -27,6 +28,13 @@ import { hiddenTurnCount, transcriptRows, type TranscriptRow } from './transcrip
 const INITIAL_VISIBLE_TURNS = 24;
 const TURN_PAGE_SIZE = 24;
 const PILL_THRESHOLD = 260;
+const ROW_GAP = 12;
+const ROWS_PER_BATCH = 8;
+const FOLLOWING_ROWS_PER_BATCH = 2;
+
+function TranscriptCell({ style, ...props }: CellRendererProps<TranscriptRow>) {
+  return <View {...props} style={[style, { paddingTop: ROW_GAP }]} />;
+}
 
 function WorkingRow() {
   return (
@@ -58,14 +66,14 @@ function TurnErrorRow({ message }: { message: string }) {
 
 export function AgentTranscript({
   provider,
-  conversation,
+  threadId,
   requests,
   scrollSignal,
   header,
   contentBottomInset = 12,
 }: {
   provider: NativeAgentProvider;
-  conversation: AgentConversation | undefined;
+  threadId: string | null;
   requests: readonly AgentPendingRequest[];
   scrollSignal: number;
   header?: React.ReactNode;
@@ -74,7 +82,11 @@ export function AgentTranscript({
   const listRef = React.useRef<FlatList<TranscriptRow>>(null);
   const [visibleTurns, setVisibleTurns] = React.useState(INITIAL_VISIBLE_TURNS);
   const [awayFromBottom, setAwayFromBottom] = React.useState(false);
-  const threadId = conversation?.threadId ?? null;
+  const conversation = useChatStore<AgentConversation | undefined>(
+    provider,
+    (state) => (threadId ? state.conversations[threadId] : undefined),
+    undefined
+  );
 
   React.useEffect(() => {
     setVisibleTurns(INITIAL_VISIBLE_TURNS);
@@ -88,6 +100,7 @@ export function AgentTranscript({
 
   const data = React.useMemo(() => [...rows].reverse(), [rows]);
   const hidden = hiddenTurnCount(conversation, visibleTurns);
+  const following = Boolean(conversation?.activeTurnId) && !awayFromBottom;
 
   const scrollToBottom = React.useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -124,10 +137,12 @@ export function AgentTranscript({
   return (
     <View className="flex-1">
       <FlatList
+        strictMode
         ref={listRef}
         inverted
         data={data}
         renderItem={renderItem}
+        CellRendererComponent={TranscriptCell}
         keyExtractor={(row) => row.key}
         onScroll={onScroll}
         scrollEventThrottle={64}
@@ -136,13 +151,12 @@ export function AgentTranscript({
         showsVerticalScrollIndicator={false}
         removeClippedSubviews={false}
         initialNumToRender={12}
-        maxToRenderPerBatch={8}
+        maxToRenderPerBatch={following ? FOLLOWING_ROWS_PER_BATCH : ROWS_PER_BATCH}
         windowSize={11}
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: contentBottomInset,
           paddingBottom: 8,
-          gap: 12,
         }}
         ListFooterComponent={
           <View className="gap-3 pb-2">

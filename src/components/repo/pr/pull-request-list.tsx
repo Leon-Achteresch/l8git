@@ -2,15 +2,20 @@ import { SpinIcon } from "@/components/motion/kit";
 import { PanelEmptyHint } from "@/components/onboarding/panel-empty-hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useRecycledRows, useSteadyRange } from "@/lib/recycled-rows";
+import { rememberedViewport } from "@/lib/remembered-viewport";
 import type { Branch, PullRequest } from "@/lib/repo-store";
+import { workspaceScale } from "@/lib/responsive-workspace";
+import { useVirtualPoolSlots } from "@/lib/virtual-pool";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Loader2, RefreshCw, Search, X } from "lucide-react";
 import { AnimatePresence, LayoutGroup, m } from "motion/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PrEmptyState } from "./pr-empty-state";
 import { PrListGroupHeader } from "./pr-list-group-header";
-import { PrRow } from "./pr-row";
+import { PR_HEADER_HEIGHT_PX, PrRow, prRowHeight } from "./pr-row";
 import {
   PullRequestCreatePanel,
   PullRequestCreateTrigger,
@@ -19,6 +24,7 @@ import {
 type Filter = "open" | "merged" | "closed" | "all";
 
 const FILTER_STORAGE_KEY = "l8git.pr-filter2.v1";
+const listViewport = rememberedViewport();
 
 function displayState(pr: PullRequest): "open" | "draft" | "merged" | "closed" {
   if (pr.state === "merged") return "merged";
@@ -184,6 +190,7 @@ export function PullRequestList({
                     {active && (
                       <m.span
                         layoutId="pr-filter-pill"
+                        layoutDependency={filter}
                         className="absolute inset-0 rounded-lg bg-background shadow-xs border border-border/60"
                         transition={{ type: "spring", stiffness: 480, damping: 36, mass: 0.6 }}
                       />
@@ -293,7 +300,7 @@ export function PullRequestList({
       </AnimatePresence>
 
       {filter !== "open" && hasMoreHistory && <Button variant="outline" size="sm" className="mx-3 my-2" onClick={onLoadHistory} disabled={historyLoading}>{historyLoading ? t("common.loading") : t("audit.loadMore")}</Button>}
-      <div ref={setScroller} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={setScroller} className="min-h-0 flex-1 overflow-y-auto" style={{ overflowAnchor: "none" }}>
         <div className="py-2">
           {loading && !prs ? (
             <div className="flex items-center justify-center p-8 text-sm text-muted-foreground">
@@ -351,34 +358,51 @@ function PrVirtualRows({
     if (!it) return i;
     return it.kind === "header" ? it.key : it.pr.number;
   }, [flatItems]);
+  const scale = workspaceScale(useWorkspacePrefs((state) => state.uiScale));
+  const rangeExtractor = useSteadyRange();
   const virtualizer = useVirtualizer({
+    ...listViewport,
     count: flatItems.length,
+    rangeExtractor,
     getScrollElement: () => scroller,
-    estimateSize: (i) => (flatItems[i]?.kind === "header" ? 34 : 64),
+    estimateSize: (i) => {
+      const item = flatItems[i];
+      return scale * (item?.kind === "pr" ? prRowHeight(item.pr) : PR_HEADER_HEIGHT_PX);
+    },
     // Rows are tall: four already cover about 250px past each edge.
     overscan: 4,
     getItemKey,
   });
+  useLayoutEffect(() => { virtualizer.measure(); }, [scale, virtualizer]);
+  const items = virtualizer.getVirtualItems();
+  const slots = useVirtualPoolSlots(
+    items.map((vi) => vi.key),
+    (i) => flatItems[items[i].index]?.kind === "pr",
+  );
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const rowEvents = useRecycledRows(rowsRef, "data-pr-number");
   return (
     <div
+      ref={rowsRef}
+      {...rowEvents}
       style={{
         height: virtualizer.getTotalSize(),
         position: "relative",
       }}
     >
-      {virtualizer.getVirtualItems().map((vi) => {
+      {items.map((vi) => {
         const item = flatItems[vi.index];
         if (!item) return null;
         return (
           <div
-            key={vi.key}
+            key={item.kind === "pr" ? `slot:${slots.get(vi.key)}` : vi.key}
             data-index={vi.index}
-            ref={virtualizer.measureElement}
             style={{
               position: "absolute",
               top: 0,
               left: 0,
               right: 0,
+              height: vi.size,
               transform: `translateY(${vi.start}px)`,
             }}
           >

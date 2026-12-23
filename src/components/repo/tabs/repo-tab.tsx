@@ -1,3 +1,4 @@
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -19,9 +20,8 @@ import { useRepoStore } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { formatForDisplay } from "@tanstack/react-hotkeys";
+import { useLazySortable } from "./repo-forest-dnd-context";
 import { useRouter } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -38,10 +38,11 @@ import { m } from "motion/react";
 import { memo, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { RepoGroupDialog } from "./repo-group-dialog";
-import { RepoLanguageStats } from "./repo-language-stats";
 import { RepoTabGroupActions } from "./repo-tab-group-actions";
 import { RepoWorkspaceMoveActions } from "./repo-workspace-move-actions";
+
+const RepoGroupDialog = deferredDialog(() => import("./repo-group-dialog").then(m => m.RepoGroupDialog));
+const RepoLanguageStats = deferredDialog(() => import("./repo-language-stats").then(m => m.RepoLanguageStats));
 
 export type RepoTabVariant = "bar" | "group" | "labeled" | "flat" | "rail" | "list";
 
@@ -148,14 +149,11 @@ export const RepoTab = memo(function RepoTab({
   const isRail = variant === "rail";
   const isList = variant === "list";
 
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useSortable({
-      id: path,
-      animateLayoutChanges: () => false,
-    });
+  const { attributes, listeners, setNodeRef, transform, isDragging, binder } =
+    useLazySortable(path);
 
   const style = {
-    transform: CSS.Transform.toString(transform),
+    transform,
     WebkitAppRegion: "no-drag",
   } as CSSProperties;
 
@@ -318,6 +316,7 @@ export const RepoTab = memo(function RepoTab({
               (isTab ? (
                 <m.span
                   layoutId="repo-tab-bar-indicator"
+                  layoutDependency={path}
                   className="absolute inset-0 -z-10"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -329,6 +328,7 @@ export const RepoTab = memo(function RepoTab({
               ) : variant === "flat" ? (
                 <m.span
                   layoutId="repo-tab-flat-indicator"
+                  layoutDependency={path}
                   className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-foreground"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -336,6 +336,7 @@ export const RepoTab = memo(function RepoTab({
               ) : isRail ? (
                 <m.span
                   layoutId="repo-rail-indicator"
+                  layoutDependency={path}
                   className="absolute -left-2.5 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-foreground"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -343,6 +344,7 @@ export const RepoTab = memo(function RepoTab({
               ) : (
                 <m.span
                   layoutId={isList ? "repo-list-indicator" : "repo-tab-group-indicator"}
+                  layoutDependency={path}
                   className="absolute inset-0 -z-10 rounded-lg border border-border bg-card shadow-[0_1px_0_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_rgba(255,255,255,0.04),0_1px_2px_rgba(0,0,0,0.35)]"
                   transition={INDICATOR_SPRING}
                   aria-hidden
@@ -467,6 +469,7 @@ export const RepoTab = memo(function RepoTab({
       ) : (
         menu
       )}
+      {binder}
       <RepoLanguageStats
         open={langOpen}
         path={path}

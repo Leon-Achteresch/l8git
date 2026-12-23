@@ -69,7 +69,7 @@ export const TARGETS = [
   { name: 'inspect-files', scene: 'performance-inspect', open: openInspect, ready: page => page.getByRole('group', { name: 'Changed files' }), anchor: page => page.getByRole('group', { name: 'Changed files' }) },
   { name: 'inspect-history', scene: 'performance-inspect', open: openInspect, ready: diffLine, anchor: page => page.locator('[data-commit-hash]').first() },
   // performance-app: the same repository plus 1600 branches, 400 tags, 2000 PRs, 500 stashes, hub, inbox and terminal data.
-  { name: 'branches', scene: 'performance-app', ready: sidebarList, anchor: sidebarList },
+  { name: 'branches', scene: 'performance-app', open: settle, ready: sidebarList, anchor: sidebarList },
   { name: 'prs', scene: 'performance-app', open: tab('pr'), ready: page => page.getByText('Improve fix handling', { exact: false }).first(), anchor: page => page.getByText('Improve fix handling', { exact: false }).first() },
   { name: 'stashes', scene: 'performance-app', open: tab('stash'), ready: page => page.getByText('experiment 0', { exact: false }).first(), anchor: page => page.getByText('experiment 0', { exact: false }).first() },
   { name: 'dashboard', scene: 'performance-app', open: nav('/dashboard'), ready: page => page.getByText('dev-000').first(), anchor: page => page.getByText('dev-000').first() },

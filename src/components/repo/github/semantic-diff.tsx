@@ -5,18 +5,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { GhMarkdown } from "./gh-markdown";
-
-export type SemanticKind = "markdown" | "json" | "yaml" | "npm-lock";
-
-/** Which semantic views a path supports (in addition to the patch). */
-export function semanticKind(file: string): SemanticKind | null {
-  const f = file.toLowerCase();
-  if (/(^|\/)package-lock\.json$/.test(f)) return "npm-lock";
-  if (/\.(md|markdown|mdx)$/.test(f)) return "markdown";
-  if (/\.json$/.test(f)) return "json";
-  if (/\.ya?ml$/.test(f)) return "yaml";
-  return null;
-}
+export { semanticKind, type SemanticKind } from "./semantic-kind";
+import type { SemanticKind } from "./semantic-kind";
 
 const show = (v: unknown) => (v === undefined ? "" : JSON.stringify(v).slice(0, 200));
 

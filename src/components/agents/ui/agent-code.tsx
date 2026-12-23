@@ -69,11 +69,67 @@ export function codeTokenClass(light?: string, dark?: string): string {
 }
 
 const MAX_TOKEN_CACHE_ENTRIES = 16;
+const MAX_TOKEN_CACHE_CHARS = 200_000;
 const HIGHLIGHT_DEBOUNCE_MS = 140;
-const tokenCache = new Map<string, AgentCodeTokenLines>();
 
-function tokenCacheKey(code: string, language: AgentCodeLanguage) {
-  return `${language}\u0000${code}`;
+type TokenCacheEntry = {
+  language: AgentCodeLanguage;
+  code: string;
+  lines: AgentCodeTokenLines;
+};
+
+// Two-level lookup avoids concatenating up to 80 KB strings on every render,
+// while a shared LRU order enforces both entry-count and character budgets.
+const tokenCacheByLang = new Map<AgentCodeLanguage, Map<string, TokenCacheEntry>>();
+const tokenCacheOrder = new Set<TokenCacheEntry>();
+let tokenCacheChars = 0;
+
+function getCachedTokens(
+  code: string,
+  language: AgentCodeLanguage,
+): AgentCodeTokenLines | undefined {
+  const entry = tokenCacheByLang.get(language)?.get(code);
+  if (!entry) return undefined;
+  // Refresh recency for LRU eviction.
+  tokenCacheOrder.delete(entry);
+  tokenCacheOrder.add(entry);
+  return entry.lines;
+}
+
+function setCachedTokens(
+  code: string,
+  language: AgentCodeLanguage,
+  lines: AgentCodeTokenLines,
+): void {
+  const existing = tokenCacheByLang.get(language)?.get(code);
+  if (existing) {
+    tokenCacheOrder.delete(existing);
+    tokenCacheChars -= existing.code.length;
+  }
+  const entry: TokenCacheEntry = { language, code, lines };
+  while (
+    tokenCacheOrder.size > 0 &&
+    (tokenCacheOrder.size >= MAX_TOKEN_CACHE_ENTRIES ||
+      tokenCacheChars + code.length > MAX_TOKEN_CACHE_CHARS)
+  ) {
+    const oldest = tokenCacheOrder.values().next().value;
+    if (!oldest) break;
+    tokenCacheOrder.delete(oldest);
+    tokenCacheChars -= oldest.code.length;
+    const oldLangMap = tokenCacheByLang.get(oldest.language);
+    if (oldLangMap) {
+      oldLangMap.delete(oldest.code);
+      if (oldLangMap.size === 0) tokenCacheByLang.delete(oldest.language);
+    }
+  }
+  let langMap = tokenCacheByLang.get(language);
+  if (!langMap) {
+    langMap = new Map();
+    tokenCacheByLang.set(language, langMap);
+  }
+  langMap.set(code, entry);
+  tokenCacheOrder.add(entry);
+  tokenCacheChars += code.length;
 }
 
 export function useAgentCodeTokens(
@@ -81,23 +137,21 @@ export function useAgentCodeTokens(
   language: AgentCodeLanguage,
   enabled = true,
 ) {
-  const key = tokenCacheKey(code, language);
-  const cached = enabled ? tokenCache.get(key) : undefined;
+  const cached = enabled ? getCachedTokens(code, language) : undefined;
   const [result, setResult] = useState<{
-    key: string;
     code: string;
     language: AgentCodeLanguage;
     lines: AgentCodeTokenLines;
-  } | null>(cached ? { key, code, language, lines: cached } : null);
+  } | null>(cached ? { code, language, lines: cached } : null);
 
   useEffect(() => {
     if (!enabled || !code || code.length > MAX_HIGHLIGHT_CHARS) {
       setResult(null);
       return;
     }
-    const current = tokenCache.get(key);
+    const current = getCachedTokens(code, language);
     if (current) {
-      setResult({ key, code, language, lines: current });
+      setResult({ code, language, lines: current });
       return;
     }
 
@@ -106,23 +160,21 @@ export function useAgentCodeTokens(
       void tokenizeAgentCode(code, language)
         .then((lines) => {
           if (cancelled) return;
-          if (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
-            const oldest = tokenCache.keys().next().value;
-            if (oldest) tokenCache.delete(oldest);
-          }
-          tokenCache.set(key, lines);
-          setResult({ key, code, language, lines });
+          setCachedTokens(code, language, lines);
+          setResult({ code, language, lines });
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled) setResult(null);
+        });
     }, HIGHLIGHT_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [code, enabled, key, language]);
+  }, [code, enabled, language]);
 
   if (!enabled) return null;
-  if (result?.key === key) return result.lines;
+  if (result?.language === language && result.code === code) return result.lines;
   if (result?.language === language && code.startsWith(result.code)) {
     return result.lines;
   }

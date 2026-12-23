@@ -41,9 +41,9 @@ function pushText(spans: MdSpan[], text: string, base: Partial<MdSpan>) {
 
 export function parseInline(source: string, base: Partial<MdSpan> = {}): MdSpan[] {
   const spans: MdSpan[] = [];
-  const matcher = new RegExp(INLINE.source, INLINE.flags);
   let cursor = 0;
-  let match = matcher.exec(source);
+  INLINE.lastIndex = 0;
+  let match = INLINE.exec(source);
 
   while (match) {
     if (match.index > cursor) {
@@ -82,8 +82,8 @@ export function parseInline(source: string, base: Partial<MdSpan> = {}): MdSpan[
     }
 
     cursor = match.index + match[0].length;
-    matcher.lastIndex = cursor;
-    match = matcher.exec(source);
+    INLINE.lastIndex = cursor;
+    match = INLINE.exec(source);
   }
 
   if (cursor < source.length) {
@@ -213,30 +213,38 @@ const CODE_TOKEN =
 
 export function highlightCode(line: string): CodeToken[] {
   const tokens: CodeToken[] = [];
+  const push = (text: string, tone: CodeToken['tone']) => {
+    const last = tokens[tokens.length - 1];
+    if (last?.tone === tone) {
+      last.text += text;
+    } else {
+      tokens.push({ text, tone });
+    }
+  };
   let cursor = 0;
   CODE_TOKEN.lastIndex = 0;
   let match = CODE_TOKEN.exec(line);
 
   while (match) {
     if (match.index > cursor) {
-      tokens.push({ text: line.slice(cursor, match.index), tone: 'plain' });
+      push(line.slice(cursor, match.index), 'plain');
     }
     const [full, comment, string, number, word] = match;
     if (comment !== undefined) {
-      tokens.push({ text: comment, tone: 'comment' });
+      push(comment, 'comment');
     } else if (string !== undefined) {
-      tokens.push({ text: string, tone: 'string' });
+      push(string, 'string');
     } else if (number !== undefined) {
-      tokens.push({ text: number, tone: 'number' });
+      push(number, 'number');
     } else if (word !== undefined) {
-      tokens.push({ text: word, tone: KEYWORDS.has(word) ? 'keyword' : 'plain' });
+      push(word, KEYWORDS.has(word) ? 'keyword' : 'plain');
     }
     cursor = match.index + full.length;
     match = CODE_TOKEN.exec(line);
   }
 
   if (cursor < line.length) {
-    tokens.push({ text: line.slice(cursor), tone: 'plain' });
+    push(line.slice(cursor), 'plain');
   }
   return tokens;
 }

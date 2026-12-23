@@ -228,6 +228,12 @@ pub(crate) fn run_git_merged_output(repo: &PathBuf, args: &[&str]) -> Result<Str
     run_git_merged_output_at(Some(repo), args, None, ())
 }
 
+pub(crate) fn release_repo_caches(repo: &str) {
+    status::release_status_cache(repo);
+    history::release_history_cache(repo);
+    search::release_search_cache(repo);
+}
+
 async fn spawn_git<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(f)
         .await
@@ -239,6 +245,8 @@ pub use search::*;
 
 mod history;
 pub use history::*;
+mod git_dirs;
+pub(crate) use git_dirs::{active_operation, git_dirs, is_worktree_root, operation_head, private_git_dir};
 mod coordination;
 pub(crate) use coordination::{repo_common_dir, repo_coordination_mutex};
 mod commit_split;
@@ -284,8 +292,7 @@ pub(crate) fn repo_mutation_mutex(
     static LOCKS: std::sync::OnceLock<
         std::sync::Mutex<HashMap<PathBuf, std::sync::Weak<std::sync::Mutex<()>>>>,
     > = std::sync::OnceLock::new();
-    let directory = run_git(repo, &["rev-parse", "--absolute-git-dir"])?;
-    let key = PathBuf::from(directory.strip_suffix('\n').unwrap_or(&directory))
+    let key = private_git_dir(repo)?
         .canonicalize()
         .map_err(|e| e.to_string())?;
     let mut locks = LOCKS
@@ -333,12 +340,15 @@ pub use stash::*;
 mod file_reads;
 mod file_snapshot;
 mod patch_batch;
+pub(crate) use patch_batch::git_input;
 pub use patch_batch::*;
+pub(crate) use file_reads::{tree_blob, TreeBlob};
 pub(crate) use file_reads::{
-    file_path as literal_file_path, git_file_blob_oid, open_worktree_file, worktree_link_text,
+    commit_tree_blob_oid, file_path as literal_file_path, git_file_blob_oid, guarded_link_text,
+    open_guarded_file, open_worktree_file,
 };
-pub(crate) use file_snapshot::fingerprint as worktree_file_fingerprint;
-pub(crate) use file_snapshot::review_content_fingerprint;
+pub(crate) use file_snapshot::{fingerprint as worktree_file_fingerprint, fingerprints as worktree_file_fingerprints};
+pub(crate) use file_snapshot::{guarded_snapshot, review_content_fingerprint};
 
 mod languages;
 pub use languages::*;
@@ -387,5 +397,6 @@ mod notes;
 pub use notes::*;
 mod blame;
 pub use blame::*;
+mod commit_scan;
 mod stats;
 pub use stats::*;

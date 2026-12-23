@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  closeMediaFile,
   fileExtension,
   formatBytes,
   isImageMime,
@@ -9,6 +10,7 @@ import {
   isMissingPathError,
   looksLikeLfsPointerText,
   mediaDataUrl,
+  openMediaFile,
   parseFileTooLarge,
   shortOid,
 } from "./media";
@@ -109,5 +111,34 @@ describe("mediaDataUrl", () => {
     expect(mediaDataUrl("", "AAA")).toBe(
       "data:application/octet-stream;base64,AAA",
     );
+  });
+});
+
+describe("openMediaFile", () => {
+  const framed = (content: number[], mime: string) =>
+    new Uint8Array([...content, ...new TextEncoder().encode(mime), mime.length]).buffer;
+
+  it("turns raw desktop bytes into a revocable blob URL", async () => {
+    const create = vi.spyOn(URL, "createObjectURL");
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    const file = openMediaFile(framed([1, 0, 255], "image/png"));
+    expect(file).toMatchObject({ mime: "image/png", size: 3 });
+    const blob = create.mock.calls[0][0] as Blob;
+    expect(blob.type).toBe("image/png");
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([1, 0, 255]);
+    closeMediaFile(file);
+    expect(revoke).toHaveBeenCalledWith(file.url);
+  });
+
+  it("creates no URL for files that are not images", () => {
+    expect(openMediaFile(framed([], "text/plain"))).toEqual({ mime: "text/plain", size: 0, url: null });
+  });
+
+  it("keeps the JSON reply of remote hosts working", () => {
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockClear();
+    const file = openMediaFile({ base64: "AQ==", mime: "image/gif", size: 1, isBinary: false });
+    expect(file).toEqual({ mime: "image/gif", size: 1, url: "data:image/gif;base64,AQ==" });
+    closeMediaFile(file);
+    expect(revoke).not.toHaveBeenCalled();
   });
 });

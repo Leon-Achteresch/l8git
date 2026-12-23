@@ -1,9 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AlertTriangle, CheckCircle2, CircleDot, Lock, MessageSquare, Star, XCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useRowT } from "@/lib/i18n";
+import { useLanguage, useRowT } from "@/lib/i18n";
 
 import { PrGlyph } from "@/components/repo/pr/pr-glyph";
 import { avatarSrc } from "@/lib/avatar-src";
@@ -17,7 +17,7 @@ export type HubView = "home" | "inbox" | "prs" | "reviews" | "starred" | "repos"
 
 export function useHubNav() {
   const navigate = useNavigate();
-  return (view: HubView, repo?: string, pr?: number) => void navigate({ to: "/hub", search: { view, repo, pr } });
+  return useCallback((view: HubView, repo?: string, pr?: number) => void navigate({ to: "/hub", search: { view, repo, pr } }), [navigate]);
 }
 
 export function openExternal(url: string) {
@@ -124,7 +124,7 @@ export function SkeletonRows({ n = 4 }: { n?: number }) {
   );
 }
 
-export function PrRow({ pr, showRepo, actions }: { pr: HubPr; showRepo?: boolean; actions?: ReactNode }) {
+export const PrRow = memo(function PrRow({ pr, showRepo, actions }: { pr: HubPr; showRepo?: boolean; actions?: ReactNode }) {
   const t = useRowT();
   const nav = useHubNav();
   const glyphState = pr.draft && pr.state === "open" ? "draft" : pr.state;
@@ -173,11 +173,12 @@ export function PrRow({ pr, showRepo, actions }: { pr: HubPr; showRepo?: boolean
       {pr.author && <UserAvatar src={pr.author.avatarUrl} login={pr.author.login} />}
     </div>
   );
-}
+});
 
-export function RepoRow({ repo, onOpen }: { repo: HubRepo; onOpen: () => void }) {
+export const RepoRow = memo(function RepoRow({ repo, onOpen }: { repo: HubRepo; onOpen: (fullName: string) => void }) {
+  useLanguage();
   return (
-    <button type="button" onClick={onOpen} className="flex w-full items-start gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/40">
+    <button type="button" onClick={() => onOpen(repo.fullName)} className="flex w-full items-start gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/40">
       <UserAvatar src={repo.ownerAvatar} login={repo.owner} size={28} className="rounded-md" />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2 text-[13px]">
@@ -203,7 +204,7 @@ export function RepoRow({ repo, onOpen }: { repo: HubRepo; onOpen: () => void })
       </span>
     </button>
   );
-}
+});
 
 export function PageHead({ title, sub, action }: { title: string; sub?: string; action?: ReactNode }) {
   return (

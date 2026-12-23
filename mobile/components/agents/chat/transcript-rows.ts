@@ -13,6 +13,25 @@ export type TranscriptRow =
   | { kind: 'working'; key: string }
   | { kind: 'request'; key: string; request: AgentPendingRequest };
 
+type ItemRow = Extract<TranscriptRow, { kind: 'item' }>;
+
+const itemRows = new WeakMap<AgentItem, ItemRow>();
+
+function itemRow(turn: AgentTurn, item: AgentItem): ItemRow {
+  const known = itemRows.get(item);
+  if (
+    known &&
+    known.turn.id === turn.id &&
+    known.turn.status === turn.status &&
+    known.turn.durationMs === turn.durationMs
+  ) {
+    return known;
+  }
+  const row: ItemRow = { kind: 'item', key: `${turn.id}:${item.id}`, turn, item };
+  itemRows.set(item, row);
+  return row;
+}
+
 export function transcriptRows(
   conversation: AgentConversation | undefined,
   requests: readonly AgentPendingRequest[],
@@ -24,7 +43,7 @@ export function transcriptRows(
 
   for (const turn of scoped) {
     for (const item of turn.items) {
-      rows.push({ kind: 'item', key: `${turn.id}:${item.id}`, turn, item });
+      rows.push(itemRow(turn, item));
     }
     if (turn.status === 'failed' && turn.error) {
       rows.push({ kind: 'turn-error', key: `${turn.id}:error`, turn, message: turn.error });

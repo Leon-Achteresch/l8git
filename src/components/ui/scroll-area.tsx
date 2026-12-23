@@ -5,6 +5,16 @@ import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+type ViewportProps = React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Viewport>
+
+const viewport = ScrollAreaPrimitive.Viewport as unknown as {
+  render: (props: ViewportProps, ref: null) => React.ReactElement<{ children: React.ReactElement[] }>
+}
+
+function StylelessViewport(props: ViewportProps) {
+  return viewport.render(props, null).props.children[1]
+}
+
 function ScrollArea({
   className,
   children,
@@ -16,7 +26,7 @@ function ScrollArea({
       className={cn("relative", className)}
       {...props}
     >
-      <ScrollAreaPrimitive.Viewport
+      <StylelessViewport
         data-slot="scroll-area-viewport"
         className={cn(
           "size-full rounded-[inherit] outline-none transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1",
@@ -24,7 +34,7 @@ function ScrollArea({
         )}
       >
         {children}
-      </ScrollAreaPrimitive.Viewport>
+      </StylelessViewport>
       <ScrollBar />
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>

@@ -54,9 +54,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
   const rowH = Math.max(1, rowHeight);
   const usable = colW - PAD * 2;
   const laneW = usable / lanes;
-  const midY = top + rowH / 2;
   const half = rowH / 2;
-  const bottom = top + rowH;
   const laneX = (i: number) => PAD + i * laneW + laneW / 2;
 
   /** Resolves a colour for an origin key using the graph-build map first,
@@ -69,7 +67,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
   // Butt caps end exactly at the row edges, where each row's own SVG used to
   // clip its round caps; every other segment end sits under the commit dot.
   const segments: { d: string; color: string }[] = [];
-  // A lane passing straight through in one colour is one path, so no seam shows at midY.
+  // A lane passing straight through in one colour is one path, so no seam shows at the middle.
   const passesThrough = (i: number) =>
     i !== row.lane &&
     row.lanesBefore[i] != null &&
@@ -82,17 +80,17 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
     const originColor = colorOf(row.laneOriginsBefore[i]);
     const x0 = laneX(i);
     if (i === row.lane && hash === row.commit.hash) {
-      segments.push({ d: `M ${x0} ${top} L ${x0} ${midY}`, color: originColor });
+      segments.push({ d: `M ${x0} 0 L ${x0} ${half}`, color: originColor });
     } else if (row.mergedLanes.includes(i)) {
       const x1 = laneX(row.lane);
-      const c1y = top + half * 0.32;
-      const c2y = top + half * 0.68;
+      const c1y = half * 0.32;
+      const c2y = half * 0.68;
       segments.push({
-        d: `M ${x0} ${top} C ${x0} ${c1y}, ${x1} ${c2y}, ${x1} ${midY}`,
+        d: `M ${x0} 0 C ${x0} ${c1y}, ${x1} ${c2y}, ${x1} ${half}`,
         color: originColor,
       });
     } else {
-      segments.push({ d: `M ${x0} ${top} L ${x0} ${passesThrough(i) ? bottom : midY}`, color: originColor });
+      segments.push({ d: `M ${x0} 0 L ${x0} ${passesThrough(i) ? rowH : half}`, color: originColor });
     }
   });
 
@@ -107,15 +105,15 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
     if (passesThrough(i)) return;
     if (i === row.lane || wasContinuing) {
       segments.push({
-        d: `M ${x1} ${midY} L ${x1} ${bottom}`,
+        d: `M ${x1} ${half} L ${x1} ${rowH}`,
         color: originColor,
       });
     } else {
       const x0 = laneX(row.lane);
-      const c1y = midY + half * 0.32;
-      const c2y = midY + half * 0.68;
+      const c1y = half * 1.32;
+      const c2y = half * 1.68;
       segments.push({
-        d: `M ${x0} ${midY} C ${x0} ${c1y}, ${x1} ${c2y}, ${x1} ${bottom}`,
+        d: `M ${x0} ${half} C ${x0} ${c1y}, ${x1} ${c2y}, ${x1} ${rowH}`,
         color: originColor,
       });
     }
@@ -131,10 +129,10 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
 
   const DIAMOND_R = 5.5;
   const diamondPoints = [
-    `${dotX},${midY - DIAMOND_R}`,
-    `${dotX + DIAMOND_R},${midY}`,
-    `${dotX},${midY + DIAMOND_R}`,
-    `${dotX - DIAMOND_R},${midY}`,
+    `${dotX},${half - DIAMOND_R}`,
+    `${dotX + DIAMOND_R},${half}`,
+    `${dotX},${half + DIAMOND_R}`,
+    `${dotX - DIAMOND_R},${half}`,
   ].join(" ");
 
   let dotEl: ReactNode;
@@ -154,7 +152,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
       <>
         <circle
           cx={dotX}
-          cy={midY}
+          cy={half}
           r={9}
           fill={dotStroke}
           opacity={0.16}
@@ -162,7 +160,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
         />
         <circle
           cx={dotX}
-          cy={midY}
+          cy={half}
           r={7}
           fill={dotStroke}
           stroke="var(--background)"
@@ -175,7 +173,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
       <>
         <circle
           cx={dotX}
-          cy={midY}
+          cy={half}
           r={8}
           fill={dotStroke}
           opacity={0.14}
@@ -183,7 +181,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
         />
         <circle
           cx={dotX}
-          cy={midY}
+          cy={half}
           r={5.5}
           fill="var(--background)"
           stroke={dotStroke}
@@ -195,7 +193,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
     dotEl = (
       <circle
         cx={dotX}
-        cy={midY}
+        cy={half}
         r={5}
         fill="var(--background)"
         stroke={dotStroke}
@@ -205,7 +203,7 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
   }
 
   return (
-    <>
+    <g transform={`translate(0 ${top})`}>
       {segments.map((s, i) => (
         <path
           key={i}
@@ -216,6 +214,6 @@ export const CommitGraphShapes = memo(function CommitGraphShapes({
         />
       ))}
       {dotEl}
-    </>
+    </g>
   );
 });

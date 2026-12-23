@@ -9,7 +9,7 @@ import { parseRateLimitSignal, shouldAutoResume, upsertRateLimitSignal } from "@
 import { type ClaudeControlRequest, type ClaudeInitializeResult } from "@/lib/agents/providers/claude/client";
 import type { AgentItem, AgentMcpServer, AgentPendingRequest, AgentTurn } from "@/lib/agents/types";
 
-import { isRecord, stringValue, arrayValue } from "@/lib/agents/chat/values";
+import { appendProgress, isRecord, stringValue, arrayValue } from "@/lib/agents/chat/values";
 import { claudeChatStore } from "@/lib/agents/providers/claude/chat-store";
 import {
   type UnknownRecord,
@@ -173,7 +173,7 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
         let delivered = false;
         return {
           ...conversation,
-          turns: conversation.turns.map((turn) => ({
+          turns: conversation.turns.map((turn) => delivered || !turn.items.some((item) => item.__queued === true) ? turn : {
             ...turn,
             items: turn.items.map((item) => {
               if (delivered || item.__queued !== true) return item;
@@ -181,17 +181,18 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
               const { __queued, ...rest } = item;
               return rest;
             }),
-          })),
+          }),
         };
       });
       return;
     }
     const resultToolUseIds = new Set(results.map((block) => stringValue(block.tool_use_id)));
+    const toolUseResult = event.toolUseResult ?? event.tool_use_result;
     updateConversation(threadId, (conversation) => ({
       ...conversation,
       turns: conversation.turns.map((turn) => {
         let next = turn;
-        for (const result of results) next = applyToolResult(next, result, event.toolUseResult);
+        for (const result of results) next = applyToolResult(next, result, toolUseResult);
         for (const item of next.items) {
           const itemToolUseId = stringValue(item.toolUseId);
           if (item.type !== "collabAgentToolCall" || !itemToolUseId || !resultToolUseIds.has(itemToolUseId)) continue;
@@ -279,7 +280,7 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
     const toolUseId = stringValue(event.tool_use_id);
     updateConversation(threadId, (conversation) => ({
       ...conversation,
-      turns: conversation.turns.map((turn) => ({
+      turns: conversation.turns.map((turn) => !turn.items.some((item) => item.toolUseId === toolUseId) ? turn : {
         ...turn,
         items: turn.items.map((item) => {
           if (item.toolUseId !== toolUseId) return item;
@@ -287,10 +288,10 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
           return {
             ...item,
             status: "inProgress",
-            progress: [...arrayValue(item.progress), stringValue(event.message, stringValue(event.tool_name, "Tool running"))],
+            progress: appendProgress(item.progress, stringValue(event.message, stringValue(event.tool_name, "Tool running"))),
           };
         }),
-      })),
+      }),
     }));
   }
   const eventKind = claudeEventKind(event);
@@ -318,7 +319,7 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
           const existing = items[existingIndex];
           const finalized = TASK_TERMINAL_STATUSES.has(stringValue(existing.status));
           const progressLog = eventKind === "task_progress" && !finalized && hasProgress
-            ? [...arrayValue(existing.progressLog), { summary, lastToolName, output: output || undefined }]
+            ? appendProgress(existing.progressLog, { summary, lastToolName, output: output || undefined })
             : arrayValue(existing.progressLog);
           items[existingIndex] = {
             ...existing,

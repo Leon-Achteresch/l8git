@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { countRenders, renders, resetRenders } from "./helpers";
 
 // IDs 17 (multiline/side-aware review comments) and 18 (batch suggestions) on the real PR Files tab.
 const HEAD = "a".repeat(40);
@@ -32,6 +33,32 @@ test("file search matches rename sources and suffixes across a virtualized PR li
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
   await expect(page.getByRole("button", { name: /src\/a\.ts/ })).toBeVisible();
+});
+
+test("PR file list renders rows immediately after delayed pr_files even before any diff arrives", async ({ page }) => {
+  await page.goto("/?scene=pr-ranges&lang=en&files=pending-patch");
+  const rows = page.locator("#pr-files-list li");
+  await expect(rows.first()).toBeVisible({ timeout: 5_000 });
+  expect(await rows.count()).toBeGreaterThan(5);
+  await expect(page.getByRole("button", { name: /src\/a\.ts/ })).toBeVisible();
+});
+
+test("scrolling a large PR file list renders only the rows that enter it", async ({ page }) => {
+  await countRenders(page);
+  await page.goto("/?scene=pr-ranges&lang=en&files=large");
+  await expect(anchor(page, "+", 4)).toBeVisible();
+  const list = page.locator("#pr-files-list ul");
+  const scrollBy = (top: number) => list.evaluate((node, y) => new Promise<void>((resolve) => {
+    node.parentElement!.scrollBy(0, y);
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }), top);
+  for (let step = 0; step < 6; step++) await scrollBy(120);
+  await resetRenders(page);
+  for (let step = 0; step < 10; step++) await scrollBy(36);
+  expect(await renders(page)).toBeLessThan(150);
+  await page.getByRole("button", { name: /src\/generated\/20\.txt/ }).click();
+  await expect(page.getByRole("button", { name: /src\/generated\/20\.txt/ })).toHaveAttribute("aria-current", "true");
+  await expect(list.locator('[aria-current="true"]')).toHaveCount(1);
 });
 
 test("file-list and diff errors can be retried, and returning to a cached diff clears a pending load", async ({ page }) => {
@@ -187,6 +214,27 @@ test("applying one suggestion checks the reviewed lines and passes the exact wor
     expected: { content: "\uFEFFlocal header\r\nB\nc\r\nx\nd\r\nlocal tail", head: HEAD, branch: "feat" },
   }]);
   expect((await calls(page, "pr_file_patch")).at(-1)).toMatchObject({ expectedHeadSha: HEAD, expectedBaseSha: "c".repeat(40) });
+});
+
+test("scrolling an annotated diff renders only the rows that enter it", async ({ page }) => {
+  await countRenders(page);
+  await page.goto("/?scene=pr-ranges&lang=en&files=long-patch");
+  await expect(anchor(page, "+", 4)).toBeAttached();
+  const scroller = page.locator("#pr-files-diff .overflow-auto").first();
+  await page.waitForTimeout(300);
+  await resetRenders(page);
+  await scroller.evaluate(async (node) => {
+    for (let i = 0; i < 20; i++) {
+      node.scrollTop += 20;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await expect(anchor(page, "+", 60)).toBeAttached();
+  expect(await renders(page)).toBeLessThan(500);
+  await anchor(page, "+", 40).click({ force: true });
+  await expect(page.getByTestId("pr-range-composer")).toContainText("Line +40");
+  await page.getByTestId("pr-range-composer").getByRole("button", { name: "Suggestion", exact: true }).click();
+  await expect(page.getByPlaceholder("Comment on this line …")).toHaveValue("```suggestion\nline 40\n```");
 });
 
 test("reversed Shift range, old-side line and invalid mixed range use real diff anchors", async ({ page }) => {

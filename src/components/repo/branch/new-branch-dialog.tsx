@@ -9,10 +9,33 @@ import { useRepoStore } from "@/lib/repo-store";
 import { useStackStore } from "@/lib/stack-store";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 const COMMIT_BASE = "__commit__";
+
+const BaseSelect = memo(function BaseSelect({ value, names, onChange }: {
+  value: string;
+  names: string[];
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger id="nb-base" className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {names.map((b) => (
+          <SelectItem key={b} value={b}>{b}</SelectItem>
+        ))}
+        <SelectItem value={COMMIT_BASE}>
+          {t("newBranchDialog.baseCommitOption")}
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  );
+});
 
 export function NewBranchDialog({
   open,
@@ -155,22 +178,11 @@ export function NewBranchDialog({
           </div>
           <div className="grid gap-1">
             <Label htmlFor="nb-base">{t("newBranchDialog.baseLabel")}</Label>
-            <Select
+            <BaseSelect
               value={base || currentName || baseOptions[0] || ""}
-              onValueChange={setBase}
-            >
-              <SelectTrigger id="nb-base" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {baseOptions.map((b) => (
-                  <SelectItem key={b} value={b}>{b}</SelectItem>
-                ))}
-                <SelectItem value={COMMIT_BASE}>
-                  {t("newBranchDialog.baseCommitOption")}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+              names={baseOptions}
+              onChange={setBase}
+            />
           </div>
           {fromCommit ? (
             <div className="grid gap-1">

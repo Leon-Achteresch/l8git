@@ -349,10 +349,10 @@ async fn live_blame_preserves_tracked_and_uncommitted_lines() {
         .await
         .unwrap();
     assert_eq!(actual.len(), 2);
-    assert_eq!(actual[0].commit_hash, commit);
+    assert_eq!(*actual[0].commit_hash, commit);
     assert_eq!(actual[1].content, "live line");
     assert!(actual[1].commit_hash.bytes().all(|byte| byte == b'0'));
-    assert_eq!(actual[1].author, "Not Committed Yet");
+    assert_eq!(&*actual[1].author, "Not Committed Yet");
 }
 
 #[tokio::test]
@@ -389,7 +389,7 @@ async fn content_and_blame_support_sha256_repositories() {
             .await
             .unwrap();
         assert_eq!(actual.len(), 1);
-        assert_eq!(actual[0].commit_hash, hash);
+        assert_eq!(*actual[0].commit_hash, hash);
     }
 }
 

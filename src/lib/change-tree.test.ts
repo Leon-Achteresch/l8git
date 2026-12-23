@@ -24,6 +24,16 @@ describe("changeTreeItems", () => {
     ]);
   });
 
+  it("sorts like localeCompare, including case, accents and digits", () => {
+    const paths = ["b.ts", "B.ts", "ä.ts", "a10.ts", "a2.ts", "_z.ts", "Zeta/x.ts", "alpha/x.ts", "Äpfel/x.ts"];
+    const items = changeTreeItems(paths.map(row), new Set(), "u:");
+    const byLocale = (a: string, b: string) => a.localeCompare(b);
+    expect(items.flatMap((i) => (i.type === "folder" ? [i.node.name] : []))).toEqual(["Zeta", "alpha", "Äpfel"].sort(byLocale));
+    expect(items.flatMap((i) => (i.type === "file" && i.depth === 0 ? [i.row.path] : []))).toEqual(
+      paths.filter((path) => !path.includes("/")).sort(byLocale),
+    );
+  });
+
   it("can expand a folder larger than the engine's argument limit", () => {
     const rows = Array.from({ length: 180_000 }, (_, index) => row(`generated/file-${index}`));
     const items = changeTreeItems(rows, new Set(), "u:");

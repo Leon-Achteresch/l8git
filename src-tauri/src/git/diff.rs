@@ -29,14 +29,16 @@ pub async fn repo_file_diff(
         let repo = PathBuf::from(&path);
         let lock = repo_mutation_mutex(&repo)?;
         let _guard = lock.lock().map_err(|e| e.to_string())?;
+        let paths = WorktreePathGuard::new(&repo)?;
         let before = if include_fingerprint.unwrap_or(false) {
-            Some(file_snapshot::fingerprint(&repo, &file)?)
+            Some(file_snapshot::file_snapshot(&paths, &repo, &file)?)
         } else {
             None
         };
-        let mut response = file_diff_impl(&repo, &file, untracked)?;
-        if let Some(before) = before {
-            if file_snapshot::fingerprint(&repo, &file)? != before {
+        let unstaged_only = before.as_ref().is_some_and(|before| before.index_matches_head());
+        let mut response = file_diff_impl(&paths, &repo, &file, untracked, unstaged_only)?;
+        if let Some(before) = before.map(|before| before.token) {
+            if file_snapshot::guarded_fingerprint(&paths, &repo, &file)? != before {
                 return Err(format!("__FILE_CHANGED__|{file}"));
             }
             response.fingerprint = Some(before);
@@ -58,22 +60,22 @@ pub struct UntrackedFilePreview {
 
 #[tauri::command]
 pub async fn repo_untracked_file_preview(path: String, file: String) -> Result<UntrackedFilePreview, String> {
-    spawn_git(move || read_untracked_file(&PathBuf::from(path), &file, true)).await
+    spawn_git(move || read_untracked_file(&WorktreePathGuard::new(&PathBuf::from(path))?, &file, true)).await
 }
 
-fn read_untracked_file(repo: &PathBuf, file: &str, preview_only: bool) -> Result<UntrackedFilePreview, String> {
+fn read_untracked_file(guard: &WorktreePathGuard, file: &str, preview_only: bool) -> Result<UntrackedFilePreview, String> {
     use std::io::Read;
 
-    let abs = WorktreePathGuard::new(repo)?.path(file)?;
+    let abs = guard.path(file)?;
     let metadata = std::fs::symlink_metadata(&abs).map_err(|e| coded!(FileReadFailed, error = e))?;
     let binary = || UntrackedFilePreview { is_binary: true, ..Default::default() };
     if metadata.is_dir() {
         return Ok(binary());
     }
     let bytes = if metadata.file_type().is_symlink() {
-        file_reads::worktree_link_text(repo, file)?
+        file_reads::guarded_link_text(guard, file)?
     } else if metadata.is_file() {
-        let mut input = open_worktree_file(repo, file)?;
+        let mut input = file_reads::open_guarded_file(guard, file)?;
         let mut bytes = Vec::new();
         (&mut input).take(8000).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         if looks_binary(&bytes) {
@@ -101,9 +103,15 @@ fn read_untracked_file(repo: &PathBuf, file: &str, preview_only: bool) -> Result
     Ok(UntrackedFilePreview { text: Some(text), is_binary: false, truncated })
 }
 
-fn file_diff_impl(repo: &PathBuf, file: &str, untracked: bool) -> Result<FileDiffResponse, String> {
+fn file_diff_impl(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+    untracked: bool,
+    unstaged_only: bool,
+) -> Result<FileDiffResponse, String> {
     if untracked {
-        let full = read_untracked_file(repo, file, false)?;
+        let full = read_untracked_file(guard, file, false)?;
         return Ok(FileDiffResponse {
             staged: None,
             unstaged: None,
@@ -112,34 +120,30 @@ fn file_diff_impl(repo: &PathBuf, file: &str, untracked: bool) -> Result<FileDif
             fingerprint: None,
         });
     }
-    WorktreePathGuard::new(repo)?.path(file)?;
-    let staged = run_git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "diff",
-            "--cached",
+    guard.path(file)?;
+    let diff = |source: &[&str]| {
+        let mut args = vec!["--literal-pathspecs", "diff"];
+        args.extend(source);
+        args.extend([
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
             "--submodule=short",
             "--",
             file,
-        ],
-    )?;
-    let unstaged = run_git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--submodule=short",
-            "--",
-            file,
-        ],
-    )?;
+        ]);
+        run_git(repo, &args)
+    };
+    let (staged, unstaged) = std::thread::scope(|scope| {
+        let staged = (!unstaged_only).then(|| scope.spawn(|| diff(&["--cached"])));
+        let unstaged = diff(&[]);
+        (staged.map(|staged| staged.join()), unstaged)
+    });
+    let staged = match staged {
+        Some(staged) => staged.map_err(|_| "staged diff thread panicked")??,
+        None => String::new(),
+    };
+    let unstaged = unstaged?;
     let staged_nonempty = (!staged.trim().is_empty()).then_some(staged);
     let unstaged_nonempty = (!unstaged.trim().is_empty()).then_some(unstaged);
     let is_binary = [staged_nonempty.as_deref(), unstaged_nonempty.as_deref()]
@@ -270,6 +274,13 @@ pub async fn repo_file_content_at(
     spawn_git(move || {
         let repo = PathBuf::from(&path);
         let revision = (!treeish.is_empty()).then_some(treeish.as_str());
+        if let Some(revision) = revision.filter(|revision| !revision.chars().any(char::is_control)) {
+            let commit = format!("{}^{{commit}}", revision.trim());
+            let literal = format!("./{}", file_reads::file_path(&file)?);
+            if let Some(TreeBlob::Found { bytes, .. }) = tree_blob(&repo, &commit, &literal, u64::MAX) {
+                return Ok(decode_git_text(bytes));
+            }
+        }
         match git_file_blob_oid(&repo, revision, &file)? {
             Some(oid) => run_git(&repo, &["cat-file", "-p", &oid]),
             None => Ok(String::new()),
@@ -313,50 +324,73 @@ fn run_local_git(repo: &PathBuf, args: &[&str]) -> Result<String, String> {
     run_git_command(crate::cmd::local_git_command(), repo, args)
 }
 
-fn first_parent(repo: &PathBuf, commit: &str) -> Result<Option<String>, String> {
-    let line = run_local_git(repo, &["rev-list", "--parents", "-n", "1", commit])?;
-    Ok(line.split_whitespace().nth(1).map(str::to_owned))
+pub(crate) fn is_full_hash(revision: &str) -> bool {
+    matches!(revision.len(), 40 | 64) && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn commit_changed_files(
-    repo: &PathBuf,
-    commit: &str,
-    parent: Option<&str>,
-) -> Result<(Vec<CommitChangedFile>, bool), String> {
-    let revisions = parent.map_or_else(|| vec!["--root", commit], |parent| vec![parent, commit]);
+pub(crate) fn commit_with_parent(repo: &PathBuf, revision: &str) -> Result<(String, Option<String>), String> {
+    let parents = |revision: &str| {
+        let line = run_local_git(repo, &["rev-list", "--parents", "-n", "1", revision, "--"])?;
+        let mut hashes = line.split_whitespace().map(str::to_owned);
+        Ok::<_, String>((hashes.next(), hashes.next()))
+    };
+    if is_full_hash(revision) {
+        if let Ok((Some(commit), parent)) = parents(&format!("{revision}^{{commit}}")) {
+            return Ok((commit, parent));
+        }
+    }
+    let commit = file_reads::commit_revision_with(crate::cmd::local_git_command(), repo, revision)?;
+    let (_, parent) = parents(&commit)?;
+    Ok((commit, parent))
+}
+
+fn show_commit(repo: &PathBuf, commit: &str, stats: &[&str]) -> Result<String, String> {
     let mut args = vec![
-        "diff-tree",
-        "-r",
-        "--no-commit-id",
+        "-c",
+        "log.showRoot=true",
+        "-c",
+        "diff.algorithm=default",
+        "-c",
+        "diff.relative=false",
+        "-c",
+        "diff.ignoreSubmodules=none",
+        "show",
+        "--no-color",
+        "--no-notes",
         "--no-ext-diff",
         "--no-textconv",
-        "-z",
+        COMMIT_TEXT_ENCODING,
+        "--format=fuller",
     ];
-    let options_start = args.len();
-    args.extend(["--numstat", "-M"]);
-    args.extend(&revisions);
-    let (map, stats_unavailable) = match run_local_git(repo, &args) {
-        Ok(numstat) => (parse_numstat(&numstat), false),
-        Err(stat_error) => {
-            // The trees can still name changes when Git cannot read their contents.
-            // Skip similarity detection: it would need the same unavailable blobs.
-            args.truncate(options_start);
-            args.extend(["--name-only", "--no-renames"]);
-            args.extend(revisions);
-            let paths = run_local_git(repo, &args).map_err(|_| stat_error)?;
-            let map = paths
-                .split_terminator('\0')
-                .map(|path| (path.to_string(), NumStat::default()))
-                .collect();
-            (map, true)
+    args.extend(stats);
+    args.extend([commit, "--"]);
+    run_local_git(repo, &args)
+}
+
+fn numstat_path(record: &str) -> Option<&str> {
+    fn after_count(text: &str) -> Option<&str> {
+        let digits = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = if digits.len() < text.len() { digits } else { text.strip_prefix('-')? };
+        rest.strip_prefix('\t')
+    }
+    after_count(after_count(record)?)
+}
+
+pub(super) fn split_numstat(raw: &str) -> Option<(String, &str)> {
+    let mut start = 0;
+    while numstat_path(&raw[start..]).is_none() {
+        match raw[start..].find(['\n', '\0']) {
+            Some(end) => start += end + 1,
+            None => return Some((raw.replace('\0', "\n"), "")),
         }
-    };
-    let mut files: Vec<CommitChangedFile> = map
-        .into_iter()
-        .map(CommitChangedFile::from_numstat)
-        .collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok((files, stats_unavailable))
+    }
+    let mut rest = &raw[start..];
+    while let Some(path) = numstat_path(rest) {
+        let names = if path.starts_with('\0') { 3 } else { 1 };
+        rest = path.splitn(names + 1, '\0').nth(names)?;
+    }
+    let header = raw[..start].strip_suffix('\0').map_or_else(|| raw[..start].into(), |header| format!("{header}\n"));
+    Some((header + rest, &raw[start..raw.len() - rest.len()]))
 }
 
 #[tauri::command]
@@ -369,26 +403,48 @@ pub async fn repo_commit_inspect(
         if commit.trim().is_empty() {
             return Err(required(Label::CommitRef));
         }
-        let commit =
-            file_reads::commit_revision_with(crate::cmd::local_git_command(), &repo, &commit)?;
-        let parent = first_parent(&repo, &commit)?;
-        let (files, file_stats_unavailable) =
-            commit_changed_files(&repo, &commit, parent.as_deref())?;
-        let mut args = vec![
-            "show",
-            "--no-color",
-            "--no-notes",
-            "--no-patch",
-            "--no-ext-diff",
-            "--no-textconv",
-            COMMIT_TEXT_ENCODING,
-            "--format=fuller",
-        ];
-        if !file_stats_unavailable {
-            args.push("--stat=200");
-        }
-        args.push(&commit);
-        let header = run_local_git(&repo, &args)?;
+        let commit = if is_full_hash(&commit) {
+            format!("{commit}^{{commit}}")
+        } else {
+            file_reads::commit_revision_with(crate::cmd::local_git_command(), &repo, &commit)?
+        };
+        let shown = show_commit(&repo, &commit, &["--stat=200", "--numstat", "-z", "-M"]);
+        let (header, stats, file_stats_unavailable) = match shown {
+            Ok(raw) => {
+                let (header, numstat) = split_numstat(&raw).ok_or("Incomplete Git commit statistics")?;
+                (header, parse_numstat(numstat), false)
+            }
+            Err(stat_error) => {
+                // The trees can still name changes when Git cannot read their contents.
+                // Skip similarity detection: it would need the same unavailable blobs.
+                let commit = commit.trim_end_matches("^{commit}");
+                let (commit, parent) = commit_with_parent(&repo, commit)?;
+                let paths = run_local_git(
+                    &repo,
+                    &[
+                        "diff-tree",
+                        "-r",
+                        "--no-commit-id",
+                        "-z",
+                        "--name-only",
+                        "--no-renames",
+                        parent.as_deref().unwrap_or("--root"),
+                        &commit,
+                    ],
+                )
+                .map_err(|_| stat_error)?;
+                let stats = paths
+                    .split_terminator('\0')
+                    .map(|path| (path.to_string(), NumStat::default()))
+                    .collect();
+                (show_commit(&repo, &commit, &["--no-patch"])?, stats, true)
+            }
+        };
+        let mut files: Vec<CommitChangedFile> = stats
+            .into_iter()
+            .map(CommitChangedFile::from_numstat)
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(CommitInspectResponse {
             header: header.trim().to_string(),
             files,
@@ -445,63 +501,67 @@ fn commit_file_diff(
     file: &str,
     previous_file: Option<&str>,
 ) -> Result<CommitFileDiffResponse, String> {
-    let commit = file_reads::commit_revision_with(crate::cmd::local_git_command(), repo, revision)?;
     let file = file_reads::file_path(file)?;
     let previous = previous_file.map(file_reads::file_path).transpose()?;
-    let parent = first_parent(repo, &commit)?;
-    // diff-tree avoids ambiguous empty --format handling on older Git for Windows.
-    let mut args = vec![
-        "--literal-pathspecs",
-        "diff-tree",
-        "-p",
-        "--no-commit-id",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-    ];
-    if previous.is_some() {
-        args.push("--find-renames");
-    }
-    args.push(parent.as_deref().unwrap_or("--root"));
-    args.extend([commit.as_str(), "--", &file]);
-    if let Some(source) = &previous {
-        args.push(source);
-    }
-    let diff = run_git_command_output(crate::cmd::local_git_command(), repo, &args)
-        .and_then(|output| {
-            // Git can return success with a partial patch and a read diagnostic.
-            if !output.stderr.is_empty() {
-                return Err(merged_failure_message(
-                    "",
-                    &String::from_utf8_lossy(&output.stderr),
-                ));
-            }
-            Ok(decode_git_text(output.stdout))
-        })
-        .map_err(|error| {
-            let missing = [
-                Some((commit.as_str(), file.as_str())),
-                parent
-                    .as_deref()
-                    .map(|rev| (rev, previous.as_deref().unwrap_or(&file))),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|(rev, path)| {
-                let oid = file_reads::commit_tree_blob_oid(
-                    crate::cmd::local_git_command(),
-                    repo,
-                    rev,
-                    path,
-                );
-                matches!(oid, Ok(Some(oid)) if is_missing_promisor_blob(repo, rev, path, &oid))
-            });
-            if missing {
-                coded!(GitMissingLocalCommitFile)
-            } else {
-                error
-            }
-        })?;
+    let read = |parent: &str, commit: &str| {
+        // diff-tree avoids ambiguous empty --format handling on older Git for Windows.
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff-tree",
+            "-p",
+            "--no-commit-id",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ];
+        if previous.is_some() {
+            args.push("--find-renames");
+        }
+        args.extend([parent, commit, "--", &file]);
+        args.extend(previous.as_deref());
+        let output = run_git_command_output(crate::cmd::local_git_command(), repo, &args)?;
+        // Git can return success with a partial patch and a read diagnostic.
+        if !output.stderr.is_empty() {
+            return Err(merged_failure_message(
+                "",
+                &String::from_utf8_lossy(&output.stderr),
+            ));
+        }
+        Ok(decode_git_text(output.stdout))
+    };
+    let direct = is_full_hash(revision)
+        .then(|| read(&format!("{revision}^1"), &format!("{revision}^{{commit}}")).ok())
+        .flatten();
+    let diff = match direct {
+        Some(diff) => diff,
+        None => {
+            let (commit, parent) = commit_with_parent(repo, revision)?;
+            read(parent.as_deref().unwrap_or("--root"), &commit).map_err(|error| {
+                let missing = [
+                    Some((commit.as_str(), file.as_str())),
+                    parent
+                        .as_deref()
+                        .map(|rev| (rev, previous.as_deref().unwrap_or(&file))),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|(rev, path)| {
+                    let oid = file_reads::commit_tree_blob_oid(
+                        crate::cmd::local_git_command(),
+                        repo,
+                        rev,
+                        path,
+                    );
+                    matches!(oid, Ok(Some(oid)) if is_missing_promisor_blob(repo, rev, path, &oid))
+                });
+                if missing {
+                    coded!(GitMissingLocalCommitFile)
+                } else {
+                    error
+                }
+            })?
+        }
+    };
 
     if diff_reports_binary(&diff) {
         return Ok(CommitFileDiffResponse {
@@ -641,16 +701,22 @@ pub async fn repo_range_commits(
             None => head.clone(),
         };
 
-        let total_commits = run_git(&repo, &["rev-list", "--count", &spec])?
+        let (total_commits, commits, files) = std::thread::scope(|scope| {
+            let total = scope.spawn(|| run_git(&repo, &["rev-list", "--count", &spec]));
+            let commits = scope.spawn(|| range_commits(&repo, &spec, limit));
+            let files = match base.as_deref() {
+                Some(b) => range_diff_numstat(&repo, b, &head),
+                None => range_log_numstat(&repo, &spec, limit),
+            };
+            (total.join(), commits.join(), files)
+        });
+        let total_commits = total_commits
+            .map_err(|_| "commit count thread panicked")??
             .trim()
             .parse::<u32>()
             .map_err(|error| format!("Invalid Git commit count: {error}"))?;
-        let commits = range_commits(&repo, &spec, limit)?;
-
-        let mut files = match base.as_deref() {
-            Some(b) => range_diff_numstat(&repo, b, &head)?,
-            None => range_log_numstat(&repo, &spec, limit)?,
-        };
+        let commits = commits.map_err(|_| "commit range thread panicked")??;
+        let mut files = files?;
         files.sort_by(|a, b| {
             (b.additions.saturating_add(b.deletions))
                 .cmp(&(a.additions.saturating_add(a.deletions)))

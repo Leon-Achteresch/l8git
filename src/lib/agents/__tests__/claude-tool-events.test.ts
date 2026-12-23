@@ -124,6 +124,34 @@ describe("EVT-09 TodoWrite steps", () => {
   });
 });
 
+describe("live tool results", () => {
+  it.each(["tool_use_result", "toolUseResult"])("applies the patch and the interrupt flag sent as %s", (field) => {
+    const id = threadId(`live-${field}-${Math.random()}`) as unknown as string;
+    const edit = toolItem({ type: "tool_use", name: "Edit", id: "tu-edit", input: { file_path: "/repo/a.ts", old_string: "a", new_string: "b" } }, "item-0");
+    const bash = toolItem({ type: "tool_use", name: "Bash", id: "tu-bash", input: { command: "sleep 60" } }, "item-1");
+    seedConversation(id, { id: "turn-1", items: [edit, bash], status: "inProgress" });
+
+    handleClaudeMessage(id, "/repo", {
+      type: "user",
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-edit", content: "updated" }] },
+      [field]: { filePath: "/repo/a.ts", structuredPatch: [{ oldStart: 41, oldLines: 2, newStart: 41, newLines: 2, lines: [" keep", "-a", "+b"] }] },
+    });
+    handleClaudeMessage(id, "/repo", {
+      type: "user",
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-bash", content: "partial" }] },
+      [field]: { stdout: "partial", stderr: "stopped", interrupted: true, isImage: false },
+    });
+
+    const [edited, stopped] = claudeChatStore.getState().conversations[id].turns[0].items;
+    expect(edited).toMatchObject({
+      type: "fileChange",
+      status: "completed",
+      changes: [{ path: "/repo/a.ts", diff: "@@ -41,2 +41,2 @@\n keep\n-a\n+b" }],
+    });
+    expect(stopped).toMatchObject({ type: "commandExecution", status: "aborted", stdout: "partial", stderr: "stopped" });
+  });
+});
+
 describe("EVT-10 hooks and permission warnings", () => {
   it("attaches a hook activity item to the active turn and updates it on hook_response", () => {
     const id = threadId(`hooks-${Math.random()}`) as unknown as string;
@@ -176,5 +204,42 @@ describe("TASK-01 subagent linkage", () => {
       parentToolUseId: "tu-task-1",
       status: "inProgress",
     });
+  });
+});
+
+describe("long threads", () => {
+  it("leaves turns without the tool untouched and caps the progress log", () => {
+    const id = "long-thread";
+    const old: AgentTurn = {
+      id: "old",
+      items: [{ id: "o1", type: "dynamicToolCall", tool: "Read", toolUseId: "tu-old", status: "completed" }],
+      status: "completed",
+    };
+    const live: AgentTurn = {
+      id: "live",
+      items: [{ id: "l1", type: "dynamicToolCall", tool: "Bash", toolUseId: "tu-live", status: "inProgress" }],
+      status: "inProgress",
+    };
+    seedConversation(id, live);
+    claudeChatStore.setState((state) => ({
+      conversations: { ...state.conversations, [id]: { ...state.conversations[id], turns: [old, live] } },
+    }));
+
+    for (let index = 0; index < 120; index += 1) {
+      handleClaudeMessage(id, "/repo", { type: "tool_progress", tool_use_id: "tu-live", message: `step ${index}` });
+    }
+    const progressed = claudeChatStore.getState().conversations[id].turns;
+    const progress = progressed[1].items[0].progress as string[];
+    expect(progressed[0]).toBe(old);
+    expect(progress).toHaveLength(100);
+    expect(progress[99]).toBe("step 119");
+
+    handleClaudeMessage(id, "/repo", {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "tu-live", content: "ok" }] },
+    });
+    const finished = claudeChatStore.getState().conversations[id].turns;
+    expect(finished[0]).toBe(old);
+    expect(finished[1].items[0].status).toBe("completed");
   });
 });

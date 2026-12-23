@@ -2,6 +2,7 @@ mod exports;
 mod agent_addons;
 mod agent_review;
 mod avatar;
+mod cache_sweep;
 pub mod agent_transport;
 mod capability_market;
 mod capability_sync;
@@ -22,6 +23,7 @@ pub mod jira_mcp;
 pub mod jira_policy;
 pub mod lfs;
 mod media;
+mod ordered_writer;
 pub mod error;
 pub mod pathsafe;
 pub mod pr;
@@ -367,6 +369,8 @@ pub fn run() {
             hub::hub_use_for_git,
             hub::hub_api,
             hub::hub_download,
+            hub::hub_download_save,
+            hub::hub_job_log,
             hub::hub_screenshot_attachment,
             hub::hub_task_worktree,
             hub::hub_apply_suggestions,
@@ -459,6 +463,7 @@ pub fn run() {
             git::repos_overview,
             pty::pty_open,
             pty::pty_write,
+            pty::pty_ack,
             pty::pty_resize,
             pty::pty_close,
             pty::pty_close_all,

@@ -50,11 +50,9 @@ export function RepoTabBar({
     const observer = new ResizeObserver(measure);
     observer.observe(strip);
     for (const el of Array.from(strip.children)) observer.observe(el);
-    strip.addEventListener("scroll", measure, { passive: true });
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
-      strip.removeEventListener("scroll", measure);
       window.removeEventListener("resize", measure);
     };
   }, [filteredForest, activePath]);

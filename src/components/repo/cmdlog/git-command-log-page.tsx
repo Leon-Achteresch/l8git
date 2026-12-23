@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { ChunkedList } from '@/components/ui/chunked-list';
 import { Input } from '@/components/ui/input';
 import { toastError } from '@/lib/error-toast';
 import { formatDate } from '@/lib/format';
@@ -24,6 +25,7 @@ import {
   type GitCommandEntry,
 } from '@/lib/git-command-log';
 import { repoLabel } from '@/lib/repo-store';
+import { useLanguage, useRowT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
   Check,
@@ -41,8 +43,11 @@ import { SpinIcon } from "@/components/motion/kit";
 import { Pause as PauseData, Play as PlayData } from "lucide";
 import { MorphIcon } from "@/components/ui/morph-icon";
 
+const COMMAND_ROW_REM = 2.625;
+
 const CommandRow = memo(function CommandRow({ entry }: { entry: GitCommandEntry }) {
-  const { t, i18n } = useTranslation();
+  const t = useRowT();
+  const language = useLanguage();
   const command = formatGitCommand(entry.args);
 
   return (
@@ -71,7 +76,7 @@ const CommandRow = memo(function CommandRow({ entry }: { entry: GitCommandEntry 
         className='shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground'
         title={formatDate(entry.startedAt)}
       >
-        {formatDurationMs(entry.durationMs, i18n.language)}
+        {formatDurationMs(entry.durationMs, language)}
       </span>
       <Button
         type='button'
@@ -87,6 +92,9 @@ const CommandRow = memo(function CommandRow({ entry }: { entry: GitCommandEntry 
     </div>
   );
 });
+
+const commandKey = (entry: GitCommandEntry) => entry.seq;
+const renderCommand = (entry: GitCommandEntry) => <CommandRow key={entry.seq} entry={entry} />;
 
 export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
@@ -201,10 +209,17 @@ export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
               ) : <span className='max-w-sm text-xs opacity-80'>{t('cmdLog.emptyHint')}</span>}
             </div>
           ) : (
-            <div className='mx-auto flex w-full max-w-5xl flex-col gap-1'>
-              {visible.map((entry) => (
-                <CommandRow key={entry.seq} entry={entry} />
-              ))}
+            <div className='mx-auto w-full max-w-5xl'>
+              <ChunkedList
+                as='div'
+                className=''
+                rowsClassName='flex flex-col gap-1'
+                gap='0.25rem'
+                rowRem={COMMAND_ROW_REM}
+                items={visible}
+                getKey={commandKey}
+                renderItem={renderCommand}
+              />
             </div>
           )}
         </div>

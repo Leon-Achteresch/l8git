@@ -282,7 +282,7 @@ function withoutInlineData(content: unknown): unknown {
 
 export function applyToolResult(turn: AgentTurn, block: UnknownRecord, toolUseResult?: unknown): AgentTurn {
   const toolUseId = stringValue(block.tool_use_id);
-  if (!toolUseId) return turn;
+  if (!toolUseId || !turn.items.some((item) => item.toolUseId === toolUseId)) return turn;
   const result = withoutInlineData(block.content);
   const structured = isRecord(toolUseResult) ? toolUseResult : null;
   const patch = structured ? patchDiff(structured.structuredPatch) : "";

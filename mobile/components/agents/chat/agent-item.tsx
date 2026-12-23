@@ -39,7 +39,6 @@ import type { AgentItem, AgentTurn } from '@desktop/lib/agents/types';
 import {
   arrayValue,
   baseName,
-  boundedTail,
   commandStatus,
   formatDurationMs,
   isRecord,
@@ -51,6 +50,7 @@ import {
   toolSubject,
   userContent,
 } from './item-utils';
+import { messageBlocks } from './message-blocks';
 import { TodoList, type TodoEntry } from './todo-list';
 import { ToolCard, ToolOutput } from './tool-card';
 
@@ -134,6 +134,7 @@ function UserMessage({ item }: { item: AgentItem }) {
 function AssistantMessage({ item, turn }: { item: AgentItem; turn: AgentTurn }) {
   const text = stringValue(item.text);
   const streaming = isStreaming(item, turn);
+  const [splitBlocks] = React.useState(streaming);
   const plain = text.length > MARKDOWN_LIMIT;
 
   if (!text && !streaming) {
@@ -142,10 +143,14 @@ function AssistantMessage({ item, turn }: { item: AgentItem; turn: AgentTurn }) 
 
   return (
     <View className="gap-1.5 pr-2">
-      {plain ? (
+      {!text ? null : plain ? (
         <Text className="text-foreground text-sm leading-5">{text}</Text>
       ) : (
-        <MarkdownView content={text} />
+        <View className="gap-2.5">
+          {(splitBlocks ? messageBlocks(text) : [text]).map((block, index) => (
+            <MarkdownView key={index} content={block} />
+          ))}
+        </View>
       )}
       {streaming ? <StreamingCaret /> : null}
     </View>
@@ -199,7 +204,8 @@ function CommandItem({ item }: { item: AgentItem }) {
       status={status}
       defaultOpen={status === 'error' || status === 'running'}>
       <ToolOutput
-        text={boundedTail(output, status === 'running' ? 40_000 : 120_000, 400)}
+        text={output}
+        maxChars={status === 'running' ? 40_000 : 120_000}
         tone={status === 'error' ? 'error' : 'default'}
       />
       {exitCode !== null ? (
@@ -266,7 +272,7 @@ function ToolCallItem({ item }: { item: AgentItem }) {
       meta={subject || null}
       status={status}
       defaultOpen={status === 'error'}>
-      <ToolOutput text={boundedTail(text, 80_000, 400)} tone={status === 'error' ? 'error' : 'default'} />
+      <ToolOutput text={text} maxChars={80_000} tone={status === 'error' ? 'error' : 'default'} />
       {progress.length > 0 ? (
         <View className="border-border/50 gap-1 border-t px-3 py-2">
           {progress.map((message, index) => (
@@ -423,7 +429,7 @@ function LocalCommandItem({ item }: { item: AgentItem }) {
   }
   return (
     <ToolCard icon={SquareTerminal} tool="Command" title={label || 'Local command'} status="success">
-      <ToolOutput text={boundedTail(output, 20_000, 240)} />
+      <ToolOutput text={output} maxChars={20_000} maxLines={240} />
     </ToolCard>
   );
 }
@@ -574,15 +580,9 @@ function AgentItemViewImpl({ item, turn }: { item: AgentItem; turn: AgentTurn })
       tool="Agent"
       title={item.type}
       status={turn.status === 'inProgress' ? 'running' : 'success'}>
-      <ToolOutput text={boundedTail(prettyJson(item), 40_000, 240)} />
+      <ToolOutput text={prettyJson(item)} maxChars={40_000} maxLines={240} />
     </ToolCard>
   );
 }
 
-export const AgentItemView = React.memo(
-  AgentItemViewImpl,
-  (previous, next) =>
-    previous.item === next.item &&
-    previous.turn.status === next.turn.status &&
-    previous.turn.durationMs === next.turn.durationMs
-);
+export const AgentItemView = React.memo(AgentItemViewImpl);

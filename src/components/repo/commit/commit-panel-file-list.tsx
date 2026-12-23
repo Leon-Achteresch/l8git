@@ -1,5 +1,6 @@
 import { useVirtualPoolSlots } from "@/lib/virtual-pool";
 import { readRepoScroll, readRepoViewState, saveRepoViewState } from "@/lib/repo-view-state";
+import { rememberedViewport } from "@/lib/remembered-viewport";
 import { useRememberedRepoScroll } from "@/lib/use-remembered-repo-scroll";
 import {
   ContextMenu,
@@ -52,6 +53,8 @@ import { ChevronDown as ChevronDownData, ChevronRight as ChevronRightData } from
 import { MorphIcon } from "@/components/ui/morph-icon";
 
 type SectionId = "conflicts" | "staged" | "unstaged";
+
+const filesViewport = rememberedViewport();
 
 type ListItem =
   | { type: "header"; id: SectionId; label: string; count: number; conflict?: boolean }
@@ -211,14 +214,14 @@ function VirtualFileListInner({
   }, [activePath, searchQuery, collapsed, collapsedFolders]);
   const treeView = useCommitPrefs((s) => s.fileTreeView);
 
-  const toggleFolder = (id: string) => {
+  const toggleFolder = useCallback((id: string) => {
     setCollapsedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const query = searchQuery.trim();
   const isFiltered = query.length > 0;
@@ -233,23 +236,23 @@ function VirtualFileListInner({
   const allStaged = hasStaged && !hasUnstaged;
   const stageLabel = t(isFiltered ? "commitActions.stageFiltered" : "commitActions.stageAll");
   const unstageLabel = t(isFiltered ? "commitActions.unstageFiltered" : "commitActions.unstageAll");
-  const stageVisible = () => {
+  const stageVisible = useCallback(() => {
     if (isFiltered) onStagePaths?.(stagingPaths(filteredUnstagedRows));
     else onStageAll?.();
-  };
-  const unstageVisible = () => {
+  }, [isFiltered, onStagePaths, filteredUnstagedRows, onStageAll]);
+  const unstageVisible = useCallback(() => {
     if (isFiltered) onUnstagePaths?.(stagingPaths(filteredStagedRows));
     else onUnstageAll?.();
-  };
+  }, [isFiltered, onUnstagePaths, filteredStagedRows, onUnstageAll]);
 
-  const toggleSection = (id: SectionId) => {
+  const toggleSection = useCallback((id: SectionId) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const showStagedTree = treeView && !collapsed.has("staged");
   const showUnstagedTree = treeView && !collapsed.has("unstaged");
@@ -276,39 +279,6 @@ function VirtualFileListInner({
     ],
   );
 
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  // One dormant menu belongs to the list. Virtual rows stay ordinary DOM until a
-  // user opens a menu, rather than mounting Radix providers for every scroll step.
-  const menuTriggerRef = useRef<HTMLSpanElement>(null);
-  const currentOwnerRef = useRef(activePath);
-  currentOwnerRef.current = activePath;
-  const focusedRowRef = useRef<{ element: HTMLElement; rowId: string; ownerPath: string } | null>(null);
-  const pressedRowRef = useRef<{ rowId: string; ownerPath: string; pointerId: number; cancelled: boolean } | null>(null);
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [menuTarget, setMenuTarget] = useState<{ row: ChangeRow; ownerPath: string; returnFocus: HTMLElement | null } | null>(null);
-  const currentItemsRef = useRef(listItems);
-  currentItemsRef.current = listItems;
-  const menuTargetCurrent = useMemo(() => menuTarget?.ownerPath === activePath
-    && listItems.some(item => item.type === "row" && item.row === menuTarget.row), [menuTarget, activePath, listItems]);
-  const findMenuRow = (target: EventTarget | null) => {
-    const element = target instanceof Element ? target.closest<HTMLElement>("[data-change-row-id]") : null;
-    const row = element && scrollerRef.current?.contains(element) ? menuRowAtElement(element, listItems) : undefined;
-    return row && element ? { row, element } : null;
-  };
-  const cancelLongPress = () => {
-    if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = null;
-  };
-  useEffect(() => () => {
-    if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
-  }, []);
-  const openRowMenu = (row: ChangeRow, x: number, y: number, returnFocus: HTMLElement | null = null) => {
-    cancelLongPress();
-    if (pressedRowRef.current) pressedRowRef.current.cancelled = true;
-    // Install the exact target before Radix opens the content on the first event.
-    flushSync(() => setMenuTarget({ row, ownerPath: activePath, returnFocus }));
-    menuTriggerRef.current?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
-  };
   useEffect(() => {
     if (!onVisibleRowsChange) return;
     const ids: string[] = [];
@@ -317,70 +287,13 @@ function VirtualFileListInner({
     }
     onVisibleRowsChange(ids);
   }, [listItems, onVisibleRowsChange]);
-  const getItemKey = useCallback((index: number) => {
-    const item = listItems[index];
-    if (!item) return index;
-    if (item.type === "header") return `h-${item.id}`;
-    if (item.type === "folder") return item.id;
-    return item.row.id;
-  }, [listItems]);
 
-  const scrollContext = JSON.stringify([searchQuery, [...collapsed].sort(), [...collapsedFolders].sort(), treeView, uiScale]);
-  const virtualizer = useVirtualizer({
-    count: listItems.length,
-    initialOffset: () => readRepoScroll(activePath, "filesScroll", scrollContext),
-    getScrollElement: () => scrollerRef.current,
-    estimateSize: (index) => estimateItemSize(listItems[index], uiScale),
-    overscan: 4,
-    paddingStart: 2,
-    paddingEnd: 4,
-    getItemKey,
-  });
-  useRememberedRepoScroll(scrollerRef, activePath, "filesScroll", scrollContext, listItems.length);
-  // ID 68: restore the incoming branch's list scroll once its rows are present.
-  const branchRestore = useBranchRestore((s) => s.request);
-  const currentBranch = useRepoStore((s) => s.repos[activePath]?.branch ?? null);
-  const scrollRestoredRef = useRef(0);
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el || !branchRestore || branchRestore.scrollTop == null || scrollRestoredRef.current === branchRestore.id) return;
-    if (branchRestore.path !== activePath || branchRestore.branch !== currentBranch || listItems.length === 0) return;
-    scrollRestoredRef.current = branchRestore.id;
-    el.scrollTop = branchRestore.scrollTop;
-  }, [branchRestore, activePath, currentBranch, listItems.length]);
-  // Single-line row geometry scales with the root font size. A fixed wrapper
-  // avoids synchronous layout measurements whenever virtual rows mount.
-  useLayoutEffect(() => { virtualizer.measure(); }, [uiScale, virtualizer]);
-  const virtualItems = virtualizer.getVirtualItems();
-  // Every rendered item counts for the DOM order, though only file rows take a slot.
-  const fileSlots = useVirtualPoolSlots(
-    virtualItems.map((vi) => vi.key),
-    (i) => listItems[virtualItems[i].index]?.type === "row",
+  const scrollContext = useMemo(
+    () => JSON.stringify([searchQuery, [...collapsed].sort(), [...collapsedFolders].sort(), treeView, uiScale]),
+    [searchQuery, collapsed, collapsedFolders, treeView, uiScale],
   );
-  // Recycled DOM must never leave focus pointing at a different file. Keep the
-  // exact logical row focused while it remains visible; otherwise release it.
-  // This runs before the browser can deliver another keyboard activation.
-  useLayoutEffect(() => {
-    const focused = focusedRowRef.current;
-    if (!focused) return;
-    if (!focused.element.isConnected || focused.element !== document.activeElement) {
-      focusedRowRef.current = null;
-      return;
-    }
-    const currentRowId = focused.element.closest<HTMLElement>("[data-change-row-id]")?.dataset.changeRowId;
-    if (focused.ownerPath !== activePath || currentRowId !== focused.rowId) {
-      if (focused.ownerPath === activePath) {
-        const target = visibleRowFocusTarget(scrollerRef.current, focused.rowId, focused.element, virtualizer.range);
-        if (target) {
-          target.focus({ preventScroll: true });
-          return;
-        }
-      }
-      focused.element.blur();
-      focusedRowRef.current = null;
-    }
-  });
 
+  const scrollRestoredRef = useRef(0);
   const isEmpty =
     conflictRows.length === 0 && stagedRows.length === 0 && unstagedRows.length === 0;
 
@@ -487,6 +400,209 @@ function VirtualFileListInner({
           </EmptyHeader>
         </Empty>
       ) : (
+        <VirtualFileViewport
+          listItems={listItems}
+          stagedRowsCount={stagedRows.length}
+          filteredStagedRows={filteredStagedRows}
+          selectedRowId={selectedRowId}
+          multiSelectedIds={multiSelectedIds}
+          activePath={activePath}
+          uiScale={uiScale}
+          scrollContext={scrollContext}
+          scrollRestoredRef={scrollRestoredRef}
+          collapsed={collapsed}
+          collapsedFolders={collapsedFolders}
+          isFiltered={isFiltered}
+          hasStaged={hasStaged}
+          hasUnstaged={hasUnstaged}
+          stageLabel={stageLabel}
+          unstageLabel={unstageLabel}
+          stageVisible={stageVisible}
+          unstageVisible={unstageVisible}
+          toggleSection={toggleSection}
+          toggleFolder={toggleFolder}
+          onStageAll={onStageAll}
+          onUnstageAll={onUnstageAll}
+          onDiscardAllStaged={onDiscardAllStaged}
+          onSelect={onSelect}
+          onToggle={onToggle}
+          onDiscard={onDiscard}
+          onBlame={onBlame}
+          onIgnore={onIgnore}
+          onStagePaths={onStagePaths}
+          onUnstagePaths={onUnstagePaths}
+          onDiscardPaths={onDiscardPaths}
+        />
+      )}
+    </div>
+  );
+}
+
+// Keep the virtualizer inside its own memoized viewport so scrolling the file
+// list does not re-render the toolbar, filter input, or section-memo pipeline.
+const VirtualFileViewport = memo(function VirtualFileViewport({
+  listItems,
+  stagedRowsCount,
+  filteredStagedRows,
+  selectedRowId,
+  multiSelectedIds,
+  activePath,
+  uiScale,
+  scrollContext,
+  scrollRestoredRef,
+  collapsed,
+  collapsedFolders,
+  isFiltered,
+  hasStaged,
+  hasUnstaged,
+  stageLabel,
+  unstageLabel,
+  stageVisible,
+  unstageVisible,
+  toggleSection,
+  toggleFolder,
+  onStageAll,
+  onUnstageAll,
+  onDiscardAllStaged,
+  onSelect,
+  onToggle,
+  onDiscard,
+  onBlame,
+  onIgnore,
+  onStagePaths,
+  onUnstagePaths,
+  onDiscardPaths,
+}: {
+  listItems: ListItem[];
+  stagedRowsCount: number;
+  filteredStagedRows: ChangeRow[];
+  selectedRowId: string | null;
+  multiSelectedIds: ReadonlySet<string>;
+  activePath: string;
+  uiScale: number;
+  scrollContext: string;
+  scrollRestoredRef: { current: number };
+  collapsed: ReadonlySet<SectionId>;
+  collapsedFolders: ReadonlySet<string>;
+  isFiltered: boolean;
+  hasStaged: boolean;
+  hasUnstaged: boolean;
+  stageLabel: string;
+  unstageLabel: string;
+  stageVisible: () => void;
+  unstageVisible: () => void;
+  toggleSection: (id: SectionId) => void;
+  toggleFolder: (id: string) => void;
+  onStageAll?: () => void;
+  onUnstageAll?: () => void;
+  onDiscardAllStaged?: () => void;
+  onSelect: (id: string, shiftKey: boolean) => void;
+  onToggle: (entry: StatusEntry, rowId: string) => void;
+  onDiscard: (rowId: string) => void;
+  onBlame: (path: string) => void;
+  onIgnore?: (patterns: string[]) => void;
+  onStagePaths?: (paths: string[]) => void;
+  onUnstagePaths?: (paths: string[]) => void;
+  onDiscardPaths?: (paths: string[], worktreeOnly: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  // One dormant menu belongs to the list. Virtual rows stay ordinary DOM until a
+  // user opens a menu, rather than mounting Radix providers for every scroll step.
+  const menuTriggerRef = useRef<HTMLSpanElement>(null);
+  const currentOwnerRef = useRef(activePath);
+  currentOwnerRef.current = activePath;
+  const focusedRowRef = useRef<{ element: HTMLElement; rowId: string; ownerPath: string } | null>(null);
+  const pressedRowRef = useRef<{ rowId: string; ownerPath: string; pointerId: number; cancelled: boolean } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [menuTarget, setMenuTarget] = useState<{ row: ChangeRow; ownerPath: string; returnFocus: HTMLElement | null } | null>(null);
+  const currentItemsRef = useRef(listItems);
+  currentItemsRef.current = listItems;
+  const menuTargetCurrent = useMemo(() => menuTarget?.ownerPath === activePath
+    && listItems.some(item => item.type === "row" && item.row === menuTarget.row), [menuTarget, activePath, listItems]);
+  const findMenuRow = (target: EventTarget | null) => {
+    const element = target instanceof Element ? target.closest<HTMLElement>("[data-change-row-id]") : null;
+    const row = element && scrollerRef.current?.contains(element) ? menuRowAtElement(element, listItems) : undefined;
+    return row && element ? { row, element } : null;
+  };
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+  };
+  useEffect(() => () => {
+    if (longPressTimerRef.current !== null) clearTimeout(longPressTimerRef.current);
+  }, []);
+  const openRowMenu = (row: ChangeRow, x: number, y: number, returnFocus: HTMLElement | null = null) => {
+    cancelLongPress();
+    if (pressedRowRef.current) pressedRowRef.current.cancelled = true;
+    // Install the exact target before Radix opens the content on the first event.
+    flushSync(() => setMenuTarget({ row, ownerPath: activePath, returnFocus }));
+    menuTriggerRef.current?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+  };
+  const getItemKey = useCallback((index: number) => {
+    const item = listItems[index];
+    if (!item) return index;
+    if (item.type === "header") return `h-${item.id}`;
+    if (item.type === "folder") return item.id;
+    return item.row.id;
+  }, [listItems]);
+
+  const virtualizer = useVirtualizer({
+    ...filesViewport,
+    count: listItems.length,
+    initialOffset: () => readRepoScroll(activePath, "filesScroll", scrollContext),
+    getScrollElement: () => scrollerRef.current,
+    estimateSize: (index) => estimateItemSize(listItems[index], uiScale),
+    overscan: 4,
+    paddingStart: 2,
+    paddingEnd: 4,
+    getItemKey,
+  });
+  useRememberedRepoScroll(scrollerRef, activePath, "filesScroll", scrollContext, listItems.length);
+  // ID 68: restore the incoming branch's list scroll once its rows are present.
+  const branchRestore = useBranchRestore((s) => s.request);
+  const currentBranch = useRepoStore((s) => s.repos[activePath]?.branch ?? null);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || !branchRestore || branchRestore.scrollTop == null || scrollRestoredRef.current === branchRestore.id) return;
+    if (branchRestore.path !== activePath || branchRestore.branch !== currentBranch || listItems.length === 0) return;
+    scrollRestoredRef.current = branchRestore.id;
+    el.scrollTop = branchRestore.scrollTop;
+  }, [branchRestore, activePath, currentBranch, listItems.length]);
+  // Single-line row geometry scales with the root font size. A fixed wrapper
+  // avoids synchronous layout measurements whenever virtual rows mount.
+  useLayoutEffect(() => { virtualizer.measure(); }, [uiScale, virtualizer]);
+  const virtualItems = virtualizer.getVirtualItems();
+  // Every rendered item counts for the DOM order, though only file rows take a slot.
+  const fileSlots = useVirtualPoolSlots(
+    virtualItems.map((vi) => vi.key),
+    (i) => listItems[virtualItems[i].index]?.type === "row",
+  );
+  // Recycled DOM must never leave focus pointing at a different file. Keep the
+  // exact logical row focused while it remains visible; otherwise release it.
+  // This runs before the browser can deliver another keyboard activation.
+  useLayoutEffect(() => {
+    const focused = focusedRowRef.current;
+    if (!focused) return;
+    if (!focused.element.isConnected || focused.element !== document.activeElement) {
+      focusedRowRef.current = null;
+      return;
+    }
+    const currentRowId = focused.element.closest<HTMLElement>("[data-change-row-id]")?.dataset.changeRowId;
+    if (focused.ownerPath !== activePath || currentRowId !== focused.rowId) {
+      if (focused.ownerPath === activePath) {
+        const target = visibleRowFocusTarget(scrollerRef.current, focused.rowId, focused.element, virtualizer.range);
+        if (target) {
+          target.focus({ preventScroll: true });
+          return;
+        }
+      }
+      focused.element.blur();
+      focusedRowRef.current = null;
+    }
+  });
+
+  return (
         <>
         <div
           ref={scrollerRef}
@@ -636,7 +752,7 @@ function VirtualFileListInner({
                   </div>
                 );
 
-                if (item.id === "staged" && onDiscardAllStaged && stagedRows.length > 0) {
+                if (item.id === "staged" && onDiscardAllStaged && stagedRowsCount > 0) {
                   return (
                     <ContextMenu key={vi.key}>
                       <ContextMenuTrigger asChild>{headerNode}</ContextMenuTrigger>
@@ -725,10 +841,8 @@ function VirtualFileListInner({
         />}
         </ContextMenu>
         </>
-      )}
-    </div>
   );
-}
+});
 
 function ConflictRowWithPath({
   row,

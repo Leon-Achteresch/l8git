@@ -169,6 +169,20 @@ export function CommitInspectDetail({
     [path, commitHash, readOnly],
   );
 
+  const selectFile = useCallback((file: string | null) => {
+    setSelectedFile(file);
+    setBlameActive(false);
+  }, [setSelectedFile]);
+
+  const blameFile = useCallback((file: string) => {
+    setSelectedFile(file);
+    setBlameActive(true);
+  }, [setSelectedFile]);
+
+  const openFileDiff = useCallback((file: string) => {
+    if (commitHash) void openExternalDiff(path, file, { mode: "commit", commit: commitHash });
+  }, [path, commitHash]);
+
   const confirmRestore = useCallback(async () => {
     if (!restoreDialog || readOnly) return;
     const { path: restorePath, commitHash: restoreCommitHash, files } = restoreDialog;
@@ -211,7 +225,7 @@ export function CommitInspectDetail({
         onClose={onClose}
         loading={loading}
       />
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1">
         {loading ? (
           <div className="flex h-full flex-col items-center justify-center gap-4">
             <SpinIcon icon={Loader2} className="h-8 w-8 text-primary" />
@@ -230,7 +244,7 @@ export function CommitInspectDetail({
             <Button variant="outline" size="sm" onClick={() => void loadInspect()}>{t("common.retry")}</Button>
           </div>
         ) : (
-          <div className="flex h-full min-h-0 min-w-0 flex-col">
+          <div className="absolute inset-0 flex flex-col">
             {payload?.header ? (
               <CommitInspectMessage message={payload.header} />
             ) : null}
@@ -243,19 +257,9 @@ export function CommitInspectDetail({
                 files={payload?.files ?? []}
                 statsUnavailable={payload?.file_stats_unavailable}
                 selectedFile={selectedFile}
-                onSelectFile={(f) => {
-                  setSelectedFile(f);
-                  setBlameActive(false);
-                }}
-                onBlame={(f) => {
-                  setSelectedFile(f);
-                  setBlameActive(true);
-                }}
-                onExternalDiff={
-                  commitHash && externalToolsSupported()
-                    ? (f) => void openExternalDiff(path, f, { mode: "commit", commit: commitHash })
-                    : undefined
-                }
+                onSelectFile={selectFile}
+                onBlame={blameFile}
+                onExternalDiff={externalToolsSupported() ? openFileDiff : undefined}
                 onDiscardFile={readOnly ? undefined : discardFile}
                 query={fileQuery}
                 onQueryChange={setFileQuery}

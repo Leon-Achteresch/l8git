@@ -5,8 +5,8 @@ pub struct StatusEntry {
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_path: Option<String>,
-    index_status: String,
-    worktree_status: String,
+    index_status: char,
+    worktree_status: char,
     staged: bool,
     unstaged: bool,
     untracked: bool,
@@ -68,7 +68,7 @@ pub(super) fn looks_binary(content: &[u8]) -> bool {
 /// Sniff up to 8 KB of a file to decide whether it is binary and count
 /// newlines for text files, without slurping the entire file into memory.
 /// Returns `(is_binary, line_count_if_text)`.
-fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
+fn sniff_untracked(path: &std::path::Path, chunk: &mut Vec<u8>) -> Option<(bool, u32)> {
     use std::fs::OpenOptions;
     use std::io::Read;
 
@@ -83,9 +83,9 @@ fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    let mut head = [0u8; 8192];
-    let n = file.read(&mut head).ok()?;
-    let head = &head[..n];
+    chunk.resize(32 * 1024, 0);
+    let n = file.read(&mut chunk[..8192]).ok()?;
+    let head = &chunk[..n];
 
     if head.contains(&0) {
         return Some((true, 0));
@@ -95,15 +95,14 @@ fn sniff_untracked(path: &std::path::Path) -> Option<(bool, u32)> {
     // then stream the rest counting newlines only.
     let mut newlines = memchr::memchr_iter(b'\n', head).count() as u32;
     let mut last_byte = head.last().copied();
-    let mut buf = [0u8; 16 * 1024];
     loop {
-        let r = match file.read(&mut buf) {
+        let r = match file.read(chunk) {
             Ok(0) => break,
             Ok(r) => r,
             Err(_) => return None,
         };
-        newlines = newlines.saturating_add(memchr::memchr_iter(b'\n', &buf[..r]).count() as u32);
-        last_byte = Some(buf[r - 1]);
+        newlines = newlines.saturating_add(memchr::memchr_iter(b'\n', &chunk[..r]).count() as u32);
+        last_byte = Some(chunk[r - 1]);
     }
 
     let lines = if last_byte.is_none() {
@@ -156,8 +155,8 @@ pub struct StatusPathEntry {
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_path: Option<String>,
-    index_status: String,
-    worktree_status: String,
+    index_status: char,
+    worktree_status: char,
     untracked: bool,
 }
 
@@ -175,8 +174,8 @@ fn status_paths<'a>(mut records: impl Iterator<Item = &'a str>) -> impl Iterator
         return Some(StatusPathEntry {
             path: path.to_owned(),
             previous_path,
-            index_status: char::from(xy[0]).to_string(),
-            worktree_status: char::from(xy[1]).to_string(),
+            index_status: char::from(xy[0]),
+            worktree_status: char::from(xy[1]),
             untracked: xy[..2] == *b"??",
         });
     })
@@ -191,42 +190,75 @@ fn sniff_cache() -> &'static std::sync::Mutex<HashMap<PathBuf, SniffCache>> {
     CACHE.get_or_init(Default::default)
 }
 
+pub(super) fn release_status_cache(repo: &str) {
+    if let Ok(mut cache) = sniff_cache().lock() {
+        cache.remove(Path::new(repo));
+    }
+}
+
+fn numstat(repo: &PathBuf, args: &[&str]) -> HashMap<String, NumStat> {
+    run_git(repo, args)
+        .map(|out| parse_numstat(&out))
+        .unwrap_or_default()
+}
+
+const NUMSTAT_PATHSPEC_BYTES: usize = 12 * 1024;
+const NUMSTAT_PATHSPECS: usize = 256;
+
+fn unstaged_numstat(repo: &PathBuf, paths: &[String]) -> HashMap<String, NumStat> {
+    if paths.is_empty() {
+        return HashMap::new();
+    }
+    // Skip literal pathspecs for non-ASCII paths: on macOS, git status may emit
+    // precomposed/decomposed Unicode forms that do not byte-match literal pathspecs.
+    let pathspecs: Vec<String> = if paths.len() <= NUMSTAT_PATHSPECS
+        && paths.iter().map(String::len).sum::<usize>() <= NUMSTAT_PATHSPEC_BYTES
+        && paths.iter().all(|path| path.is_ascii())
+    {
+        paths.iter().map(|path| format!(":(top,literal){path}")).collect()
+    } else {
+        Vec::new()
+    };
+    let mut args = vec!["-c", "diff.autoRefreshIndex=false", "diff", "--numstat", "-z", "--"];
+    args.extend(pathspecs.iter().map(String::as_str));
+    numstat(repo, &args)
+}
+
 fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<FullStatus, String> {
     let mut args = STATUS_PATH_ARGS.to_vec();
     if include_upstream {
         args.extend(["--branch", "--ahead-behind"]);
     }
-    let numstat = |args: &[&str]| {
-        run_git(repo, args)
-            .map(|s| parse_numstat(&s))
-            .unwrap_or_default()
-    };
-    let (out, staged_numstat, unstaged_numstat) = std::thread::scope(|scope| {
-        let unstaged = scope.spawn(|| numstat(&["diff", "--numstat", "-z"]));
-        let status = run_git(repo, &args)?;
-        let mut records = status.split_terminator('\0').peekable();
-        if include_upstream {
-            records.next_if(|record| record.starts_with("## "));
+    let out = run_git(repo, &args)?;
+    let mut any_staged = false;
+    let mut unstaged_paths = Vec::new();
+    let mut records = out.split_terminator('\0').peekable();
+    if include_upstream {
+        records.next_if(|record| record.starts_with("## "));
+    }
+    for entry in status_paths(records).filter(|entry| !entry.untracked) {
+        any_staged |= entry.index_status != ' ';
+        if entry.worktree_status != ' ' {
+            unstaged_paths.push(entry.path);
+            unstaged_paths.extend(entry.previous_path);
         }
-        let any_staged = status_paths(records)
-            .any(|entry| !entry.untracked && entry.index_status != " " && entry.index_status != "?");
-        let staged = if any_staged {
-            numstat(&["diff", "--cached", "--numstat", "-z"])
-        } else {
-            HashMap::new()
-        };
-        Ok::<_, String>((
-            status,
-            staged,
-            unstaged
-                .join()
-                .map_err(|_| "unstaged diff thread panicked")?,
-        ))
+    }
+    let (staged_numstat, unstaged_numstat) = std::thread::scope(|scope| {
+        let staged = any_staged.then(|| {
+            scope.spawn(|| numstat(repo, &["diff", "--cached", "--numstat", "-z"]))
+        });
+        let unstaged = unstaged_numstat(repo, &unstaged_paths);
+        let staged = staged
+            .map(|staged| staged.join().map_err(|_| "staged diff thread panicked"))
+            .transpose()?
+            .unwrap_or_default();
+        Ok::<_, String>((staged, unstaged))
     })?;
 
     let previous = sniff_cache().lock().ok().and_then(|mut cache| cache.remove(repo)).unwrap_or_default();
     let mut sniffed = SniffCache::new();
     let mut entries = Vec::new();
+    let mut chunk = Vec::new();
     let mut iter = out.split_terminator('\0').peekable();
     let (has_upstream, upstream_sync) = if include_upstream {
         iter.next_if(|record| record.starts_with("## "))
@@ -236,8 +268,8 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
         (false, UpstreamSyncCounts::default())
     };
     for StatusPathEntry { path: file_path, previous_path, index_status, worktree_status, untracked } in status_paths(iter) {
-        let staged = !untracked && index_status != " " && index_status != "?";
-        let unstaged = !untracked && worktree_status != " " && worktree_status != "?";
+        let staged = !untracked && index_status != ' ' && index_status != '?';
+        let unstaged = !untracked && worktree_status != ' ' && worktree_status != '?';
 
         let (additions_staged, deletions_staged, staged_binary) = staged_numstat
             .get(&file_path)
@@ -273,7 +305,7 @@ fn collect_worktree_status(repo: &PathBuf, include_upstream: bool) -> Result<Ful
                 let stamp = (meta.len(), settled);
                 let result = match previous.get(&file_path) {
                     Some((known, result)) if *known == stamp => Some(*result),
-                    _ => sniff_untracked(&abs),
+                    _ => sniff_untracked(&abs, &mut chunk),
                 };
                 if let (Some(result), Some(_)) = (result, settled) {
                     sniffed.insert(file_path.clone(), (stamp, result));
@@ -370,4 +402,67 @@ pub async fn repo_status(path: String) -> Result<Vec<StatusEntry>, String> {
 #[tauri::command]
 pub async fn repo_full_status(path: String) -> Result<FullStatus, String> {
     spawn_git(move || collect_worktree_status(&PathBuf::from(path), true)).await
+}
+
+#[derive(Serialize)]
+struct CompactEntry(String, String, u32, u32, u32, u32, u8);
+
+impl From<StatusEntry> for CompactEntry {
+    fn from(entry: StatusEntry) -> Self {
+        let flags = [
+            entry.staged,
+            entry.unstaged,
+            entry.untracked,
+            entry.binary,
+            entry.embedded_repo,
+        ]
+        .iter()
+        .enumerate()
+        .fold(0, |flags, (bit, set)| flags | u8::from(*set) << bit);
+        Self(
+            entry.path,
+            String::from_iter([entry.index_status, entry.worktree_status]),
+            entry.additions_staged,
+            entry.deletions_staged,
+            entry.additions_unstaged,
+            entry.deletions_unstaged,
+            flags,
+        )
+    }
+}
+
+#[derive(Serialize)]
+pub struct CompactStatus {
+    rows: Vec<CompactEntry>,
+    upstream_sync: UpstreamSyncCounts,
+    has_upstream: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum StatusView {
+    Full(FullStatus),
+    Compact(CompactStatus),
+    Count(usize),
+}
+
+pub async fn repo_status_view(path: String, view: Option<String>) -> Result<StatusView, String> {
+    if view.as_deref() == Some("count") {
+        return spawn_git(move || {
+            let out = run_git(&PathBuf::from(path), STATUS_PATH_ARGS)?;
+            Ok(StatusView::Count(
+                status_paths(out.split_terminator('\0')).count(),
+            ))
+        })
+        .await;
+    }
+    let status = repo_full_status(path).await?;
+    Ok(match view.as_deref() {
+        Some("compact") => StatusView::Compact(CompactStatus {
+            rows: status.entries.into_iter().map(CompactEntry::from).collect(),
+            upstream_sync: status.upstream_sync,
+            has_upstream: status.has_upstream,
+        }),
+        _ => StatusView::Full(status),
+    })
 }

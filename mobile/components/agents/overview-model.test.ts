@@ -13,6 +13,7 @@ import {
   formatTokens,
   groupEntriesByRepo,
   isDefaultFilters,
+  overviewRows,
   pendingApprovals,
   totalCostUsd,
   totalTokens,
@@ -136,5 +137,31 @@ describe('formatting', () => {
     expect(formatTokens(12_400)).toBe('12.4k tok');
     expect(formatTokens(240_000)).toBe('240k tok');
     expect(formatTokens(3_500_000)).toBe('3.50M tok');
+  });
+});
+
+describe('overviewRows', () => {
+  it('lists every group with its threads, corners and path', () => {
+    const groups = groupEntriesByRepo([
+      entry({ key: 'a', updatedAt: 3 }),
+      entry({ key: 'b', updatedAt: 2 }),
+      entry({ key: 'c', path: '/repos/lib', repoName: 'lib', updatedAt: 1 }),
+    ]);
+    const rows = overviewRows(groups);
+    expect(rows.map((row) => row.type)).toEqual([
+      'group',
+      'thread',
+      'thread',
+      'path',
+      'group',
+      'thread',
+      'path',
+    ]);
+    expect(rows.filter((row) => row.type === 'thread')).toMatchObject([
+      { entry: { key: 'a' }, first: true, last: false },
+      { entry: { key: 'b' }, first: false, last: true },
+      { entry: { key: 'c' }, first: true, last: true },
+    ]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
   });
 });

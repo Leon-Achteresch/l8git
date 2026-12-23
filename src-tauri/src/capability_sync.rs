@@ -8,9 +8,11 @@
 //! Formaten – Dateien werden kopiert, MCP-Server werden in das Zielformat
 //! (JSON, OpenCode-JSON oder Codex-TOML) übersetzt.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -420,12 +422,16 @@ fn fingerprint_hex(bytes: &[u8]) -> String {
     format!("{:016x}", fingerprint(bytes))
 }
 
+fn epoch_ms(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map(|delta| delta.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn modified_ms(path: &Path) -> u64 {
     fs::metadata(path)
         .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|delta| delta.as_millis() as u64)
+        .map(epoch_ms)
         .unwrap_or(0)
 }
 
@@ -465,9 +471,94 @@ fn first_paragraph(contents: &str) -> String {
         .collect()
 }
 
-fn markdown_description(path: &Path) -> String {
-    let contents = fs::read_to_string(path).unwrap_or_default();
-    frontmatter_value(&contents, "description").unwrap_or_else(|| first_paragraph(&contents))
+fn markdown_description(contents: &str) -> String {
+    frontmatter_value(contents, "description").unwrap_or_else(|| first_paragraph(contents))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct FileStamp {
+    modified: SystemTime,
+    size: u64,
+    inode: (u64, i64, i64),
+}
+
+#[derive(Default)]
+struct FileDigest {
+    size: u64,
+    fingerprint: u64,
+    modified_ms: u64,
+    description: String,
+}
+
+type DigestCache = HashMap<PathBuf, (FileStamp, Arc<FileDigest>)>;
+
+const MAX_CACHED_DIGESTS: usize = 16_384;
+const SETTLED_AFTER: Duration = Duration::from_secs(2);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.ino(), metadata.ctime(), metadata.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let inode = (0, 0, 0);
+    Some(FileStamp { modified, size: metadata.len(), inode })
+}
+
+fn file_digest(path: &Path) -> Option<Arc<FileDigest>> {
+    static CACHE: OnceLock<Mutex<DigestCache>> = OnceLock::new();
+    let cache = || {
+        CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    let stamp = file_stamp(path);
+    let modified_ms = stamp.map_or(0, |stamp| epoch_ms(stamp.modified));
+    let stamp = stamp.filter(|stamp| stamp.modified.elapsed().is_ok_and(|age| age > SETTLED_AFTER));
+    if let Some((_, digest)) = cache().get(path).filter(|(seen, _)| Some(*seen) == stamp) {
+        return Some(digest.clone());
+    }
+    let bytes = fs::read(path).ok()?;
+    let described = path
+        .extension()
+        .is_some_and(|extension| extension == "md" || extension == "mdc" || extension == "toml");
+    let digest = Arc::new(FileDigest {
+        size: bytes.len() as u64,
+        fingerprint: fingerprint(&bytes),
+        modified_ms,
+        description: if described {
+            markdown_description(std::str::from_utf8(&bytes).unwrap_or_default())
+        } else {
+            String::new()
+        },
+    });
+    let mut cache = cache();
+    match stamp {
+        Some(stamp) => {
+            if cache.len() >= MAX_CACHED_DIGESTS {
+                cache.clear();
+            }
+            cache.insert(path.to_path_buf(), (stamp, digest.clone()));
+        }
+        None => {
+            cache.remove(path);
+        }
+    }
+    Some(digest)
+}
+
+fn file_digest_or_empty(path: &Path) -> Arc<FileDigest> {
+    file_digest(path).unwrap_or_else(|| {
+        Arc::new(FileDigest {
+            fingerprint: fingerprint(&[]),
+            modified_ms: modified_ms(path),
+            ..FileDigest::default()
+        })
+    })
 }
 
 /// Verhindert, dass `rel` aus dem Zielverzeichnis ausbricht.
@@ -500,17 +591,13 @@ fn walk_files(root: &Path, base: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            walk_files(root, &path, depth + 1, out);
-        } else if meta.is_file() {
-            out.push(path);
+        if kind.is_dir() {
+            walk_files(root, &entry.path(), depth + 1, out);
+        } else if kind.is_file() {
+            out.push(entry.path());
         }
         if out.len() >= MAX_COPY_FILES {
             return;
@@ -518,22 +605,27 @@ fn walk_files(root: &Path, base: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn directory_stats(root: &Path) -> (u32, u64, String) {
+fn directory_stats(root: &Path, descriptor: &Path) -> (u32, u64, String, Arc<FileDigest>) {
     let mut files = Vec::new();
     walk_files(root, root, 0, &mut files);
     files.sort();
     let mut hash_input = Vec::new();
     let mut size = 0_u64;
+    let mut described = None;
     for file in &files {
         if let Ok(rel) = file.strip_prefix(root) {
             hash_input.extend_from_slice(rel.to_string_lossy().as_bytes());
         }
-        if let Ok(bytes) = fs::read(file) {
-            size += bytes.len() as u64;
-            hash_input.extend_from_slice(&fingerprint(&bytes).to_be_bytes());
+        if let Some(digest) = file_digest(file) {
+            size += digest.size;
+            hash_input.extend_from_slice(&digest.fingerprint.to_be_bytes());
+            if file == descriptor {
+                described = Some(digest);
+            }
         }
     }
-    (files.len() as u32, size, fingerprint_hex(&hash_input))
+    let described = described.unwrap_or_else(|| file_digest_or_empty(descriptor));
+    (files.len() as u32, size, fingerprint_hex(&hash_input), described)
 }
 
 fn copy_directory(source: &Path, target: &Path) -> Result<u32, String> {
@@ -1384,13 +1476,13 @@ fn skill_items(root: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Capab
             if name.starts_with('.') {
                 continue;
             }
-            let Ok(meta) = fs::symlink_metadata(&path) else {
+            let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
+            if kind.is_symlink() {
                 continue;
             }
-            if meta.is_dir() {
+            if kind.is_dir() {
                 if path.join("SKILL.md").is_file() {
                     found.push((format!("{prefix}{name}"), path, true));
                 } else {
@@ -1405,12 +1497,11 @@ fn skill_items(root: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Capab
     let mut found = Vec::new();
     collect(root, "", 0, &mut found);
     for (rel, path, is_directory) in found {
-        let descriptor = if is_directory { path.join("SKILL.md") } else { path.clone() };
-        let (file_count, size_bytes, fingerprint) = if is_directory {
-            directory_stats(&path)
+        let (file_count, size_bytes, fingerprint, descriptor) = if is_directory {
+            directory_stats(&path, &path.join("SKILL.md"))
         } else {
-            let bytes = fs::read(&path).unwrap_or_default();
-            (1, bytes.len() as u64, fingerprint_hex(&bytes))
+            let digest = file_digest_or_empty(&path);
+            (1, digest.size, format!("{:016x}", digest.fingerprint), digest)
         };
         out.push(CapabilityItem {
             id: format!("{}:{}:skill:{}", layout.id, scope, rel),
@@ -1419,12 +1510,12 @@ fn skill_items(root: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Capab
             kind: "skill".into(),
             name: rel.trim_end_matches(".md").to_string(),
             rel: rel.clone(),
-            description: markdown_description(&descriptor),
+            description: descriptor.description.clone(),
             path: path.to_string_lossy().into_owned(),
             is_directory,
             file_count,
             size_bytes,
-            updated_at_ms: modified_ms(&descriptor),
+            updated_at_ms: descriptor.modified_ms,
             fingerprint,
         });
     }
@@ -1451,7 +1542,7 @@ fn markdown_items(
             continue;
         };
         let rel = rel_path.to_string_lossy().replace('\\', "/");
-        let bytes = fs::read(&path).unwrap_or_default();
+        let digest = file_digest_or_empty(&path);
         out.push(CapabilityItem {
             id: format!("{}:{}:{kind}:{rel}", layout.id, scope),
             cli: layout.id.into(),
@@ -1459,13 +1550,13 @@ fn markdown_items(
             kind: kind.into(),
             name: display_name(&rel),
             rel,
-            description: markdown_description(&path),
+            description: digest.description.clone(),
             path: path.to_string_lossy().into_owned(),
             is_directory: false,
             file_count: 1,
-            size_bytes: bytes.len() as u64,
-            updated_at_ms: modified_ms(&path),
-            fingerprint: fingerprint_hex(&bytes),
+            size_bytes: digest.size,
+            updated_at_ms: digest.modified_ms,
+            fingerprint: format!("{:016x}", digest.fingerprint),
         });
     }
 }
@@ -1489,11 +1580,17 @@ fn match_key(kind: &str, rel: &str) -> String {
     }
 }
 
-fn inventory_for(repo: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<CapabilityItem>) {
+fn inventory_for(
+    repo: &Path,
+    layout: &CliLayout,
+    scope: &str,
+    wanted: impl Fn(&str) -> bool,
+    out: &mut Vec<CapabilityItem>,
+) {
     let Some(root) = cli_root(layout, scope, repo) else {
         return;
     };
-    for kind in ["skill", "command", "agent"] {
+    for kind in ["skill", "command", "agent"].into_iter().filter(|kind| wanted(kind)) {
         let Some(directory) = kind_dir(layout, kind) else {
             continue;
         };
@@ -1507,7 +1604,8 @@ fn inventory_for(repo: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Cap
             markdown_items(&full, layout, scope, kind, out);
         }
     }
-    for (spec, path) in read_mcp_specs(layout, scope, repo) {
+    let specs = if wanted("mcp") { read_mcp_specs(layout, scope, repo) } else { Vec::new() };
+    for (spec, path) in specs {
         let serialized = serde_json::to_vec(&spec).unwrap_or_default();
         let description = if spec.transport == "http" {
             spec.url.clone().unwrap_or_default()
@@ -1532,7 +1630,8 @@ fn inventory_for(repo: &Path, layout: &CliLayout, scope: &str, out: &mut Vec<Cap
             fingerprint: fingerprint_hex(&serialized),
         });
     }
-    for (hook, path) in read_hooks(layout, scope, repo) {
+    let hooks = if wanted("hook") { read_hooks(layout, scope, repo) } else { Vec::new() };
+    for (hook, path) in hooks {
         let rel = format!("{}#{}", hook.event, hook.index);
         let serialized = serde_json::to_vec(&hook.group).unwrap_or_default();
         out.push(CapabilityItem {
@@ -1568,7 +1667,7 @@ fn build_inventory(repo: &Path) -> CapabilityInventory {
         let mut scopes = Vec::new();
         for scope in SCOPES {
             let before = items.len();
-            inventory_for(repo, layout, scope, &mut items);
+            inventory_for(repo, layout, scope, |_| true, &mut items);
             let root = cli_root(layout, scope, repo);
             let exists = root.as_ref().map(|path| path.is_dir()).unwrap_or(false);
             scopes.push(CapabilityScopeInfo {
@@ -1597,12 +1696,7 @@ fn build_inventory(repo: &Path) -> CapabilityInventory {
             scopes,
         });
     }
-    items.sort_by(|a, b| {
-        a.kind
-            .cmp(&b.kind)
-            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then(a.cli.cmp(&b.cli))
-    });
+    items.sort_by_cached_key(|item| (item.kind.clone(), item.name.to_lowercase(), item.cli.clone()));
     CapabilityInventory { targets, items, warnings }
 }
 
@@ -1945,9 +2039,10 @@ fn plan_for(
     let Some(source_layout) = layout(&source.cli) else {
         return entries;
     };
+    let wanted = |kind: &str| kinds.iter().any(|name| name == kind);
     let mut source_items = Vec::new();
-    inventory_for(repo, source_layout, &source.scope, &mut source_items);
-    source_items.retain(|item| kinds.iter().any(|kind| kind == &item.kind));
+    inventory_for(repo, source_layout, &source.scope, wanted, &mut source_items);
+    let source_keys: HashSet<_> = source_items.iter().map(|item| (item.kind.as_str(), match_key(&item.kind, &item.rel))).collect();
 
     for target in targets {
         let Some(target_layout) = layout(&target.cli) else {
@@ -1957,8 +2052,11 @@ fn plan_for(
             continue;
         }
         let mut target_items = Vec::new();
-        inventory_for(repo, target_layout, &target.scope, &mut target_items);
-        target_items.retain(|item| kinds.iter().any(|kind| kind == &item.kind));
+        inventory_for(repo, target_layout, &target.scope, wanted, &mut target_items);
+        let mut existing_items = HashMap::new();
+        for item in &target_items {
+            existing_items.entry((item.kind.as_str(), match_key(&item.kind, &item.rel))).or_insert(item);
+        }
 
         for item in &source_items {
             if !supports_kind(target_layout, &item.kind) {
@@ -1975,10 +2073,7 @@ fn plan_for(
                 });
                 continue;
             }
-            let key = match_key(&item.kind, &item.rel);
-            let existing = target_items
-                .iter()
-                .find(|candidate| candidate.kind == item.kind && match_key(&candidate.kind, &candidate.rel) == key);
+            let existing = existing_items.get(&(item.kind.as_str(), match_key(&item.kind, &item.rel)));
             let (action, detail) = match existing {
                 None => ("create", "Fehlt im Ziel."),
                 Some(candidate) if candidate.fingerprint == item.fingerprint => ("same", "Identisch."),
@@ -1999,11 +2094,7 @@ fn plan_for(
 
         if include_extras {
             for item in &target_items {
-                let key = match_key(&item.kind, &item.rel);
-                let known = source_items
-                    .iter()
-                    .any(|candidate| candidate.kind == item.kind && match_key(&candidate.kind, &candidate.rel) == key);
-                if known {
+                if source_keys.contains(&(item.kind.as_str(), match_key(&item.kind, &item.rel))) {
                     continue;
                 }
                 entries.push(CapabilityPlanEntry {
@@ -2157,6 +2248,41 @@ mod tests {
             safe_relative("review/SKILL.md").unwrap(),
             PathBuf::from("review").join("SKILL.md")
         );
+    }
+
+    #[test]
+    fn a_cached_digest_follows_every_file_change() {
+        let dir = scratch("digest");
+        let path = dir.join("SKILL.md");
+        let old = SystemTime::now() - Duration::from_secs(3_600);
+        let write = |content: &str| {
+            fs::write(&path, content).unwrap();
+            fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        };
+        write("---\ndescription: one\n---\n");
+        let first = file_digest(&path).unwrap();
+        assert_eq!(first.description, "one");
+        assert!(Arc::ptr_eq(&first, &file_digest(&path).unwrap()));
+
+        std::thread::sleep(Duration::from_millis(20));
+        write("---\ndescription: two, longer\n---\n");
+        let second = file_digest(&path).unwrap();
+        assert_eq!(second.description, "two, longer");
+        assert_ne!(first.fingerprint, second.fingerprint);
+
+        #[cfg(unix)]
+        {
+            std::thread::sleep(Duration::from_millis(20));
+            write("---\ndescription: six, longer\n---\n");
+            assert_eq!(file_digest(&path).unwrap().description, "six, longer");
+        }
+
+        fs::write(&path, "---\ndescription: fresh\n---\n").unwrap();
+        let fresh = file_digest(&path).unwrap();
+        assert!(!Arc::ptr_eq(&fresh, &file_digest(&path).unwrap()));
+        fs::remove_file(&path).unwrap();
+        assert!(file_digest(&path).is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2415,6 +2541,52 @@ mod tests {
         assert_eq!(codex.action, "create");
         assert_eq!(gemini.action, "unsupported");
         let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn plan_compares_by_convention_free_names_and_only_for_the_chosen_kinds() {
+        let repo = scratch("repo-plan-compare");
+        let write = |file: &str, text: &str| {
+            let file = repo.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        };
+        for (name, copied) in [("Same", "text"), ("changed", "other")] {
+            write(&format!(".claude/agents/{name}.md"), "text");
+            write(&format!(".cursor/rules/{}.mdc", name.to_lowercase()), copied);
+        }
+        write(".cursor/rules/extra.mdc", "text");
+        write(".claude/skills/review/SKILL.md", "text");
+        write(".mcp.json", r#"{"mcpServers":{"docs":{"command":"npx"}}}"#);
+
+        let target = |cli: &str| CapabilityTargetRef { cli: cli.into(), scope: "repo".into() };
+        let plan = plan_for(&repo, &target("claude"), &[target("cursor")], &["agent".into()], true);
+        let found = plan.iter().map(|entry| (entry.rel.as_str(), entry.action.as_str())).collect::<Vec<_>>();
+        assert_eq!(found, [("Same.md", "same"), ("changed.md", "update"), ("extra.mdc", "extra")]);
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skill_scans_skip_links_and_report_the_descriptor() {
+        let repo = scratch("repo-skill-scan");
+        let skills = repo.join(".claude/skills");
+        fs::create_dir_all(skills.join("group/review/docs")).unwrap();
+        let descriptor = skills.join("group/review/SKILL.md");
+        fs::write(&descriptor, "---\ndescription: Review\n---\n").unwrap();
+        fs::write(skills.join("group/review/docs/more.md"), "more").unwrap();
+        fs::write(skills.join("single.md"), "One file").unwrap();
+        std::os::unix::fs::symlink(&descriptor, skills.join("group/review/link.md")).unwrap();
+        std::os::unix::fs::symlink(skills.join("group/review"), skills.join("linked")).unwrap();
+
+        let mut items = Vec::new();
+        inventory_for(&repo, layout("claude").unwrap(), "repo", |_| true, &mut items);
+        items.sort_by(|a, b| a.rel.cmp(&b.rel));
+        let found = items.iter().map(|item| (item.rel.as_str(), item.description.as_str(), item.file_count)).collect::<Vec<_>>();
+        assert_eq!(found, [("group/review", "Review", 2), ("single.md", "One file", 1)]);
+        assert_eq!(items[0].size_bytes, fs::metadata(&descriptor).unwrap().len() + 4);
+        assert_eq!(items[0].updated_at_ms, modified_ms(&descriptor));
+        fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]

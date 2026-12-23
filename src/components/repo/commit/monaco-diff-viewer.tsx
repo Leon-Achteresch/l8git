@@ -4,6 +4,7 @@ import type * as Monaco from "monaco-editor";
 import { useEffect, useMemo, useState } from "react";
 import { parseUnifiedDiff, type DiffLine } from "@/lib/unified-diff";
 import { resolveTheme, getStoredTheme } from "@/lib/theme";
+import { useDiffModels } from "@/lib/use-diff-models";
 
 // ─── Language detection ────────────────────────────────────────────────────────
 
@@ -148,6 +149,13 @@ const DIFF_EDITOR_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   contextmenu: false,
   automaticLayout: true,
   renderOverviewRuler: false,
+  codeLens: false,
+  colorDecorators: false,
+  hover: { enabled: "off" },
+  inlayHints: { enabled: "off" },
+  matchBrackets: "never",
+  occurrencesHighlight: "off",
+  renderWhitespace: "none",
   ignoreTrimWhitespace: false,
   diffAlgorithm: "advanced",
   // Collapse identical regions so only changed hunks are visible
@@ -160,6 +168,7 @@ const DIFF_EDITOR_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
 
 export function MonacoDiffViewer({ unifiedText, filename }: MonacoDiffViewerProps) {
   const language = detectLanguage(filename ?? null);
+  const models = useDiffModels();
 
   const [isDark, setIsDark] = useState<boolean>(
     () => resolveTheme(getStoredTheme()) === "dark",
@@ -190,6 +199,7 @@ export function MonacoDiffViewer({ unifiedText, filename }: MonacoDiffViewerProp
         modified={modified}
         theme={monacoTheme}
         options={DIFF_EDITOR_OPTIONS}
+        {...models}
       />
     </div>
   );

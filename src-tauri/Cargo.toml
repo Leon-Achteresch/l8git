@@ -28,7 +28,8 @@ default = []
 headless = [
 	"dep:axum",
 	"dep:x25519-dalek",
-	"dep:chacha20poly1305",
+	"dep:ring",
+	"dep:zeroize",
 	"dep:hkdf",
 	"dep:hmac",
 	"dep:subtle",
@@ -46,11 +47,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 memchr = "2"
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6", "x11", "dbus", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "query", "native-tls"] }
@@ -65,9 +66,10 @@ log = "0.4"
 httpdate = "1"
 percent-encoding = "2"
 
-axum = { version = "0.8", features = ["ws"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"], optional = true }
 x25519-dalek = { version = "2", optional = true }
-chacha20poly1305 = { version = "0.10", optional = true }
+ring = { version = "0.17", default-features = false, optional = true }
+zeroize = { version = "1", optional = true }
 hkdf = { version = "0.13", optional = true }
 hmac = { version = "0.13", optional = true }
 sha2 = "0.11"
@@ -89,7 +91,7 @@ strip = true
 panic = "abort"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

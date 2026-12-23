@@ -1,6 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{DefaultHasher, Hasher};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -68,6 +72,8 @@ pub struct StackRestackStep {
     pub branch: String,
     pub parent: String,
     pub old_base: String,
+    #[serde(skip)]
+    planned_tip: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -211,13 +217,7 @@ fn map_error(message: String) -> String {
 }
 
 fn absolute_git_dir(repo: &Path) -> Result<PathBuf, String> {
-    let raw = crate::git::run_git(&repo.to_path_buf(), &["rev-parse", "--absolute-git-dir"])
-        .map_err(|_| "Not a git repository.".to_string())?;
-    let value = raw.strip_suffix('\n').unwrap_or(&raw);
-    if value.is_empty() {
-        return Err("Not a git repository.".into());
-    }
-    Ok(PathBuf::from(value))
+    crate::git::private_git_dir(repo).map_err(|_| "Not a git repository.".to_string())
 }
 
 fn plan_path(repo: &Path) -> Result<PathBuf, String> {
@@ -238,26 +238,6 @@ fn head_branch(repo: &Path) -> Option<String> {
     read(repo, &["symbolic-ref", "--short", "--quiet", "HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-fn rev(repo: &Path, reference: &str) -> Option<String> {
-    read(
-        repo,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{reference}^{{commit}}"),
-        ],
-    )
-    .map(|s| s.trim().to_string())
-    .filter(|s| !s.is_empty())
-}
-
-fn short_hash(repo: &Path, reference: &str) -> String {
-    read(repo, &["rev-parse", "--short", reference])
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| reference.chars().take(7).collect())
 }
 
 fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
@@ -289,6 +269,25 @@ fn local_branches(repo: &Path) -> Vec<String> {
             .collect()
     })
     .unwrap_or_default()
+}
+
+struct BranchTips(HashMap<String, String>);
+
+impl BranchTips {
+    fn read(repo: &Path) -> Self {
+        let refs = read(repo, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"]);
+        Self(
+            refs.unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .map(|(tip, refname)| (refname.to_string(), tip.to_string()))
+                .collect(),
+        )
+    }
+
+    fn get(&self, name: &str) -> Option<&String> {
+        self.0.get(&format!("refs/heads/{name}"))
+    }
 }
 
 fn config_key(name: &str) -> String {
@@ -350,22 +349,103 @@ fn unset_parent(repo: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn default_branch(repo: &Path) -> String {
-    if let Ok(name) = crate::pr::origin_default_branch(&repo.to_path_buf()) {
-        if branch_exists(repo, &name) {
-            return name;
-        }
-    }
-    for candidate in ["main", "master", "development", "develop", "trunk"] {
-        if branch_exists(repo, candidate) {
-            return candidate.to_string();
-        }
-    }
-    head_branch(repo).unwrap_or_else(|| "main".to_string())
+fn preferred_branch(
+    origin: Option<String>,
+    exists: impl Fn(&str) -> bool,
+    current: impl FnOnce() -> Option<String>,
+) -> String {
+    origin
+        .into_iter()
+        .chain(["main", "master", "development", "develop", "trunk"].map(String::from))
+        .find(|name| exists(name))
+        .or_else(current)
+        .unwrap_or_else(|| "main".to_string())
 }
 
-fn ahead_behind(repo: &Path, parent: &str, branch: &str) -> (u32, u32) {
-    let Some(out) = read(
+fn default_branch(repo: &Path) -> String {
+    preferred_branch(
+        crate::pr::origin_default_branch(&repo.to_path_buf()).ok(),
+        |name| branch_exists(repo, name),
+        || head_branch(repo),
+    )
+}
+
+#[derive(Default)]
+struct BranchRef {
+    refname: String,
+    tip: String,
+    short_tip: String,
+    last_commit_at: String,
+    upstream: Option<String>,
+}
+
+fn read_branch_refs(repo: &Path, pattern: &str) -> Option<HashMap<String, BranchRef>> {
+    let format = format!(
+        "--format=%(refname:short){SEP}%(refname){SEP}%(objectname){SEP}%(objectname:short){SEP}%(committerdate:iso-strict){SEP}%(upstream:short)"
+    );
+    let out = read(repo, &["for-each-ref", &format, pattern])?;
+    Some(
+        out.lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(6, SEP).map(|field| field.trim().to_string());
+                let name = fields.next().filter(|name| !name.is_empty())?;
+                Some((
+                    name,
+                    BranchRef {
+                        refname: fields.next()?,
+                        tip: fields.next()?,
+                        short_tip: fields.next()?,
+                        last_commit_at: fields.next()?,
+                        upstream: fields.next().filter(|upstream| !upstream.is_empty()),
+                    },
+                ))
+            })
+            .collect(),
+    )
+}
+
+fn branch_refs(repo: &Path) -> HashMap<String, BranchRef> {
+    read_branch_refs(repo, "refs/heads").unwrap_or_else(|| {
+        local_branches(repo)
+            .into_iter()
+            .map(|name| {
+                let refname = format!("refs/heads/{name}");
+                let branch = read_branch_refs(repo, &refname)
+                    .and_then(|mut branches| branches.remove(&name))
+                    .unwrap_or(BranchRef { refname, ..BranchRef::default() });
+                (name, branch)
+            })
+            .collect()
+    })
+}
+
+const GIT_WORKERS: usize = 4;
+
+pub(crate) fn map_bounded<T: Sync, R: Send>(items: &[T], task: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        while let Some((index, item)) = {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            items.get(index).map(|item| (index, item))
+        } {
+            done.push((index, task(item)));
+        }
+        done
+    };
+    let mut results: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..GIT_WORKERS.min(items.len())).map(|_| scope.spawn(work)).collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("stack worker panicked"))
+            .collect()
+    });
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
+fn ahead_behind(repo: &Path, parent: &str, branch: &str) -> Option<(u32, u32)> {
+    let out = read(
         repo,
         &[
             "rev-list",
@@ -373,13 +453,11 @@ fn ahead_behind(repo: &Path, parent: &str, branch: &str) -> (u32, u32) {
             "--count",
             &format!("{parent}...{branch}"),
         ],
-    ) else {
-        return (0, 0);
-    };
+    )?;
     let mut parts = out.split_whitespace();
-    let behind = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let ahead = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    (ahead, behind)
+    let behind = parts.next()?.parse().ok()?;
+    let ahead = parts.next()?.parse().ok()?;
+    Some((ahead, behind))
 }
 
 fn stack_commits(repo: &Path, parent: &str, branch: &str) -> Vec<StackCommit> {
@@ -400,32 +478,6 @@ fn stack_commits(repo: &Path, parent: &str, branch: &str) -> Vec<StackCommit> {
             })
         })
         .collect()
-}
-
-fn upstream_of(repo: &Path, branch: &str) -> Option<String> {
-    read(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(upstream:short)",
-            &format!("refs/heads/{branch}"),
-        ],
-    )
-    .map(|s| s.trim().to_string())
-    .filter(|s| !s.is_empty())
-}
-
-fn last_commit_at(repo: &Path, branch: &str) -> String {
-    read(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(committerdate:iso-strict)",
-            &format!("refs/heads/{branch}"),
-        ],
-    )
-    .map(|s| s.trim().to_string())
-    .unwrap_or_default()
 }
 
 fn root_of(name: &str, parents: &HashMap<String, String>) -> Result<(String, u32), Vec<String>> {
@@ -464,10 +516,12 @@ fn describe_branch(
     parent: &str,
     level: u32,
     current: Option<&str>,
-    known: &HashSet<String>,
+    known: &HashMap<String, BranchRef>,
 ) -> StackBranch {
-    let exists = known.contains(name);
-    let parent_exists = known.contains(parent);
+    let branch_ref = known.get(name);
+    let parent_ref = known.get(parent);
+    let exists = branch_ref.is_some();
+    let parent_exists = parent_ref.is_some();
     let mut entry = StackBranch {
         name: name.to_string(),
         parent: parent.to_string(),
@@ -486,35 +540,50 @@ fn describe_branch(
         commit_count: 0,
         commits: Vec::new(),
     };
-    if !exists {
+    let Some(branch_ref) = branch_ref else {
         return entry;
-    }
-    entry.tip = rev(repo, name).unwrap_or_default();
-    entry.short_tip = if entry.tip.is_empty() {
-        String::new()
-    } else {
-        short_hash(repo, &entry.tip)
     };
-    entry.last_commit_at = last_commit_at(repo, name);
-    entry.upstream = upstream_of(repo, name);
-    if !parent_exists {
+    entry.tip = branch_ref.tip.clone();
+    entry.short_tip = branch_ref.short_tip.clone();
+    entry.last_commit_at = branch_ref.last_commit_at.clone();
+    entry.upstream = branch_ref.upstream.clone();
+    let Some(parent_ref) = parent_ref else {
         return entry;
-    }
-    let (ahead, behind) = ahead_behind(repo, parent, name);
+    };
+    let counts = ahead_behind(repo, &parent_ref.refname, &branch_ref.refname);
+    let (ahead, behind) = counts.unwrap_or_default();
     entry.ahead = ahead;
     entry.behind = behind;
     entry.commit_count = ahead;
-    entry.commits = stack_commits(repo, parent, name);
-    entry.needs_restack = !is_ancestor(repo, parent, name);
+    entry.needs_restack = counts.is_none() || behind > 0;
+    if ahead > 0 {
+        entry.commits = stack_commits(repo, &parent_ref.refname, &branch_ref.refname);
+    }
     entry
 }
 
 fn build_list(repo: &Path) -> Result<StackList, String> {
     absolute_git_dir(repo)?;
-    let parents = parent_map(repo);
-    let known: HashSet<String> = local_branches(repo).into_iter().collect();
-    let current = head_branch(repo);
-    let default = default_branch(repo);
+    let (parents, known, current, origin) = std::thread::scope(|scope| {
+        let parents = scope.spawn(|| parent_map(repo));
+        let current = scope.spawn(|| head_branch(repo));
+        let origin = scope.spawn(|| crate::pr::origin_default_branch(&repo.to_path_buf()).ok());
+        let known = branch_refs(repo);
+        Ok::<_, String>((
+            parents.join().map_err(|_| "stack config thread panicked")?,
+            known,
+            current.join().map_err(|_| "stack head thread panicked")?,
+            origin.join().map_err(|_| "stack origin thread panicked")?,
+        ))
+    })?;
+    let default = preferred_branch(
+        origin,
+        |name| {
+            let refname = format!("refs/heads/{name}");
+            known.values().any(|branch| branch.refname == refname)
+        },
+        || current.clone(),
+    );
 
     let mut errors: Vec<String> = Vec::new();
     let mut cycles: Vec<Vec<String>> = Vec::new();
@@ -554,16 +623,23 @@ fn build_list(repo: &Path) -> Result<StackList, String> {
         a_default.cmp(&b_default).then_with(|| a.cmp(b))
     });
 
-    for root in root_names {
-        let mut members = roots.remove(&root).unwrap_or_default();
-        members.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let mut members: Vec<(usize, String, u32)> = Vec::new();
+    for (index, root) in root_names.iter().enumerate() {
+        let mut branches = roots.remove(root).unwrap_or_default();
+        branches.retain(|(name, _)| !cycle_members.contains(name));
+        branches.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        members.extend(branches.into_iter().map(|(name, level)| (index, name, level)));
+    }
+    let described = map_bounded(&members, |(_, name, level)| {
+        let parent = parents.get(name).map(String::as_str).unwrap_or_default();
+        describe_branch(repo, name, parent, *level, current.as_deref(), &known)
+    });
+    let mut described = members.iter().map(|(index, _, _)| *index).zip(described).peekable();
+
+    for (index, root) in root_names.into_iter().enumerate() {
         let mut branches: Vec<StackBranch> = Vec::new();
-        for (name, level) in members {
-            if cycle_members.contains(&name) {
-                continue;
-            }
-            let parent = parents.get(&name).cloned().unwrap_or_default();
-            let entry = describe_branch(repo, &name, &parent, level, current.as_deref(), &known);
+        while let Some((_, entry)) = described.next_if(|(owner, _)| *owner == index) {
+            let (name, parent) = (&entry.name, &entry.parent);
             if !entry.exists {
                 errors.push(format!("Stack branch no longer exists: {name}"));
             } else if !entry.parent_exists {
@@ -576,15 +652,12 @@ fn build_list(repo: &Path) -> Result<StackList, String> {
         if branches.is_empty() {
             continue;
         }
-        let root_exists = known.contains(&root);
+        let root_ref = known.get(&root);
+        let root_exists = root_ref.is_some();
         if !root_exists {
             errors.push(format!("Stack base branch no longer exists: {root}"));
         }
-        let root_tip = if root_exists {
-            rev(repo, &root).unwrap_or_default()
-        } else {
-            String::new()
-        };
+        let root_tip = root_ref.map(|branch| branch.tip.clone()).unwrap_or_default();
         stacks.push(Stack {
             broken: !root_exists || branches.iter().any(|b| b.broken),
             needs_restack: branches.iter().any(|b| b.needs_restack),
@@ -672,7 +745,8 @@ fn build_plan(repo: &Path, branch: &str) -> Result<StackRestackPlan, String> {
     let Some(parent) = parents.get(branch).cloned() else {
         return Err(format!("{branch} is not part of a stack."));
     };
-    if !branch_exists(repo, branch) {
+    let tips = BranchTips::read(repo);
+    if tips.get(branch).is_none() {
         return Err(format!("Unknown branch: {branch}"));
     }
     ensure_no_cycle(&parents, branch, &parent)?;
@@ -680,27 +754,29 @@ fn build_plan(repo: &Path, branch: &str) -> Result<StackRestackPlan, String> {
     let mut steps: Vec<(String, String)> = vec![(branch.to_string(), parent)];
     steps.extend(descendants_of(branch, &parents));
 
-    let mut plan_steps: Vec<StackRestackStep> = Vec::new();
-    for (child, parent) in steps {
-        if !branch_exists(repo, &child) {
+    let plan_steps = map_bounded(&steps, |(child, parent)| {
+        let Some(child_tip) = tips.get(child) else {
             return Err(format!("Unknown branch: {child}"));
-        }
-        if !branch_exists(repo, &parent) {
+        };
+        let Some(parent_tip) = tips.get(parent) else {
             return Err(format!(
                 "The parent branch {parent} of {child} no longer exists."
             ));
-        }
-        let Some(base) = merge_base(repo, &parent, &child) else {
+        };
+        let Some(base) = merge_base(repo, parent_tip, child_tip) else {
             return Err(format!(
                 "{child} and {parent} do not share a common history."
             ));
         };
-        plan_steps.push(StackRestackStep {
-            branch: child,
-            parent,
+        Ok(StackRestackStep {
+            branch: child.clone(),
+            parent: parent.clone(),
             old_base: base,
-        });
-    }
+            planned_tip: Some(child_tip.clone()),
+        })
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
 
     Ok(StackRestackPlan {
         branch: branch.to_string(),
@@ -733,20 +809,18 @@ fn clear_plan(repo: &Path) {
 
 fn run_plan(repo: &Path, mut plan: StackRestackPlan) -> Result<RestackOutcome, String> {
     let mut restacked: Vec<String> = Vec::new();
+    let mut tips = BranchTips::read(repo);
     while !plan.pending.is_empty() {
         let step = plan.pending.remove(0);
-        if !branch_exists(repo, &step.branch) || !branch_exists(repo, &step.parent) {
+        let (Some(tip), Some(parent_tip)) = (tips.get(&step.branch), tips.get(&step.parent)) else {
             clear_plan(repo);
             return Err(format!(
                 "The stack changed while restacking: {} or {} is missing.",
                 step.branch, step.parent
             ));
-        }
-        let Some(parent_tip) = rev(repo, &step.parent) else {
-            clear_plan(repo);
-            return Err(format!("Unknown branch: {}", step.parent));
         };
-        if is_ancestor(repo, &parent_tip, &step.branch) {
+        let up_to_date = step.planned_tip.as_ref() == Some(tip) && step.old_base == *parent_tip;
+        if up_to_date || is_ancestor(repo, parent_tip, tip) {
             plan.skipped.push(step.branch.clone());
             continue;
         }
@@ -756,7 +830,7 @@ fn run_plan(repo: &Path, mut plan: StackRestackPlan) -> Result<RestackOutcome, S
                 "rebase",
                 "--autostash",
                 "--onto",
-                &parent_tip,
+                parent_tip,
                 &step.old_base,
                 &step.branch,
             ],
@@ -780,11 +854,12 @@ fn run_plan(repo: &Path, mut plan: StackRestackPlan) -> Result<RestackOutcome, S
         }
         plan.done.push(step.branch.clone());
         restacked.push(step.branch.clone());
+        tips = BranchTips::read(repo);
     }
 
     clear_plan(repo);
     if let Some(original) = plan.original_branch.clone() {
-        if branch_exists(repo, &original) && head_branch(repo).as_deref() != Some(&original) {
+        if tips.get(&original).is_some() && head_branch(repo).as_deref() != Some(&original) {
             let _ = run(repo, &["checkout", &original]);
         }
     }
@@ -1070,62 +1145,205 @@ fn is_squash_merged(repo: &Path, base: &str, branch: &str) -> bool {
     any
 }
 
+fn scan_changed_paths(
+    repo: &Path,
+    revisions: &str,
+    mut each: impl FnMut(&str, u64),
+) -> Option<()> {
+    let args = [
+        "log",
+        "--stdin",
+        "-z",
+        "--name-only",
+        "--root",
+        "--no-renames",
+        "--no-relative",
+        "--ignore-submodules=all",
+        "--no-show-signature",
+        "--no-color",
+        "--format=%x01%H %P",
+    ];
+    let span = crate::cmdlog::start(&repo.to_string_lossy(), &args);
+    let mut child = git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut input| input.write_all(revisions.as_bytes()).is_ok());
+    let mut commit: Option<(String, u64)> = None;
+    let mut complete = false;
+    if let Some(output) = child.stdout.take() {
+        let mut output = BufReader::new(output);
+        let (mut record, mut name) = (Vec::new(), Vec::new());
+        while let Ok(length) = output.read_until(0, &mut record) {
+            if length == 0 {
+                complete = true;
+                break;
+            }
+            let field = record.strip_suffix(b"\0").unwrap_or(&record);
+            let field = field.strip_prefix(b"\n").unwrap_or(field);
+            if let Some(header) = field.strip_prefix(b"\x01") {
+                if let Some((header, paths)) = commit.take() {
+                    each(&header, paths);
+                }
+                commit = Some((String::from_utf8_lossy(header).into_owned(), 0));
+            } else if let Some((_, paths)) = commit.as_mut().filter(|_| !field.is_empty()) {
+                name.clear();
+                name.extend(field.iter().filter(|byte| !byte.is_ascii_whitespace()));
+                let mut hash = DefaultHasher::new();
+                hash.write(&name);
+                *paths = paths.wrapping_add(hash.finish());
+            }
+            record.clear();
+        }
+    }
+    if !complete {
+        let _ = child.kill();
+    }
+    let success = child.wait().is_ok_and(|status| status.success()) && sent && complete;
+    span.finish(success);
+    if let Some((header, paths)) = commit {
+        each(&header, paths);
+    }
+    success.then_some(())
+}
+
+fn branches_without_counterpart<'a>(
+    repo: &Path,
+    base: &str,
+    branches: &[(&'a str, &str)],
+) -> Option<HashSet<&'a str>> {
+    let mut fork = base.to_string();
+    for chunk in branches.chunks(200) {
+        let mut args = vec!["merge-base", "--octopus", &fork];
+        args.extend(chunk.iter().map(|(_, tip)| *tip));
+        fork = read(repo, &args)?.lines().next()?.trim().to_string();
+    }
+    let mut own = format!("^{base}\n");
+    for (_, tip) in branches {
+        own.push_str(tip);
+        own.push('\n');
+    }
+    let (in_base, commits) = std::thread::scope(|scope| {
+        let in_base = scope.spawn(|| {
+            let mut paths = HashSet::new();
+            scan_changed_paths(repo, &format!("{base}\n^{fork}\n"), |_, key| {
+                paths.insert(key);
+            })
+            .map(|_| paths)
+        });
+        let mut commits = HashMap::new();
+        let scanned = scan_changed_paths(repo, &own, |header, key| {
+            let mut hashes = header.split(' ').filter(|hash| !hash.is_empty()).map(String::from);
+            if let Some(hash) = hashes.next() {
+                commits.insert(hash, (hashes.collect::<Vec<_>>(), key));
+            }
+        });
+        Some((in_base.join().ok()??, scanned.map(|_| commits)?))
+    })?;
+    Some(
+        branches
+            .iter()
+            .filter(|(_, tip)| {
+                let mut open = vec![*tip];
+                let mut seen = HashSet::new();
+                while let Some(hash) = open.pop() {
+                    let Some((parents, paths)) = commits.get(hash).filter(|_| seen.insert(hash)) else {
+                        continue;
+                    };
+                    if parents.len() < 2 && !in_base.contains(paths) {
+                        return true;
+                    }
+                    open.extend(parents.iter().map(String::as_str));
+                }
+                false
+            })
+            .map(|(name, _)| *name)
+            .collect(),
+    )
+}
+
 fn collect_cleanup(repo: &Path, stale_days: u32) -> Result<BranchCleanupReport, String> {
     absolute_git_dir(repo)?;
     let base = default_branch(repo);
-    let current = head_branch(repo);
-    let merged = merged_branches(repo, &base);
-    let merged_remotes = merged_remote_branches(repo, &base);
     let format = format!(
-        "--format=%(refname:short){SEP}%(objectname){SEP}%(committerdate:iso-strict){SEP}%(committerdate:unix){SEP}%(upstream:short){SEP}%(contents:subject)"
+        "--format=%(refname:short){SEP}%(objectname){SEP}%(objectname:short){SEP}%(committerdate:iso-strict){SEP}%(committerdate:unix){SEP}%(upstream:short){SEP}%(upstream:track,nobracket){SEP}%(contents:subject)"
     );
-    let out = read(repo, &["for-each-ref", &format, "refs/heads"]).unwrap_or_default();
+    let (current, merged, merged_remotes, out) = std::thread::scope(|scope| {
+        let current = scope.spawn(|| head_branch(repo));
+        let merged = scope.spawn(|| merged_branches(repo, &base));
+        let merged_remotes = scope.spawn(|| merged_remote_branches(repo, &base));
+        let out = read(repo, &["for-each-ref", &format, "refs/heads"]).unwrap_or_default();
+        Ok::<_, String>((
+            current.join().map_err(|_| "cleanup head thread panicked")?,
+            merged.join().map_err(|_| "cleanup merge thread panicked")?,
+            merged_remotes.join().map_err(|_| "cleanup remote thread panicked")?,
+            out,
+        ))
+    })?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
-    let mut candidates: Vec<CleanupCandidate> = Vec::new();
-    for line in out.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = line.splitn(6, SEP).collect();
-        if parts.len() < 5 {
-            continue;
+    let lines: Vec<&str> = out.lines().collect();
+    let unmerged: Vec<(&str, &str)> = lines
+        .iter()
+        .filter_map(|line| {
+            let mut parts = line.split(SEP).map(str::trim);
+            Some((parts.next()?, parts.next()?))
+        })
+        .filter(|(name, _)| {
+            !name.is_empty() && *name != base && current.as_deref() != Some(name) && !merged.contains(*name)
+        })
+        .collect();
+    let not_squashed = (unmerged.len() > GIT_WORKERS)
+        .then(|| branches_without_counterpart(repo, &base, &unmerged))
+        .flatten()
+        .unwrap_or_default();
+    let candidates = map_bounded(&lines, |line| {
+        let parts: Vec<&str> = line.splitn(8, SEP).collect();
+        if parts.len() < 7 {
+            return None;
         }
         let name = parts[0].trim().to_string();
         if name.is_empty() || name == base || current.as_deref() == Some(name.as_str()) {
-            continue;
+            return None;
         }
         let tip = parts[1].trim().to_string();
-        let last_commit_at = parts[2].trim().to_string();
-        let unix = parts[3].trim().parse::<i64>().unwrap_or(now);
+        let short_tip = parts[2].trim().to_string();
+        let last_commit_at = parts[3].trim().to_string();
+        let unix = parts[4].trim().parse::<i64>().unwrap_or(now);
         let upstream = {
-            let raw = parts[4].trim();
+            let raw = parts[5].trim();
             if raw.is_empty() {
                 None
             } else {
                 Some(raw.to_string())
             }
         };
-        let subject = parts.get(5).map(|s| s.trim().to_string()).unwrap_or_default();
+        let subject = parts.get(7).map(|s| s.trim().to_string()).unwrap_or_default();
         let age_days = ((now - unix).max(0) / 86_400) as u32;
-        let ahead = match upstream.as_deref() {
-            Some(up) => read(repo, &["rev-list", "--count", &format!("{up}..{name}")])
-                .and_then(|v| v.trim().parse::<u32>().ok())
-                .unwrap_or(0),
-            None => 0,
-        };
+        let ahead = parts[6]
+            .split(", ")
+            .find_map(|part| part.trim().strip_prefix("ahead ")?.parse::<u32>().ok())
+            .unwrap_or(0);
 
         let kind = if merged.contains(&name) {
             "merged"
-        } else if is_squash_merged(repo, &base, &name) {
+        } else if !not_squashed.contains(name.as_str()) && is_squash_merged(repo, &base, &name) {
             "squashMerged"
         } else if stale_days > 0 && age_days >= stale_days && ahead == 0 {
             "stale"
         } else {
-            continue;
+            return None;
         };
 
         let remote_merged = match upstream.as_deref() {
@@ -1136,7 +1354,7 @@ fn collect_cleanup(repo: &Path, stale_days: u32) -> Result<BranchCleanupReport, 
             None => false,
         };
 
-        candidates.push(CleanupCandidate {
+        Some(CleanupCandidate {
             name,
             kind: kind.to_string(),
             last_commit_at,
@@ -1145,12 +1363,12 @@ fn collect_cleanup(repo: &Path, stale_days: u32) -> Result<BranchCleanupReport, 
             has_upstream: upstream.is_some(),
             upstream,
             remote_merged,
-            short_tip: short_hash(repo, &tip),
+            short_tip,
             tip,
             subject,
-        });
-    }
-
+        })
+    });
+    let mut candidates: Vec<CleanupCandidate> = candidates.into_iter().flatten().collect();
     candidates.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(BranchCleanupReport {
         default_branch: base,
@@ -1677,5 +1895,79 @@ mod tests {
         let lonely = by_name.get("lonely-branch").unwrap();
         assert!(!lonely.has_upstream);
         assert!(!lonely.remote_merged, "without an upstream there is nothing to delete");
+    }
+
+    #[tokio::test]
+    async fn path_prefilter_never_drops_a_branch_git_cherry_accepts() {
+        let repo = TestRepo::new();
+        repo.commit("base.txt", "base\n", "root");
+        let branch = |name: &str, commits: &[(&str, &str)]| {
+            repo.git(&["checkout", "-q", "-b", name, "main"]);
+            for (file, content) in commits {
+                repo.commit(file, content, &format!("{name} {file}"));
+            }
+            repo.git(&["checkout", "-q", "main"]);
+        };
+        branch("picked", &[("one.txt", "1\n"), ("with space.txt", "2\n"), ("ü.txt", "3\n")]);
+        branch("half", &[("half.txt", "1\n"), ("missing.txt", "2\n")]);
+        branch("other-content", &[("same.txt", "branch\n")]);
+        branch("alone", &[("alone.txt", "1\n")]);
+        branch("renamed", &[]);
+        repo.git(&["checkout", "-q", "renamed"]);
+        repo.git(&["mv", "base.txt", "renamed base.txt"]);
+        repo.git(&["commit", "-q", "-m", "rename"]);
+        repo.git(&["checkout", "-q", "-b", "empty", "main"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "empty"]);
+        repo.git(&["checkout", "-q", "main"]);
+        let ahead = repo.commit("ahead.txt", "ahead\n", "main moves");
+        repo.git(&["cherry-pick", "main..picked"]);
+        repo.git(&["cherry-pick", "half~1"]);
+        repo.commit("same.txt", "main\n", "same path");
+        repo.git(&["checkout", "-q", "-b", "with-merge", "picked"]);
+        repo.git(&["merge", "-q", "--no-ff", "-m", "merge main", &ahead]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["cherry-pick", "renamed"]);
+        repo.git(&["config", "diff.renames", "true"]);
+
+        let names = ["picked", "half", "other-content", "alone", "renamed", "empty", "with-merge"];
+        let tips = names.map(|name| repo.git(&["rev-parse", name]));
+        let branches: Vec<_> = names.into_iter().zip(tips.iter().map(String::as_str)).collect();
+        let dropped = branches_without_counterpart(&repo.path, "main", &branches).unwrap();
+        let mut dropped: Vec<_> = dropped.into_iter().collect();
+        dropped.sort();
+        assert_eq!(dropped, ["alone", "empty", "half"]);
+        for name in ["picked", "renamed", "with-merge"] {
+            assert!(is_squash_merged(&repo.path, "main", name), "{name}");
+        }
+        for name in ["alone", "empty", "half", "other-content"] {
+            assert!(!is_squash_merged(&repo.path, "main", name), "{name}");
+        }
+        assert!(branches_without_counterpart(&repo.path, "no-such-branch", &branches).is_none());
+
+        let report = branch_cleanup_candidates(repo.path(), 0).await.unwrap();
+        let found: Vec<_> = report.candidates.iter().map(|c| (c.name.as_str(), c.kind.as_str())).collect();
+        assert_eq!(
+            found,
+            [("picked", "squashMerged"), ("renamed", "squashMerged"), ("with-merge", "squashMerged")]
+        );
+    }
+
+    #[tokio::test]
+    async fn restack_checks_a_branch_that_moved_after_planning() {
+        let repo = TestRepo::new();
+        let root = repo.commit("base.txt", "base\n", "root");
+        let parent = repo.commit("next.txt", "next\n", "next");
+        stack_create_branch(repo.path(), "child".into(), "main".into()).await.unwrap();
+        let plan = build_plan(&repo.path, "child").unwrap();
+        assert_eq!(plan.pending[0].old_base, parent);
+        assert!(!serde_json::to_string(&plan).unwrap().contains("planned"));
+        repo.git(&["reset", "-q", "--hard", &root]);
+        repo.commit("child.txt", "child\n", "child work");
+
+        let outcome = run_plan(&repo.path, plan).unwrap();
+        assert_eq!(outcome.restacked, ["child"]);
+        assert!(is_ancestor(&repo.path, "main", "child"));
+        let again = run_plan(&repo.path, build_plan(&repo.path, "child").unwrap()).unwrap();
+        assert_eq!((again.status.as_str(), again.skipped), ("noop", vec!["child".to_string()]));
     }
 }

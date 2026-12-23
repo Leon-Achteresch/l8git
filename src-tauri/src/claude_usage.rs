@@ -43,7 +43,10 @@ fn usage_result(
 /// this process.
 #[tauri::command]
 pub async fn fetch_claude_usage() -> Result<ClaudeUsageFetch, String> {
-    let Some(token) = read_claude_access_token() else {
+    let token = tokio::task::spawn_blocking(read_claude_access_token)
+        .await
+        .map_err(|error| error.to_string())?;
+    let Some(token) = token else {
         return Ok(usage_result(
             "unavailable",
             None,

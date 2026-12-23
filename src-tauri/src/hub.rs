@@ -6,11 +6,13 @@
 use crate::coded;
 use crate::error::{required, Label};
 use serde::{Deserialize, Serialize};
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::Value;
+use std::sync::{Arc, LazyLock};
 
 use crate::credentials::HttpsCredential;
-use crate::pr::{detect_provider, Provider, RemoteHandle};
-use crate::providers::http_client;
+use crate::pr::{detect_provider, revalidated, Provider, RemoteHandle, Replies};
+use crate::providers::{http_client, http_client_without_redirects, shared_client, SharedClient};
 use crate::secrets::{delete_secret, get_secret, set_secret};
 
 #[derive(Serialize, Clone)]
@@ -36,10 +38,43 @@ struct StoredSecret {
     provider: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct HubResponse {
     status: u16,
-    data: Value,
+    data: Arc<Box<RawValue>>,
+}
+
+static REPLIES: LazyLock<Replies> = LazyLock::new(|| Replies::new(8 * 1024 * 1024));
+
+pub(crate) fn sweep_replies() -> bool {
+    REPLIES.sweep()
+}
+
+#[derive(Deserialize)]
+struct GraphqlReply<'a> {
+    #[serde(borrow)]
+    data: Option<&'a RawValue>,
+    #[serde(borrow)]
+    errors: Option<&'a RawValue>,
+}
+
+fn reply_data(text: &str) -> serde_json::Result<Box<RawValue>> {
+    if text.trim().is_empty() {
+        return Ok(RawValue::NULL.to_owned());
+    }
+    serde_json::from_str(text).or_else(|_| to_raw_value(text))
+}
+
+fn failed_graphql(reply: &str) -> Option<Vec<Value>> {
+    if !reply.starts_with('{') {
+        return None;
+    }
+    match serde_json::from_str(reply).ok()? {
+        GraphqlReply { data: None, errors: Some(errors) } => {
+            serde_json::from_str(errors.get()).ok().filter(|errors: &Vec<Value>| !errors.is_empty())
+        }
+        _ => None,
+    }
 }
 
 fn norm_host(host: &str) -> Result<String, String> {
@@ -115,14 +150,14 @@ fn authed(
     }
 }
 
-async fn send(
+fn api_request(
     host: &str,
     provider: Provider,
     secret: &StoredSecret,
     method: &str,
     path: &str,
     body: Option<Value>,
-) -> Result<HubResponse, String> {
+) -> Result<reqwest::RequestBuilder, String> {
     let url = api_url(host, provider, path)?;
     let method = match method.to_ascii_uppercase().as_str() {
         "GET" => reqwest::Method::GET,
@@ -133,13 +168,23 @@ async fn send(
         other => return Err(coded!(HubMethodNotAllowed, method = other)),
     };
     let client = http_client()?;
-    let mut req = authed(client.request(method, &url), provider, secret);
-    req = match body {
+    let req = authed(client.request(method, &url), provider, secret);
+    Ok(match body {
         Some(b) => req.json(&b),
         // GitHub's star/follow endpoints require an explicit zero length on PUT.
         None => req.header("Content-Length", "0"),
-    };
-    let res = req.send().await.map_err(|e| format!("{host}: {e}"))?;
+    })
+}
+
+async fn send(host: &str, request: reqwest::RequestBuilder) -> Result<HubResponse, String> {
+    read_reply(host, request.send().await.map_err(|e| format!("{host}: {e}"))?).await
+}
+
+async fn send_revalidated(host: &str, key: &str, request: reqwest::RequestBuilder) -> Result<HubResponse, String> {
+    revalidated(&REPLIES, key, request, host, |_| (), async |res| read_reply(host, res).await).await
+}
+
+async fn read_reply(host: &str, res: reqwest::Response) -> Result<HubResponse, String> {
     let status = res.status();
     if !status.is_success() {
         if let Some(error) = crate::provider_rate_limit::response_error(&res) {
@@ -161,22 +206,17 @@ async fn send(
             .unwrap_or_else(|| crate::pr::trunc_chars(text.trim(), 300));
         return Err(format!("{host} {}: {msg}", status.as_u16()));
     }
-    let text = res.text().await.map_err(|e| format!("{host}: {e}"))?;
-    let data = if text.trim().is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_str(&text).unwrap_or(Value::String(text))
-    };
-    if let Some(errors) = data["errors"].as_array().filter(|e| !e.is_empty()) {
+    let body = res.bytes().await.map_err(|e| format!("{host}: {e}"))?;
+    let data = reply_data(&String::from_utf8_lossy(&body)).map_err(|e| format!("{host}: {e}"))?;
+    drop(body);
+    if let Some(errors) = failed_graphql(data.get()) {
         // GraphQL reports partial failures with 200; surface them when nothing came back.
-        if data["data"].is_null() {
-            return Err(match errors[0]["message"].as_str() {
-                Some(msg) => format!("{host}: {msg}"),
-                None => coded!(HubGraphqlFailed, host = host),
-            });
-        }
+        return Err(match errors[0]["message"].as_str() {
+            Some(msg) => format!("{host}: {msg}"),
+            None => coded!(HubGraphqlFailed, host = host),
+        });
     }
-    Ok(HubResponse { status: status.as_u16(), data })
+    Ok(HubResponse { status: status.as_u16(), data: Arc::new(data) })
 }
 
 fn load_secret(host: &str, login: &str) -> Result<StoredSecret, String> {
@@ -219,7 +259,8 @@ async fn viewer(host: &str, provider: Provider, secret: &StoredSecret) -> Result
     } else {
         "/user"
     };
-    let v = send(host, provider, secret, "GET", path, None).await?.data;
+    let reply = send(host, api_request(host, provider, secret, "GET", path, None)?).await?;
+    let v: Value = serde_json::from_str(reply.data.get()).map_err(|e| format!("{host}: {e}"))?;
     let s = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     let (login, name, avatar) = match provider {
         Provider::GitLab => (s("username"), s("name"), s("avatar_url")),
@@ -246,7 +287,11 @@ async fn store_account(
     secret: StoredSecret,
 ) -> Result<HubAccount, String> {
     let account = viewer(host, provider, &secret).await?;
-    let key = secret_key(host, &account.login);
+    save_account(account, secret).await
+}
+
+async fn save_account(account: HubAccount, secret: StoredSecret) -> Result<HubAccount, String> {
+    let key = secret_key(&account.host, &account.login);
     let raw = serde_json::to_string(&secret).map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || set_secret(&key, &raw))
         .await
@@ -363,17 +408,28 @@ pub async fn hub_connect(
         }
         other => return Err(coded!(HubUnknownSignInMethod, method = other)),
     };
+    let viewers = secrets.into_iter().map(|secret| {
+        let host = host.clone();
+        tokio::spawn(async move { viewer(&host, provider, &secret).await.map(|account| (account, secret)) })
+    });
     let mut out = Vec::new();
-    for secret in secrets {
-        out.push(store_account(&host, provider, secret).await?);
+    for viewer in viewers.collect::<Vec<_>>() {
+        let (account, secret) = viewer.await.map_err(|e| e.to_string())??;
+        out.push(save_account(account, secret).await?);
     }
     Ok(out)
+}
+
+fn forget_replies(host: &str, login: &str) {
+    let account = format!("{}/", secret_key(host, login));
+    REPLIES.entries().retain(|key, _| !key.starts_with(&account));
 }
 
 #[tauri::command]
 pub async fn hub_disconnect(host: String, login: String) -> Result<(), String> {
     let host = norm_host(&host)?;
     let key = secret_key(&host, &login);
+    forget_replies(&host, &login);
     tokio::task::spawn_blocking(move || {
         let secret = load_secret(&host, &login).ok();
         delete_secret(&key)?;
@@ -414,12 +470,18 @@ pub async fn hub_api(
     body: Option<Value>,
 ) -> Result<HubResponse, String> {
     let host = norm_host(&host)?;
-    let (h, l) = (host.clone(), login);
-    let secret = tokio::task::spawn_blocking(move || load_secret(&h, &l))
+    let account = secret_key(&host, &login);
+    let h = host.clone();
+    let secret = tokio::task::spawn_blocking(move || load_secret(&h, &login))
         .await
         .map_err(|e| e.to_string())??;
     let provider = account_provider(&host, &secret)?;
-    send(&host, provider, &secret, &method, &path, body).await
+    let repeatable = body.is_none() && method.eq_ignore_ascii_case("GET");
+    let request = api_request(&host, provider, &secret, &method, &path, body)?;
+    match provider {
+        Provider::GitHub | Provider::GitLab if repeatable => send_revalidated(&host, &format!("{account}{path}"), request).await,
+        _ => send(&host, request).await,
+    }
 }
 
 #[derive(Serialize)]
@@ -467,7 +529,7 @@ fn download_path(full_name: &str, kind: &str, id: u64) -> Result<(String, String
 }
 
 /// Bounded local-only download. Authenticate only the API request; signed storage
-/// redirects are fetched with a fresh unauthenticated client and HTTPS only.
+/// redirects are fetched with a separate unauthenticated client and HTTPS only.
 #[tauri::command]
 pub async fn hub_download(
     host: String,
@@ -479,7 +541,7 @@ pub async fn hub_download(
     let host = norm_host(&host)?;
     let (path, file_name) = download_path(&full_name, &kind, id)?;
     let url = api_url(&host, Provider::GitHub, &path)?;
-    download_github_bytes(host, login, url, file_name, 64).await
+    download_github_bytes(host, login, url, file_name, MAX_DOWNLOAD_MIB).await
 }
 
 #[tauri::command]
@@ -498,12 +560,140 @@ pub async fn hub_screenshot_attachment(
     download_github_bytes(host, login, url, asset_id, 12).await
 }
 
+#[tauri::command]
+pub async fn hub_download_save(
+    host: String,
+    login: String,
+    full_name: String,
+    kind: String,
+    id: u64,
+    path: String,
+) -> Result<u64, String> {
+    let host = norm_host(&host)?;
+    let (api_path, _) = download_path(&full_name, &kind, id)?;
+    let url = api_url(&host, Provider::GitHub, &api_path)?;
+    let response = open_github_download(host, login, url).await?;
+    save_download(response, path, MAX_DOWNLOAD_MIB).await
+}
+
+#[tauri::command]
+pub async fn hub_job_log(
+    host: String,
+    login: String,
+    full_name: String,
+    id: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let host = norm_host(&host)?;
+    let (path, _) = download_path(&full_name, "job_logs", id)?;
+    let url = api_url(&host, Provider::GitHub, &path)?;
+    let response = open_github_download(host, login, url).await?;
+    job_log_bytes(response).await.map(tauri::ipc::Response::new)
+}
+
+const MAX_DOWNLOAD_MIB: usize = 64;
+const MAX_LOG_TEXT_BYTES: usize = 16 * 1024 * 1024;
+const QUEUED_CHUNKS: usize = 8;
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+fn download_too_large(limit_mib: usize) -> String {
+    format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it")
+}
+
+fn download_type(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string()
+}
+
+async fn collect_download(mut response: reqwest::Response, limit: usize, too_large: &str) -> Result<Vec<u8>, String> {
+    let expected = response.content_length().unwrap_or(0);
+    if expected > limit as u64 {
+        return Err(too_large.into());
+    }
+    let mut bytes = Vec::with_capacity(expected as usize);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Download interrupted".to_string())?
+    {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(too_large.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn job_log_bytes(response: reqwest::Response) -> Result<Vec<u8>, String> {
+    if download_type(&response).to_ascii_lowercase().contains("zip") {
+        return Err("zip".into());
+    }
+    collect_download(response, MAX_LOG_TEXT_BYTES, "too-large").await
+}
+
+fn write_chunks(
+    path: String,
+    mut queue: tokio::sync::mpsc::Receiver<impl AsRef<[u8]>>,
+) -> Result<crate::exports::ExportFile, String> {
+    let mut export = crate::exports::ExportFile::create(path)?;
+    while let Some(chunk) = queue.blocking_recv() {
+        export.write(chunk.as_ref())?;
+    }
+    Ok(export)
+}
+
+async fn save_download(mut response: reqwest::Response, path: String, limit_mib: usize) -> Result<u64, String> {
+    let limit = (limit_mib * 1024 * 1024) as u64;
+    if response.content_length().is_some_and(|size| size > limit) {
+        return Err(download_too_large(limit_mib));
+    }
+    let (chunks, queue) = tokio::sync::mpsc::channel(QUEUED_CHUNKS);
+    let writer = tokio::task::spawn_blocking(move || write_chunks(path, queue));
+    let mut size = 0u64;
+    let received = loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                size += chunk.len() as u64;
+                if size > limit {
+                    break Err(download_too_large(limit_mib));
+                }
+                if chunks.send(chunk).await.is_err() {
+                    break Ok(());
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(_) => break Err("Download interrupted".to_string()),
+        }
+    };
+    drop(chunks);
+    let export = writer.await.map_err(|e| e.to_string())?;
+    received?;
+    let export = export?;
+    tokio::task::spawn_blocking(move || export.commit())
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(size)
+}
+
 async fn download_github_bytes(
     host: String, login: String, url: String, file_name: String, limit_mib: usize,
 ) -> Result<HubDownload, String> {
     use base64::Engine;
-    use std::time::Duration;
-    let limit = limit_mib * 1024 * 1024;
+    let response = open_github_download(host, login, url).await?;
+    let content_type = download_type(&response);
+    let bytes = collect_download(response, limit_mib * 1024 * 1024, &download_too_large(limit_mib)).await?;
+    Ok(HubDownload {
+        size: bytes.len(),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        content_type,
+        file_name,
+    })
+}
+
+async fn open_github_download(host: String, login: String, url: String) -> Result<reqwest::Response, String> {
     let (h, l) = (host.clone(), login);
     let secret = tokio::task::spawn_blocking(move || load_secret(&h, &l))
         .await
@@ -512,12 +702,9 @@ async fn download_github_bytes(
     if provider != Provider::GitHub {
         return Err("Downloads are only supported on GitHub".into());
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(90))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http_client_without_redirects()?;
     let mut response = authed(client.get(&url), provider, &secret)
+        .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .await
         .map_err(|_| "GitHub download request failed".to_string())?;
@@ -537,9 +724,10 @@ async fn download_github_bytes(
         {
             return Err("Download redirect must use HTTPS without credentials".into());
         }
-        let unsigned = reqwest::Client::builder()
-            .timeout(Duration::from_secs(90))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+        static UNSIGNED: SharedClient = SharedClient::new(None);
+        let unsigned = shared_client(
+            &UNSIGNED,
+            reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5
                     || attempt.url().scheme() != "https"
                     || !attempt.url().username().is_empty()
@@ -549,11 +737,11 @@ async fn download_github_bytes(
                 } else {
                     attempt.follow()
                 }
-            }))
-            .build()
-            .map_err(|e| e.to_string())?;
+            }),
+        )?;
         response = unsigned
             .get(target)
+            .timeout(DOWNLOAD_TIMEOUT)
             .send()
             .await
             .map_err(|_| "Artifact storage download failed".to_string())?;
@@ -567,37 +755,7 @@ async fn download_github_bytes(
             response.status().as_u16()
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|size| size > limit as u64)
-    {
-        return Err(format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it"));
-    }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Download interrupted".to_string())?
-    {
-        if bytes.len().saturating_add(chunk.len()) > limit {
-            return Err(
-                format!("Download exceeds the {limit_mib} MiB in-app limit; open GitHub to download it"),
-            );
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(HubDownload {
-        size: bytes.len(),
-        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        content_type,
-        file_name,
-    })
+    Ok(response)
 }
 
 #[derive(Serialize, Debug)]
@@ -886,15 +1044,24 @@ pub struct IdentityInfo {
     fingerprint: String,
 }
 
+const IDENTITY_KEYS: [&str; 5] = ["user.name", "user.email", "gpg.format", "user.signingkey", "commit.gpgsign"];
+
 fn identity_info(repo: &std::path::PathBuf) -> Result<IdentityInfo, String> {
     use sha2::{Digest, Sha256};
-    let mut effective = std::collections::BTreeMap::new();
-    let mut local = std::collections::BTreeMap::new();
-    for key in ["user.name", "user.email", "gpg.format", "user.signingkey", "commit.gpgsign"] {
-        // Read actual configuration, not safe_git's deliberate command-line overrides.
-        effective.insert(key.to_string(), crate::git::run_git(repo, &["config", "--get", "--default", "", key])?.trim_end_matches(['\r', '\n']).to_string());
-        local.insert(key.to_string(), crate::git::run_git(repo, &["config", "--local", "--get", "--default", "", key])?.trim_end_matches(['\r', '\n']).to_string());
-    }
+    // Read actual configuration, not safe_git's deliberate command-line overrides.
+    let read = |args: &[&str]| -> Result<std::collections::BTreeMap<String, String>, String> {
+        let listed = crate::git::run_git(repo, args)?;
+        let mut values = IDENTITY_KEYS.map(|key| (key.to_string(), String::new())).into_iter().collect::<std::collections::BTreeMap<_, _>>();
+        for entry in listed.split_terminator('\0') {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+            if let Some(known) = values.get_mut(key) {
+                *known = value.trim_end_matches(['\r', '\n']).to_string();
+            }
+        }
+        Ok(values)
+    };
+    let effective = read(&["config", "-z", "--list"])?;
+    let local = read(&["config", "-z", "--local", "--list"])?;
     let bytes = serde_json::to_vec(&(&effective, &local)).map_err(|e| e.to_string())?;
     Ok(IdentityInfo { effective, local, fingerprint: crate::hex(&Sha256::digest(bytes)) })
 }
@@ -1324,6 +1491,24 @@ mod tests {
     }
 
     #[test]
+    fn identity_values_match_what_git_resolves_for_each_key() {
+        let fixture = WorktreeFixture::new(); let repo = fixture.0.join("repo");
+        let config = repo.join(".git/config");
+        std::fs::write(repo.join(".git/extra"), "[user]\n\temail = included@example.test\n[gpg \"ssh\"]\n\tprogram = other\n").unwrap();
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[user]\n\tname = First\n\tname = \"Last = \\\"quoted\\\"\"\n\temail = own@example.test\n[include]\n\tpath = extra\n[Commit]\n\tgpgSign\n[GPG]\n\tformat =\n");
+        std::fs::write(&config, text).unwrap();
+        let info = identity_info(&repo).unwrap();
+        for key in super::IDENTITY_KEYS {
+            let read = |scope: &[&str]| fixture.git(&repo, &[&["config"], scope, &["--get", "--default", "", key]].concat()).trim_end().to_string();
+            assert_eq!(info.effective[key], read(&[]), "{key}");
+            assert_eq!(info.local[key], read(&["--local"]), "{key}");
+        }
+        assert_eq!(info.effective["user.name"], "Last = \"quoted\"");
+        assert_eq!(info.effective["user.email"], "included@example.test");
+    }
+
+    #[test]
     fn download_routes_are_fixed_and_require_valid_identifiers() {
         assert_eq!(
             download_path("owner/repo", "job_logs", 4).unwrap(),
@@ -1344,6 +1529,86 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn replies_reach_the_renderer_unchanged_and_plain_text_becomes_a_string() {
+        for (body, data) in [
+            ("{\"b\": 1, \"a\": [1.50, null]}", "{\"b\": 1, \"a\": [1.50, null]}"),
+            (" [1] \n", "[1]"),
+            ("", "null"),
+            (" \n", "null"),
+            ("not json", "\"not json\""),
+            ("{\"cut\": ", "\"{\\\"cut\\\": \""),
+        ] {
+            assert_eq!(reply_data(body).unwrap().get(), data, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unchanged_replies_are_revalidated_with_the_token_of_their_own_account() {
+        use crate::pr::http_fixture::{reply, Fixture};
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let revision = Arc::new(AtomicU32::new(1));
+        let served = revision.clone();
+        let known = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = known.clone();
+        let server = Fixture::start(move |line, headers| {
+            let header = |name: &str| headers.lines().find_map(|line| line.split_once(": ").filter(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.to_string()));
+            let token = header("authorization").unwrap_or_default();
+            if token.contains("expired") {
+                return reply(401, "", "{\"message\":\"Bad credentials\"}");
+            }
+            let etag = format!("\"{}-{}\"", token.replace(' ', "-"), served.load(SeqCst));
+            let sent = header("if-none-match");
+            seen.lock().unwrap().push(sent.clone());
+            if sent.as_deref() == Some(&etag) {
+                return reply(304, "", "");
+            }
+            let status = if line.contains("/stats") { 202 } else { 200 };
+            reply(status, &format!("ETag: {etag}\r\n"), &format!("[\"{token}\", {}]", served.load(SeqCst)))
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let read = async |login: &str, token: &str, path: &str| {
+            let request = client.get(format!("{}{path}", server.url)).header("Authorization", token);
+            let key = format!("{}{path}", secret_key("cache.test", login));
+            send_revalidated("cache.test", &key, request).await.map(|reply| serde_json::to_string(&reply).unwrap())
+        };
+        let own = |token: &str, revision: u32| Ok(format!("{{\"status\":200,\"data\":[\"{token}\", {revision}]}}"));
+        for _ in 0..2 {
+            assert_eq!(read("ann", "ann-token", "/issues").await, own("ann-token", 1));
+            assert_eq!(read("bob", "bob-token", "/issues").await, own("bob-token", 1));
+        }
+        assert_eq!(std::mem::take(&mut *known.lock().unwrap()), [None, None, Some("\"ann-token-1\"".into()), Some("\"bob-token-1\"".into())]);
+        revision.store(2, SeqCst);
+        assert_eq!(read("ann", "ann-token", "/issues").await, own("ann-token", 2));
+        assert_eq!(read("ann", "expired", "/issues").await, Err("cache.test 401: Bad credentials".into()));
+        known.lock().unwrap().clear();
+        for _ in 0..2 {
+            assert!(read("ann", "ann-token", "/stats").await.unwrap().starts_with("{\"status\":202"));
+        }
+        assert_eq!(*known.lock().unwrap(), [None, None]);
+        forget_replies("cache.test", "ann");
+        let left = |login: &str| REPLIES.entries().keys().filter(|key| key.starts_with(&secret_key("cache.test", login))).count();
+        assert_eq!((left("ann"), left("bob")), (0, 1));
+    }
+
+    #[test]
+    fn graphql_errors_only_fail_a_reply_without_data() {
+        let failed = |reply: &str| failed_graphql(reply).map(|errors| errors[0]["message"].clone());
+        assert_eq!(failed(r#"{"data":null,"errors":[{"message":"no"}]}"#), Some("no".into()));
+        assert_eq!(failed(r#"{"errors":[{"type":"X"}],"extra":1}"#), Some(Value::Null));
+        for reply in [
+            r#"{"data":{"a":1},"errors":[{"message":"no"}]}"#,
+            r#"{"data":null,"errors":[]}"#,
+            r#"{"errors":"text"}"#,
+            r#"{"data":null}"#,
+            r#"[{"errors":[1]}]"#,
+            "null",
+            "\"errors\"",
+        ] {
+            assert_eq!(failed(reply), None, "{reply}");
+        }
+    }
 
     #[test]
     fn api_url_stays_on_account_host() {
@@ -1367,5 +1632,88 @@ mod tests {
     fn parses_gh_status_logins() {
         let s = "github.com\n  ✓ Logged in to github.com account alice (keyring)\n  - Active account: true\n  ✓ Logged in to github.com account bob (GH_TOKEN)\n";
         assert_eq!(parse_gh_logins(s), vec!["alice", "bob"]);
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use crate::pr::http_fixture::{reply, Fixture};
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("l8git-download-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn file(&self) -> String {
+            self.0.join("artifact.zip").to_string_lossy().into()
+        }
+
+        fn names(&self) -> Vec<String> {
+            std::fs::read_dir(&self.0).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into()).collect()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn get(server: &Fixture) -> reqwest::Response {
+        reqwest::Client::builder().no_proxy().build().unwrap().get(&server.url).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn saved_downloads_replace_the_target_with_the_exact_bytes() {
+        let body = (0..600_000u32).map(|n| char::from(b'a' + (n % 23) as u8)).collect::<String>();
+        let sent = body.clone();
+        let server = Fixture::start(move |_, _| reply(200, "", &sent));
+        let folder = Folder::new("exact");
+        std::fs::write(folder.file(), "old").unwrap();
+        let size = save_download(get(&server).await, folder.file(), 1).await.unwrap();
+        assert_eq!(size, body.len() as u64);
+        assert_eq!(std::fs::read_to_string(folder.file()).unwrap(), body);
+        assert_eq!(folder.names(), ["artifact.zip"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(folder.file()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_downloads_keep_the_old_file_and_leave_no_temporary_file() {
+        let big = "x".repeat(1024 * 1024 + 1);
+        let declared = reply(200, "", &big);
+        let chunked = [b"HTTP/1.1 200 Fixture\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec(), format!("{:x}\r\n{big}\r\n0\r\n\r\n", big.len()).into_bytes()].concat();
+        let cut_off = b"HTTP/1.1 200 Fixture\r\nContent-Length: 1000\r\n\r\nshort".to_vec();
+        for (response, expected) in [(declared, "1 MiB"), (chunked, "1 MiB"), (cut_off, "interrupted")] {
+            let server = Fixture::start(move |_, _| response.clone());
+            let folder = Folder::new("failed");
+            std::fs::write(folder.file(), "old").unwrap();
+            let error = save_download(get(&server).await, folder.file(), 1).await.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(std::fs::read_to_string(folder.file()).unwrap(), "old");
+            assert_eq!(folder.names(), ["artifact.zip"]);
+        }
+        let server = Fixture::start(|_, _| reply(200, "", "body"));
+        assert!(save_download(get(&server).await, "relative.zip".into(), 1).await.is_err());
+        assert!(save_download(get(&server).await, "/missing-l8git-folder/a.zip".into(), 1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn job_logs_arrive_as_plain_bytes_and_refuse_archives_and_oversized_text() {
+        let server = Fixture::start(|_, _| reply(200, "Content-Type: text/plain\r\n", "\u{feff}line ä\n"));
+        assert_eq!(job_log_bytes(get(&server).await).await.unwrap(), "\u{feff}line ä\n".as_bytes());
+        let server = Fixture::start(|_, _| reply(200, "Content-Type: application/ZIP\r\n", "PK"));
+        assert_eq!(job_log_bytes(get(&server).await).await.unwrap_err(), "zip");
+        let server = Fixture::start(|_, _| format!("HTTP/1.1 200 Fixture\r\nContent-Length: {}\r\n\r\n", MAX_LOG_TEXT_BYTES + 1).into_bytes());
+        assert_eq!(job_log_bytes(get(&server).await).await.unwrap_err(), "too-large");
     }
 }

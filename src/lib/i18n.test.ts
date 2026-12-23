@@ -43,4 +43,15 @@ describe("i18n", () => {
     expect(isAppLocale("kl")).toBe(false);
     expect(isAppLocale(undefined)).toBe(false);
   });
+
+  it("liefert unterschiedliche feste t-Referenzen bei Sprachwechsel", async () => {
+    await changeAppLanguage("de");
+    const tDe = i18n.getFixedT("de");
+    await changeAppLanguage("en");
+    const tEn = i18n.getFixedT("en");
+    expect(tDe).not.toBe(tEn);
+    expect(tDe("settings.languageTitle")).toBe("Sprache");
+    expect(tEn("settings.languageTitle")).toBe("Language");
+    await changeAppLanguage("de");
+  });
 });

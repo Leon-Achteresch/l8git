@@ -4,6 +4,8 @@ import {
   buildInboxSections,
   checkStateForRun,
   inboxBadgeCount,
+  inboxSectionsForRepo,
+  mergeInboxSections,
   resolveDefaultBranch,
   type InboxPullRequest,
   type InboxRepoInput,
@@ -16,15 +18,12 @@ function pr(overrides: Partial<InboxPullRequest> & { number: number }): InboxPul
     state: 'open',
     is_draft: false,
     author: 'someone',
-    author_avatar: null,
     source_branch: 'feature',
     target_branch: 'main',
     html_url: '',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-02T00:00:00Z',
-    labels: [],
     reviewers: [],
-    provider: 'github',
     ...overrides,
   };
 }
@@ -36,7 +35,6 @@ function run(overrides: Partial<InboxWorkflowRun> & { id: number }): InboxWorkfl
     conclusion: 'success',
     workflow_id: 1,
     head_branch: 'main',
-    head_sha: 'abc',
     run_number: overrides.id,
     event: 'push',
     created_at: '2026-01-01T00:00:00Z',
@@ -58,6 +56,41 @@ function repo(overrides: Partial<InboxRepoInput> & { hostId: string }): InboxRep
 }
 
 describe('inbox aggregation', () => {
+  it('merges per-repo sections into the same result as one combined build', () => {
+    const repos = ['a', 'b'].map((hostId, index) =>
+      repo({
+        hostId,
+        viewerLogin: 'me',
+        prs: [
+          pr({ number: 1, author: 'me', updated_at: '2026-01-05T00:00:00Z' }),
+          pr({ number: 2, author: 'me', updated_at: `2026-01-0${6 + index}T00:00:00Z` }),
+          pr({ number: 3, author: 'me', updated_at: 'invalid' }),
+          pr({ number: 4, reviewers: [{ login: 'Me' }] }),
+        ],
+        runs: [run({ id: index + 1, conclusion: 'failure' })],
+      })
+    );
+    const merged = mergeInboxSections(
+      repos.map(({ viewerLogin, ...base }) => inboxSectionsForRepo(base, viewerLogin))
+    );
+    expect(merged).toEqual(buildInboxSections(repos));
+    expect(merged.myPrs.map((item) => item.key)).toEqual([
+      'b:/repos/b#2',
+      'a:/repos/a#2',
+      'a:/repos/a#1',
+      'b:/repos/b#1',
+      'a:/repos/a#3',
+      'b:/repos/b#3',
+    ]);
+  });
+
+  it('reuses the sections of an unchanged repo until the viewer changes', () => {
+    const { viewerLogin: _, ...base } = repo({ hostId: 'a', prs: [pr({ number: 1, author: 'me' })] });
+    const mine = inboxSectionsForRepo(base, 'me');
+    expect(inboxSectionsForRepo(base, 'me')).toBe(mine);
+    expect(inboxSectionsForRepo(base, 'other').myPrs).toEqual([]);
+  });
+
   it('splits my pull requests from the review queue per viewer login', () => {
     const sections = buildInboxSections([
       repo({
@@ -65,8 +98,8 @@ describe('inbox aggregation', () => {
         viewerLogin: 'Leon',
         prs: [
           pr({ number: 1, author: 'leon' }),
-          pr({ number: 2, author: 'mara', reviewers: [{ login: 'leon', avatar: null }] }),
-          pr({ number: 3, author: 'mara', reviewers: [{ login: 'kai', avatar: null }] }),
+          pr({ number: 2, author: 'mara', reviewers: [{ login: 'leon' }] }),
+          pr({ number: 3, author: 'mara', reviewers: [{ login: 'kai' }] }),
           pr({ number: 4, author: 'leon', state: 'closed' }),
         ],
       }),

@@ -94,6 +94,7 @@ export default function AgentReviewsScreen() {
       ) : (
         <FlatList
           data={sessions}
+          windowSize={9}
           keyExtractor={(item) => `${item.hostId}:${item.worktreePath}`}
           contentContainerClassName="px-5 pb-16 pt-1"
           showsVerticalScrollIndicator={false}

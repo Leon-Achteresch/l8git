@@ -1,8 +1,7 @@
-import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { GitCommitHorizontal } from "lucide-react";
 
-import { CommandGroup, CommandItem, CommandSeparator } from "@/components/ui/command";
+import { PaletteGroup, PaletteItem } from "@/components/app/palette/palette-list";
 import type { CrossRepoCommitResults } from "@/lib/cross-repo-commit-search";
 import { formatRelative } from "@/lib/format";
 import { repoLabel } from "@/lib/repo-store";
@@ -17,11 +16,9 @@ export function CrossRepoCommitGroups({
 }) {
   const { t } = useTranslation();
   return groups.map((g) => (
-    <Fragment key={g.path}>
-      <CommandSeparator />
-      <CommandGroup heading={t("appSearch.groupRepoCommits", { repo: repoLabel(g.path) })}>
+      <PaletteGroup key={g.path} heading={t("appSearch.groupRepoCommits", { repo: repoLabel(g.path) })}>
         {g.hits.map((c) => (
-          <CommandItem
+          <PaletteItem
             key={c.hash}
             value={`xcommit:${g.path}:${c.hash}`}
             onSelect={() => onSelect(g.path, c.hash)}
@@ -34,9 +31,8 @@ export function CrossRepoCommitGroups({
             <span className="max-w-[30%] shrink-0 truncate text-[0.625rem] text-muted-foreground">
               {c.author} · {formatRelative(c.date)}
             </span>
-          </CommandItem>
+          </PaletteItem>
         ))}
-      </CommandGroup>
-    </Fragment>
+      </PaletteGroup>
   ));
 }

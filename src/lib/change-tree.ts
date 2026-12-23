@@ -17,6 +17,8 @@ export type ChangeTreeItem =
     }
   | { type: "file"; row: ChangeRow; depth: number };
 
+const compareNames = new Intl.Collator().compare;
+
 function emptyNode(name: string, path: string): ChangeTreeNode {
   return { name, path, dirs: new Map(), files: [], fileCount: 0 };
 }
@@ -57,7 +59,7 @@ export function flattenChangeTree(
   const out: ChangeTreeItem[] = [];
 
   function visit(node: ChangeTreeNode, depth: number) {
-    const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const dirs = [...node.dirs.values()].sort((a, b) => compareNames(a.name, b.name));
     for (const dir of dirs) {
       const id = `${idPrefix}${dir.path}`;
       out.push({
@@ -71,7 +73,7 @@ export function flattenChangeTree(
       }
     }
 
-    const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
+    const files = [...node.files].sort((a, b) => compareNames(a.path, b.path));
     for (const row of files) out.push({ type: "file", row, depth });
   }
 

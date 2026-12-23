@@ -61,6 +61,8 @@ export type Slot = {
   lastUsedAt: number;
 };
 
+const snapshotEncoder = new TextEncoder();
+
 const slots: Slot[] = [];
 let recyclerEl: HTMLDivElement | null = null;
 let adapter: SlotAdapter | null = null;
@@ -285,7 +287,7 @@ function pickSlotFor(leafId: string): PickResult {
 export type AcquireParams = {
   leafId: string;
   container: HTMLDivElement;
-  snapshot: string | null;
+  snapshot: Uint8Array | null;
   altScreen: boolean;
   drainRing: (write: (bytes: Uint8Array) => void) => void;
   shellExited: boolean;
@@ -344,7 +346,7 @@ function bindSlot(slot: Slot, p: AcquireParams): void {
 
   if (p.snapshot) {
     try {
-      slot.term.write(p.snapshot);
+      slot.term.write(new TextDecoder().decode(p.snapshot));
     } catch (e) {
       console.warn("[l8git] snapshot replay failed:", e);
     }
@@ -519,7 +521,7 @@ function setupResizeObserver(slot: Slot, p: AcquireParams): void {
 }
 
 export type SerializeOutput = {
-  snapshot: string | null;
+  snapshot: Uint8Array | null;
   cols: number;
   rows: number;
   altScreen: boolean;
@@ -534,11 +536,13 @@ export function releaseSlot(leafId: string): SerializeOutput | null {
 }
 
 function serializeSlot(slot: Slot): SerializeOutput {
-  let snapshot: string | null = null;
+  let snapshot: Uint8Array | null = null;
   try {
-    snapshot = slot.serializeAddon.serialize({
-      scrollback: Math.min(SNAPSHOT_SCROLLBACK_CAP, SCROLLBACK),
-    });
+    snapshot = snapshotEncoder.encode(
+      slot.serializeAddon.serialize({
+        scrollback: Math.min(SNAPSHOT_SCROLLBACK_CAP, SCROLLBACK),
+      }),
+    );
   } catch (e) {
     console.warn("[l8git] serialize failed:", e);
   }

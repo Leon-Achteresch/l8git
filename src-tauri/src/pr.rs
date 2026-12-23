@@ -1,16 +1,23 @@
+mod gitea;
 mod github;
 mod gitlab;
 mod bitbucket;
 mod guards;
+mod views;
+#[cfg(test)]
+pub(crate) mod http_fixture;
+use gitea::*;
 pub use github::*;
 pub use gitlab::*;
 pub use bitbucket::*;
+pub use views::*;
 
 use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
@@ -21,7 +28,21 @@ use tokio::task::JoinSet;
 
 use crate::credentials::{read_https_credential, HttpsCredential};
 use crate::git::{run_git, run_git_merged_output};
-use crate::providers::{bitbucket_collect_paginated_values, bitbucket_send_authed, http_client};
+use crate::providers::{bitbucket_collect_pages, bitbucket_send_authed, http_client};
+
+pub(crate) fn sweep_patch_caches() -> bool {
+    sweep_file_cache()
+        | sweep_diff_cache()
+        | REPLIES.sweep()
+        | views::sweep_sent_rows()
+}
+
+fn into_array(value: Value) -> Vec<Value> {
+    match value {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    }
+}
 
 #[derive(Serialize, Clone)]
 pub struct PullRequest {
@@ -50,7 +71,7 @@ pub struct Reviewer {
     avatar: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PullRequestDetail {
     #[serde(flatten)]
     base: PullRequest,
@@ -64,7 +85,7 @@ pub struct PullRequestDetail {
     auto_merge_method: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrCommit {
     hash: String,
     short_hash: String,
@@ -97,7 +118,7 @@ pub struct PrFile {
     patch: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrComment {
     id: String,
     author: String,
@@ -126,7 +147,7 @@ pub struct ReviewDraftComment {
     pub start_side: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrReview {
     id: String,
     author: String,
@@ -142,7 +163,7 @@ pub struct PrConversation {
     reviews: Vec<PrReview>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PrCheck {
     name: String,
     status: String,
@@ -340,6 +361,14 @@ pub fn provider_capabilities(provider: Provider, host: &str) -> ProviderCapabili
 
 const REMOTE_CONFIG_TTL: Duration = Duration::from_secs(10);
 
+async fn off_runtime<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 fn git_config_files(repo: &std::path::Path) -> Option<[PathBuf; 2]> {
     let dot_git = repo.join(".git");
     if dot_git.is_dir() {
@@ -411,10 +440,9 @@ fn remote_config(path: &PathBuf) -> RemoteConfig {
         }
     }
     if let (Ok(_), Some(stamp)) = (&raw, stamp) {
-        cache
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .insert(path.clone(), (Instant::now(), stamp, config.clone()));
+        let mut cache = cache.lock().unwrap_or_else(|err| err.into_inner());
+        cache.retain(|_, (at, _, _)| at.elapsed() < REMOTE_CONFIG_TTL);
+        cache.insert(path.clone(), (Instant::now(), stamp, config.clone()));
     }
     config
 }
@@ -684,21 +712,138 @@ async fn bitbucket_commit_author_avatar_for_sha(
     }
 }
 
+const AVATARS_PER_LIST: usize = 100;
+const AVATAR_LISTS_PER_ROUND: usize = 3;
+const AVATAR_LIST_ROUNDS: usize = 3;
+const MIN_LISTED_AVATARS: usize = 3;
+
+type ListedAvatars = Vec<(String, Option<String>)>;
+
+#[derive(Deserialize)]
+struct ListedCommit {
+    sha: String,
+    author: Option<ListedAuthor>,
+}
+
+#[derive(Deserialize)]
+struct ListedAuthor {
+    avatar_url: Option<String>,
+}
+
+async fn github_listed_commits(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    sha: &str,
+) -> Option<ListedAvatars> {
+    let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}&limit={AVATARS_PER_LIST}", encode_uri_component(sha));
+    let res = github_request(client, cred, reqwest::Method::GET, &url, None).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let commits: Vec<ListedCommit> = res.json().await.ok()?;
+    Some(commits.into_iter().map(|commit| (commit.sha, commit.author.and_then(|author| author.avatar_url))).collect())
+}
+
+async fn bitbucket_listed_commits(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    host: &str,
+    sha: &str,
+) -> Option<ListedAvatars> {
+    let url = format!(
+        "{commits_url}/{}?pagelen={AVATARS_PER_LIST}&fields=values.hash,values.author.user.links.avatar.href",
+        encode_uri_component(sha)
+    );
+    let res = bitbucket_send_authed(client, &url, cred, host).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let commits = into_array(res.json::<Value>().await.ok()?.get_mut("values")?.take());
+    let avatar = |commit: &Value| commit["author"]["user"]["links"]["avatar"]["href"].as_str().map(str::to_string);
+    Some(commits.iter().map(|commit| (str_or_empty(&commit["hash"]), avatar(commit))).collect())
+}
+
+async fn listed_commit_avatars<F: std::future::Future<Output = Option<ListedAvatars>> + Send + 'static>(
+    missing: &mut Vec<String>,
+    list: impl Fn(String) -> F,
+) -> Vec<CommitAvatarEntry> {
+    let mut found = Vec::new();
+    let mut tried = HashSet::new();
+    for _ in 0..AVATAR_LIST_ROUNDS {
+        if missing.len() < MIN_LISTED_AVATARS {
+            break;
+        }
+        let lists = missing.len().div_ceil(AVATARS_PER_LIST).min(AVATAR_LISTS_PER_ROUND);
+        let lists = if tried.is_empty() { lists } else { AVATAR_LISTS_PER_ROUND };
+        let starts = (0..lists)
+            .map(|at| missing[at * missing.len() / lists].clone())
+            .filter(|sha| tried.insert(sha.clone()))
+            .collect::<Vec<_>>();
+        let mut listed = HashMap::new();
+        let mut requests = JoinSet::new();
+        for sha in starts {
+            requests.spawn(list(sha));
+        }
+        while let Some(commits) = requests.join_next().await {
+            listed.extend(commits.ok().flatten().unwrap_or_default());
+        }
+        missing.retain(|sha| match listed.remove(sha) {
+            Some(author_avatar) => {
+                found.push(CommitAvatarEntry { hash: sha.clone(), author_avatar });
+                false
+            }
+            None => true,
+        });
+    }
+    found
+}
+
+async fn listed_commit_avatars_github(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    missing: &mut Vec<String>,
+) -> Vec<CommitAvatarEntry> {
+    listed_commit_avatars(missing, |sha| {
+        let (client, cred, url) = (client.clone(), cred.clone(), commits_url.to_owned());
+        async move { github_listed_commits(&client, &cred, &url, &sha).await }
+    })
+    .await
+}
+
+async fn listed_commit_avatars_bitbucket(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    host: &str,
+    missing: &mut Vec<String>,
+) -> Vec<CommitAvatarEntry> {
+    listed_commit_avatars(missing, |sha| {
+        let (client, cred, url, host) = (client.clone(), cred.clone(), commits_url.to_owned(), host.to_owned());
+        async move { bitbucket_listed_commits(&client, &cred, &url, &host, &sha).await }
+    })
+    .await
+}
+
 async fn resolve_unique_commit_avatars_github(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     h: &RemoteHandle,
-    hashes: Vec<String>,
+    mut hashes: Vec<String>,
 ) -> Vec<CommitAvatarEntry> {
+    let mut out = Vec::new();
+    if h.provider == Provider::GitHub {
+        let url = github_repo_api_url(h, "commits");
+        out = listed_commit_avatars_github(client, cred, &url, &mut hashes).await;
+    }
     let sem = Arc::new(Semaphore::new(14));
     let mut set = JoinSet::new();
     for sha in hashes {
         let sem = sem.clone();
         let client = client.clone();
-        let cred = HttpsCredential {
-            username: cred.username.clone(),
-            password: cred.password.clone(),
-        };
+        let cred = cred.clone();
         let api_base = provider_api_base(h);
         let owner = h.owner.clone();
         let repo = h.repo.clone();
@@ -707,7 +852,6 @@ async fn resolve_unique_commit_avatars_github(
             github_commit_author_avatar_for_sha(&client, &cred, &api_base, &owner, &repo, sha).await
         });
     }
-    let mut out = Vec::new();
     while let Some(joined) = set.join_next().await {
         if let Ok(entry) = joined {
             out.push(entry);
@@ -720,17 +864,21 @@ async fn resolve_unique_commit_avatars_bitbucket(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     h: &RemoteHandle,
-    hashes: Vec<String>,
+    mut hashes: Vec<String>,
 ) -> Vec<CommitAvatarEntry> {
+    let mut out = match bitbucket_api_base(&h.host) {
+        Ok(api) => {
+            let url = format!("{api}/repositories/{}/{}/commits", h.owner, h.repo);
+            listed_commit_avatars_bitbucket(client, cred, &url, &h.host, &mut hashes).await
+        }
+        Err(_) => Vec::new(),
+    };
     let sem = Arc::new(Semaphore::new(10));
     let mut set = JoinSet::new();
     for sha in hashes {
         let sem = sem.clone();
         let client = client.clone();
-        let cred = HttpsCredential {
-            username: cred.username.clone(),
-            password: cred.password.clone(),
-        };
+        let cred = cred.clone();
         let host = h.host.clone();
         let owner = h.owner.clone();
         let repo = h.repo.clone();
@@ -739,7 +887,6 @@ async fn resolve_unique_commit_avatars_bitbucket(
             bitbucket_commit_author_avatar_for_sha(&client, &cred, &host, &owner, &repo, sha).await
         });
     }
-    let mut out = Vec::new();
     while let Some(joined) = set.join_next().await {
         if let Ok(entry) = joined {
             out.push(entry);
@@ -827,7 +974,11 @@ pub fn strip_remote_prefix(repo: &PathBuf, name: &str) -> Result<String, String>
 }
 
 #[tauri::command]
-pub fn pr_create_web_url(path: String, branch: String) -> Result<String, String> {
+pub async fn pr_create_web_url(path: String, branch: String) -> Result<String, String> {
+    off_runtime(move || pr_create_web_url_blocking(path, branch)).await
+}
+
+fn pr_create_web_url_blocking(path: String, branch: String) -> Result<String, String> {
     let p = repo_path(&path);
     if !p.is_dir() {
         return Err(coded!(PathNotFolder));
@@ -935,11 +1086,7 @@ pub async fn pr_create(
             )
             .await?;
             let v = github_read_json(res, &h.host).await?;
-            let mut pr = gh_map_pr(&v);
-            if gitea {
-                pr.provider = Provider::Gitea.as_str().to_string();
-            }
-            Ok(pr)
+            Ok(gh_map_provider_pr(&h, &v))
         }
         Provider::GitLab => {
             let title = if draft {
@@ -992,20 +1139,38 @@ pub async fn pr_create(
     }
 }
 
-// Per-session avatar cache. Keys are `(repo_path, commit_hash)`; entries
-// expire after 24h so long-running instances re-verify occasionally.
-// `Option<String>` preserves "known to have no avatar" so we don't retry the
-// API for those hashes every reload.
-struct AvatarCacheEntry {
-    url: Option<String>,
-    fetched_at: Instant,
+// Per-session avatar cache. Entries expire after 24h so long-running instances
+// re-verify occasionally. `None` preserves "known to have no avatar" so we
+// don't retry the API for those hashes every reload.
+#[derive(Default)]
+struct RepoAvatars {
+    urls: HashSet<Arc<str>>,
+    commits: HashMap<Box<str>, (Option<Arc<str>>, Instant)>,
 }
 
-fn avatar_cache() -> &'static Mutex<HashMap<(String, String), AvatarCacheEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), AvatarCacheEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+impl RepoAvatars {
+    fn insert(&mut self, hash: &str, url: Option<&str>, now: Instant) {
+        if self.commits.len() >= MAX_CACHED_AVATARS {
+            *self = Self::default();
+        }
+        let url = url.map(|url| match self.urls.get(url) {
+            Some(known) => known.clone(),
+            None => {
+                let url: Arc<str> = url.into();
+                self.urls.insert(url.clone());
+                url
+            }
+        });
+        self.commits.insert(hash.into(), (url, now));
+    }
 }
 
+fn avatar_cache() -> &'static Mutex<HashMap<String, RepoAvatars>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, RepoAvatars>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+const MAX_CACHED_AVATARS: usize = 20_000;
 const AVATAR_CACHE_TTL: Duration = Duration::from_secs(60 * 60 * 24);
 
 #[tauri::command]
@@ -1038,22 +1203,19 @@ pub async fn resolve_repo_commit_avatars(
     let mut missing: Vec<String> = Vec::new();
     let now = Instant::now();
     {
-        let mut cache = avatar_cache().lock().map_err(|e| e.to_string())?;
+        let cache = avatar_cache().lock().map_err(|e| e.to_string())?;
+        let known = cache.get(&path);
         for h in &unique {
-            let key = (path.clone(), h.clone());
-            if let Some(entry) = cache.get(&key) {
-                if now.duration_since(entry.fetched_at) < AVATAR_CACHE_TTL {
+            match known.and_then(|repo| repo.commits.get(h.as_str())) {
+                Some((url, at)) if now.duration_since(*at) < AVATAR_CACHE_TTL => {
                     cached.push(CommitAvatarEntry {
                         hash: h.clone(),
-                        author_avatar: entry.url.clone(),
+                        author_avatar: url.as_deref().map(str::to_owned),
                     });
-                    continue;
                 }
+                _ => missing.push(h.clone()),
             }
-            missing.push(h.clone());
         }
-        // Drop expired entries opportunistically to cap memory growth.
-        cache.retain(|_, v| now.duration_since(v.fetched_at) < AVATAR_CACHE_TTL);
     }
 
     if missing.is_empty() {
@@ -1087,26 +1249,18 @@ pub async fn resolve_repo_commit_avatars(
     // don't spam the API on subsequent reloads.
     {
         let mut cache = avatar_cache().lock().map_err(|e| e.to_string())?;
+        // Drop expired entries opportunistically to cap memory growth.
+        cache.retain(|_, repo| {
+            repo.commits.retain(|_, (_, at)| now.duration_since(*at) < AVATAR_CACHE_TTL);
+            !repo.commits.is_empty()
+        });
+        let repo = cache.entry(path).or_default();
         let answered: HashSet<&str> = fetched.iter().map(|e| e.hash.as_str()).collect();
         for entry in &fetched {
-            cache.insert(
-                (path.clone(), entry.hash.clone()),
-                AvatarCacheEntry {
-                    url: entry.author_avatar.clone(),
-                    fetched_at: now,
-                },
-            );
+            repo.insert(&entry.hash, entry.author_avatar.as_deref(), now);
         }
-        for h in &missing {
-            if !answered.contains(h.as_str()) {
-                cache.insert(
-                    (path.clone(), h.clone()),
-                    AvatarCacheEntry {
-                        url: None,
-                        fetched_at: now,
-                    },
-                );
-            }
+        for h in missing.iter().filter(|hash| !answered.contains(hash.as_str())) {
+            repo.insert(h, None, now);
         }
     }
 
@@ -1203,40 +1357,52 @@ pub async fn pr_default_branch(path: String) -> Result<Option<String>, String> {
     Ok(resolved)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PullRequestPage {
     pub items: Vec<PullRequest>,
     pub next_page: Option<u64>,
+    #[serde(skip)]
+    last_page: u64,
 }
 
 async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle, page: u64, history: bool) -> Result<PullRequestPage, String> {
-    let (items, more): (Vec<PullRequest>, bool) = match h.provider {
+    match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
-            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page=50&page={page}&sort=updated&direction=desc"));
-            let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-            let val = github_read_json(res, &h.host).await?;
-            let arr = val.as_array().ok_or("Invalid pull request response")?;
-            (arr.iter().map(gh_map_pr).collect(), arr.len() == 50)
+            let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
+            let size = if history || h.provider == Provider::Gitea { 50 } else { 100 };
+            let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page={size}&limit={size}&page={page}&sort={sort}&direction=desc"));
+            github_revalidated(client, cred, &url, &REPLIES, async |res| {
+                let linked = has_next_page(&res);
+                let last_page = linked_last_page(&res).unwrap_or(0);
+                let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
+                let more = linked || (h.provider == Provider::GitHub && prs.len() == size);
+                let provider = h.provider.as_str();
+                let items = prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect();
+                Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
+            })
+            .await
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
-            let val = gl_get_json(client, cred, h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}")).await?;
-            let arr = val.as_array().ok_or("Invalid merge request response")?;
-            (arr.iter().map(gl_map_mr).collect(), arr.len() == 50)
+            let url = gitlab_project_url(h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}"));
+            let request = gl_builder(client, cred, reqwest::Method::GET, &url);
+            revalidated(&REPLIES, &url, request, "GitLab", |_| (), async |res| {
+                let last_page = header_value(&res, "x-total-pages").unwrap_or(0);
+                let val = gl_read_json(res, &h.host).await?;
+                let arr = val.as_array().ok_or("Invalid merge request response")?;
+                let next_page = (arr.len() == 50).then_some(page + 1);
+                Ok(PullRequestPage { items: arr.iter().map(gl_map_mr).collect(), next_page, last_page })
+            })
+            .await
         }
         Provider::Bitbucket => {
-            let api = bitbucket_api_base(&h.host)?;
             let state = if history { "state=MERGED&state=DECLINED&state=SUPERSEDED" } else { "state=OPEN" };
-            let url = format!("{api}/repositories/{}/{}/pullrequests?pagelen=50&page={page}&{state}&sort=-updated_on", h.owner, h.repo);
-            let res = bitbucket_send_authed(client, &url, cred, &h.host).await?;
-            let val = bb_read_json(res, &h.host).await?;
-            let arr = val["values"].as_array().ok_or("Invalid pull request response")?;
-            (arr.iter().map(bb_map_pr).collect(), val["next"].as_str().is_some_and(|s| !s.is_empty()))
+            let (items, more, last_page) = bb_list_page(client, cred, h, page, state).await?;
+            Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
         }
-        Provider::Unsupported => return Err(unsupported_provider_err(&h.host)),
-    };
-    Ok(PullRequestPage { items, next_page: more.then_some(page + 1) })
+        Provider::Unsupported => Err(unsupported_provider_err(&h.host)),
+    }
 }
 
 /// Explicit history pagination; no silent 500-entry cutoff or speculative requests.
@@ -1248,22 +1414,29 @@ pub async fn pr_list_page(path: String, page: u64, history: bool) -> Result<Pull
     list_page(&http_client()?, &cred, &h, page, history).await
 }
 
+async fn open_pull_requests(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<PullRequest>, String> {
+    let last = &AtomicU64::new(0);
+    let pages = fetch_pages(u64::MAX, last, |page| async move {
+        let found = list_page(client, cred, h, page, false).await?;
+        last.fetch_max(found.last_page, Relaxed);
+        Ok((found.items, found.next_page.is_some()))
+    })
+    .await?;
+    Ok(pages.into_iter().flatten().collect())
+}
+
+async fn open_and_recent_pull_requests(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<PullRequest>, String> {
+    let (mut out, recent) = tokio::try_join!(open_pull_requests(client, cred, h), list_page(client, cred, h, 1, true))?;
+    let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
+    out.extend(recent.items.into_iter().filter(|pr| seen.insert(pr.number)));
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let h = parse_origin_url(&repo_path(&path))?;
     let cred = credential(&h).await?;
-    let client = http_client()?;
-    let mut out = Vec::new();
-    let mut page = 1;
-    loop {
-        let result = list_page(&client, &cred, &h, page, false).await?;
-        out.extend(result.items);
-        match result.next_page { Some(next) => page = next, None => break }
-    }
-    let recent = list_page(&client, &cred, &h, 1, true).await?;
-    let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
-    out.extend(recent.items.into_iter().filter(|pr| seen.insert(pr.number)));
-    Ok(out)
+    open_and_recent_pull_requests(&http_client()?, &cred, &h).await
 }
 
 #[tauri::command]
@@ -1301,7 +1474,14 @@ pub async fn pr_files(path: String, number: u64) -> Result<Vec<PrFile>, String> 
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
-        Provider::GitHub | Provider::Gitea => gh_files(&client, &cred, &h, number).await,
+        Provider::GitHub | Provider::Gitea => {
+            let url = github_repo_api_url(&h, &format!("pulls/{number}/files"));
+            let mut files = gh_files(&client, &cred, &h.host, &url).await?;
+            if h.provider == Provider::Gitea {
+                files.iter_mut().for_each(gitea_file_status);
+            }
+            Ok(files)
+        }
         Provider::Bitbucket => bb_files(&client, &cred, &h, number).await,
         Provider::GitLab => gl_files(&client, &cred, &h, number).await,
         Provider::Unsupported => Err(unsupported_provider_err(&h.host)),
@@ -1330,16 +1510,21 @@ pub async fn pr_file_patch(
         let cred = credential(&h).await?;
         let client = http_client()?;
         let url = github_repo_api_url(&h, &format!("pulls/{number}"));
-        return guards::with_pinned_patch(&expected,
-            || guards::read_github_patch_pins(&client, &cred, &h.host, &url),
-            || gh_file_patch(&client, &cred, &h, number, &file),
-        ).await;
+        if h.provider == Provider::Gitea {
+            return gitea_file_patch(&client, &cred, &h.host, &url, &file, Some(&expected)).await;
+        }
+        return gh_pinned_file_patch(&client, &cred, &h.host, &url, &file, &expected).await;
     }
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
-        Provider::GitHub | Provider::Gitea => {
-            gh_file_patch(&client, &cred, &h, number, &file).await
+        Provider::GitHub => {
+            let url = github_repo_api_url(&h, &format!("pulls/{number}/files"));
+            gh_file_patch(&client, &cred, &h.host, &url, &file).await
+        }
+        Provider::Gitea => {
+            let url = github_repo_api_url(&h, &format!("pulls/{number}"));
+            gitea_file_patch(&client, &cred, &h.host, &url, &file, None).await
         }
         Provider::Bitbucket => bb_file_patch(&client, &cred, &h, number, &file).await,
         Provider::GitLab => gl_file_patch(&client, &cred, &h, number, &file).await,
@@ -1354,7 +1539,11 @@ pub async fn pr_conversation(path: String, number: u64) -> Result<PrConversation
     let cred = credential(&h).await?;
     let client = http_client()?;
     match h.provider {
-        Provider::GitHub | Provider::Gitea => gh_conversation(&client, &cred, &h, number).await,
+        Provider::GitHub => gh_conversation(&client, &cred, &h, number).await,
+        Provider::Gitea => {
+            let repo_url = github_repo_api_url(&h, "");
+            gitea_conversation(&client, &cred, &h.host, &repo_url, number).await
+        }
         Provider::Bitbucket => bb_conversation(&client, &cred, &h, number).await,
         Provider::GitLab => gl_conversation(&client, &cred, &h, number).await,
         Provider::Unsupported => Err(unsupported_provider_err(&h.host)),
@@ -1369,12 +1558,12 @@ pub async fn pr_checks(path: String, number: u64) -> Result<Vec<PrCheck>, String
     let client = http_client()?;
     match h.provider {
         Provider::GitHub => {
-            let d = gh_detail(&client, &cred, &h, number).await?;
-            gh_checks(&client, &cred, &h, &d.head_sha).await
+            let head_sha = gh_detail(&client, &cred, &h, number).await?.head_sha;
+            gh_checks(&client, &cred, &h, &head_sha).await
         }
         Provider::Gitea => {
-            let d = gh_detail(&client, &cred, &h, number).await?;
-            gh_legacy_commit_statuses(&client, &cred, &h, &d.head_sha).await
+            let head_sha = gh_detail(&client, &cred, &h, number).await?.head_sha;
+            gh_legacy_commit_statuses(&client, &cred, &h, &head_sha).await
         }
         Provider::Bitbucket => bb_checks(&client, &cred, &h, number).await,
         Provider::GitLab => gl_checks(&client, &cred, &h, number).await,
@@ -1397,12 +1586,11 @@ pub async fn repo_commit_checks(path: String) -> Result<RepoCommitChecks, String
             return Err(github_only(Label::HubChecks));
         }
         let url = github_repo_api_url(&h, "commits/HEAD");
-        let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
         // 409 = empty repository: nothing to check yet.
-        if res.status() == reqwest::StatusCode::CONFLICT {
+        let Some(sha) = gh_default_head(&client, &cred, &h.host, &url).await? else {
             return Ok(RepoCommitChecks { head_sha: String::new(), checks: vec![] });
-        }
-        str_or_empty(&github_read_json(res, &h.host).await?["sha"])
+        };
+        sha
     } else {
         run_git_merged_output(&p, &["rev-parse", "HEAD"])?
             .trim()
@@ -1436,21 +1624,26 @@ pub async fn repo_commit_checks(path: String) -> Result<RepoCommitChecks, String
     Ok(RepoCommitChecks { head_sha, checks })
 }
 
-async fn gl_post_inline_comment(
+async fn gl_post_inline_comments(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     h: &RemoteHandle,
     number: u64,
-    comment: &ReviewDraftComment,
+    comments: &[ReviewDraftComment],
 ) -> Result<(), String> {
+    if comments.is_empty() {
+        return Ok(());
+    }
     let mr = gl_get_json(client, cred, h, &format!("merge_requests/{number}")).await?;
     let url = gitlab_project_url(h, &format!("merge_requests/{number}/discussions"));
-    let payload = match gl_discussion_position(&mr, &comment.path, comment.line) {
-        Some(position) => json!({ "body": comment.body, "position": position }),
-        None => json!({ "body": comment.body }),
-    };
-    let res = gl_request(client, cred, reqwest::Method::POST, &url, Some(payload)).await?;
-    gl_read_json(res, &h.host).await?;
+    for comment in comments {
+        let payload = match gl_discussion_position(&mr, &comment.path, comment.line) {
+            Some(position) => json!({ "body": comment.body, "position": position }),
+            None => json!({ "body": comment.body }),
+        };
+        let res = gl_request(client, cred, reqwest::Method::POST, &url, Some(payload)).await?;
+        gl_read_json(res, &h.host).await?;
+    }
     Ok(())
 }
 
@@ -1584,7 +1777,7 @@ pub async fn pr_add_comment(
                 return Ok(());
             }
             if let Some(comment) = anchor {
-                return gl_post_inline_comment(&client, &cred, &h, number, &comment).await;
+                return gl_post_inline_comments(&client, &cred, &h, number, &[comment]).await;
             }
             let url = gitlab_project_url(&h, &format!("merge_requests/{number}/notes"));
             let res = gl_request(
@@ -1654,9 +1847,7 @@ pub async fn pr_submit_review(
             Ok(())
         }
         Provider::GitLab => {
-            for comment in &drafts {
-                gl_post_inline_comment(&client, &cred, &h, number, comment).await?;
-            }
+            gl_post_inline_comments(&client, &cred, &h, number, &drafts).await?;
             let action = match ev.as_str() {
                 "APPROVE" | "APPROVED" => Some("approve"),
                 "UNAPPROVE" | "REQUEST_CHANGES" => Some("unapprove"),
@@ -1883,38 +2074,41 @@ pub async fn pr_checkout(path: String, number: u64) -> Result<PrCheckoutResult, 
         Provider::Unsupported => return Err(unsupported_provider_err(&h.host)),
     };
 
-    run_git_merged_output(
-        &p,
-        &[
-            "fetch",
-            "origin",
-            &format!("{ref_spec}:{local_branch}"),
-        ],
-    )
-    .or_else(|e| {
-        // branch may already exist; retry with force update
-        if e.contains("already exists") || e.contains("rejected") {
-            run_git_merged_output(
-                &p,
-                &[
-                    "fetch",
-                    "origin",
-                    &format!("+{ref_spec}:{local_branch}"),
-                ],
-            )
-        } else {
-            Err(e)
-        }
-    })?;
-    run_git_merged_output(&p, &["checkout", &local_branch])?;
-    Ok(PrCheckoutResult {
-        branch: local_branch,
+    off_runtime(move || {
+        run_git_merged_output(
+            &p,
+            &[
+                "fetch",
+                "origin",
+                &format!("{ref_spec}:{local_branch}"),
+            ],
+        )
+        .or_else(|e| {
+            // branch may already exist; retry with force update
+            if e.contains("already exists") || e.contains("rejected") {
+                run_git_merged_output(
+                    &p,
+                    &[
+                        "fetch",
+                        "origin",
+                        &format!("+{ref_spec}:{local_branch}"),
+                    ],
+                )
+            } else {
+                Err(e)
+            }
+        })?;
+        run_git_merged_output(&p, &["checkout", &local_branch])?;
+        Ok(PrCheckoutResult {
+            branch: local_branch,
+        })
     })
+    .await
 }
 
 // ========= GitHub Actions – Workflow Runs =========
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkflowRun {
     id: u64,
     name: String,
@@ -1937,7 +2131,7 @@ pub struct WorkflowRun {
     workflow_path: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkflowStep {
     name: String,
     status: String,
@@ -1947,7 +2141,7 @@ pub struct WorkflowStep {
     completed_at: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkflowJob {
     id: u64,
     run_id: u64,
@@ -1971,13 +2165,18 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
         return Err(github_only(Label::WorkflowRuns));
     }
     let cred = credential(&h).await?;
-    let client = http_client()?;
-    let url = github_repo_api_url(&h, "actions/runs?per_page=30");
-    let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
-    let v = github_read_json(res, &h.host).await?;
-    let runs = v["workflow_runs"].as_array().cloned().unwrap_or_default();
+    workflow_runs(&http_client()?, &cred, &h).await
+}
+
+async fn workflow_runs(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<WorkflowRun>, String> {
+    let url = github_repo_api_url(h, "actions/runs?per_page=30");
+    github_revalidated(client, cred, &url, &REPLIES, async |res| Ok(gh_map_workflow_runs(&github_read_json(res, &h.host).await?))).await
+}
+
+fn gh_map_workflow_runs(v: &Value) -> Vec<WorkflowRun> {
+    let runs = v["workflow_runs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::with_capacity(runs.len());
-    for r in &runs {
+    for r in runs {
         out.push(WorkflowRun {
             id: r["id"].as_u64().unwrap_or(0),
             name: str_or_empty(&r["name"]),
@@ -2020,7 +2219,7 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
                 .map(|s| s.to_string()),
         });
     }
-    Ok(out)
+    out
 }
 
 #[tauri::command]
@@ -2033,11 +2232,13 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
     let cred = credential(&h).await?;
     let client = http_client()?;
     let url = github_repo_api_url(&h, &format!("actions/runs/{run_id}/jobs?per_page=100"));
-    let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
-    let v = github_read_json(res, &h.host).await?;
-    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    github_revalidated(&client, &cred, &url, &REPLIES, async |res| Ok(gh_map_workflow_jobs(&github_read_json(res, &h.host).await?))).await
+}
+
+fn gh_map_workflow_jobs(v: &Value) -> Vec<WorkflowJob> {
+    let jobs = v["jobs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::with_capacity(jobs.len());
-    for j in &jobs {
+    for j in jobs {
         let steps: Vec<WorkflowStep> = j["steps"]
             .as_array()
             .map(|arr| {
@@ -2086,7 +2287,7 @@ pub async fn get_workflow_jobs(path: String, run_id: u64) -> Result<Vec<Workflow
             steps,
         });
     }
-    Ok(out)
+    out
 }
 
 #[tauri::command]
@@ -2225,7 +2426,7 @@ pub async fn pr_check_annotations(
         );
         let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
         let v = github_read_json(res, &h.host).await?;
-        let arr = v.as_array().cloned().unwrap_or_default();
+        let arr = v.as_array().map(Vec::as_slice).unwrap_or_default();
         let len = arr.len();
         for a in arr {
             out.push(CheckAnnotation {
@@ -2544,7 +2745,11 @@ pub async fn pr_resolve_thread(
 
 /// Returns sorted list of .yml/.yaml filenames inside .github/workflows/
 #[tauri::command]
-pub fn list_workflow_files(path: String) -> Result<Vec<String>, String> {
+pub async fn list_workflow_files(path: String) -> Result<Vec<String>, String> {
+    off_runtime(move || list_workflow_files_blocking(path)).await
+}
+
+fn list_workflow_files_blocking(path: String) -> Result<Vec<String>, String> {
     let p = repo_path(&path);
     let dir = p.join(".github").join("workflows");
     if !dir.is_dir() {
@@ -2562,7 +2767,11 @@ pub fn list_workflow_files(path: String) -> Result<Vec<String>, String> {
 
 /// Read a workflow file from .github/workflows/<filename>
 #[tauri::command]
-pub fn read_workflow_file(path: String, filename: String) -> Result<String, String> {
+pub async fn read_workflow_file(path: String, filename: String) -> Result<String, String> {
+    off_runtime(move || read_workflow_file_blocking(path, filename)).await
+}
+
+fn read_workflow_file_blocking(path: String, filename: String) -> Result<String, String> {
     let p = repo_path(&path);
     let safe = std::path::Path::new(&filename)
         .file_name()
@@ -2579,7 +2788,11 @@ pub fn read_workflow_file(path: String, filename: String) -> Result<String, Stri
 
 /// Write a workflow file back to .github/workflows/<filename>
 #[tauri::command]
-pub fn save_workflow_file(path: String, filename: String, content: String) -> Result<(), String> {
+pub async fn save_workflow_file(path: String, filename: String, content: String) -> Result<(), String> {
+    off_runtime(move || save_workflow_file_blocking(path, filename, content)).await
+}
+
+fn save_workflow_file_blocking(path: String, filename: String, content: String) -> Result<(), String> {
     let p = repo_path(&path);
     let safe = std::path::Path::new(&filename)
         .file_name()
@@ -2595,7 +2808,11 @@ pub fn save_workflow_file(path: String, filename: String, content: String) -> Re
 }
 
 #[tauri::command]
-pub fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, String> {
+pub async fn pr_provider_capabilities(path: String) -> Result<ProviderCapabilities, String> {
+    off_runtime(move || pr_provider_capabilities_blocking(path)).await
+}
+
+fn pr_provider_capabilities_blocking(path: String) -> Result<ProviderCapabilities, String> {
     let p = repo_path(&path);
     let h = parse_origin_url(&p)?;
     if h.provider == Provider::Unsupported {
@@ -2649,5 +2866,112 @@ mod origin_url_tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(remote_config(&linked).provider.as_deref(), Some("gitea"));
         assert_eq!(remote_config(&main).provider.as_deref(), Some("gitlab"));
+    }
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::http_fixture::{reply, Fixture};
+    use super::*;
+
+    fn sha(n: usize) -> String {
+        format!("{n:040x}")
+    }
+
+    #[test]
+    fn cached_avatars_share_their_urls_and_stay_bounded() {
+        let mut repo = RepoAvatars::default();
+        let now = Instant::now();
+        for n in 0..MAX_CACHED_AVATARS {
+            repo.insert(&sha(n), (n % 2 == 0).then_some("https://avatar/1"), now);
+        }
+        assert_eq!((repo.commits.len(), repo.urls.len()), (MAX_CACHED_AVATARS, 1));
+        repo.insert("next", None, now);
+        assert_eq!((repo.commits.len(), repo.urls.len()), (1, 0));
+    }
+
+    fn history(pushed_from: usize) -> Fixture {
+        Fixture::start(move |line, _| {
+            let query = line.split("/commits?sha=").nth(1).unwrap();
+            let start = usize::from_str_radix(&query[..40], 16).unwrap();
+            if start < pushed_from {
+                return reply(404, "", "{}");
+            }
+            let commits = (start..start + 100)
+                .map(|n| json!({
+                    "sha": sha(n),
+                    "commit": { "message": "ignored" },
+                    "author": if n % 10 == 0 { Value::Null } else { json!({ "login": "x", "avatar_url": format!("avatar-{n}") }) },
+                }))
+                .collect::<Vec<_>>();
+            reply(200, "", &json!(commits).to_string())
+        })
+    }
+
+    async fn listed(server: &Fixture, count: usize) -> (Vec<CommitAvatarEntry>, Vec<String>) {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let cred = HttpsCredential { username: None, password: "fixture".into() };
+        let mut missing = (0..count).map(sha).collect::<Vec<_>>();
+        let url = format!("{}/commits", server.url);
+        let found = listed_commit_avatars_github(&client, &cred, &url, &mut missing).await;
+        (found, missing)
+    }
+
+    #[tokio::test]
+    async fn bitbucket_history_needs_one_list_request_per_hundred_commits() {
+        let server = Fixture::start(|line, _| {
+            let start = usize::from_str_radix(&line.split("/commits/").nth(1).unwrap()[..40], 16).unwrap();
+            let commits = (start..start + 100)
+                .map(|n| match n % 10 {
+                    0 => json!({ "hash": sha(n), "author": {} }),
+                    _ => json!({ "hash": sha(n), "author": { "user": { "links": { "avatar": { "href": format!("avatar-{n}") } } } } }),
+                })
+                .collect::<Vec<_>>();
+            reply(200, "", &json!({ "values": commits }).to_string())
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let cred = HttpsCredential { username: Some("user".into()), password: "fixture".into() };
+        let mut missing = (0..220).map(sha).collect::<Vec<_>>();
+        let url = format!("{}/commits", server.url);
+        let found = listed_commit_avatars_bitbucket(&client, &cred, &url, "fixture", &mut missing).await;
+        assert!(missing.is_empty());
+        assert_eq!((found.len(), server.requests().len()), (220, 3));
+        for entry in found {
+            let n = usize::from_str_radix(&entry.hash, 16).unwrap();
+            assert_eq!(entry.author_avatar, (n % 10 != 0).then(|| format!("avatar-{n}")));
+        }
+    }
+
+    #[tokio::test]
+    async fn linear_history_needs_one_list_request_per_hundred_commits() {
+        let server = history(0);
+        let (found, missing) = listed(&server, 220).await;
+        assert!(missing.is_empty());
+        assert_eq!(server.requests().len(), 3);
+        assert_eq!(found.len(), 220);
+        for entry in found {
+            let n = usize::from_str_radix(&entry.hash, 16).unwrap();
+            let expected = (n % 10 != 0).then(|| format!("avatar-{n}"));
+            assert_eq!(entry.author_avatar, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn unpushed_commits_stay_missing_and_requests_stay_bounded() {
+        let server = history(5);
+        let (found, missing) = listed(&server, 100).await;
+        assert_eq!(found.len() + missing.len(), 100);
+        assert!((0..5).all(|n| missing.contains(&sha(n))));
+        assert!(missing.len() < 20, "{} left", missing.len());
+        assert!(server.requests().len() <= 7);
+    }
+
+    #[tokio::test]
+    async fn a_couple_of_new_commits_keep_using_single_lookups() {
+        let server = history(0);
+        let (found, missing) = listed(&server, 2).await;
+        assert!(found.is_empty());
+        assert_eq!(missing.len(), 2);
+        assert!(server.requests().is_empty());
     }
 }

@@ -30,7 +30,6 @@ export function RepoCard({
 }: {
   hostId: string;
   overview: RepoOverview;
-  index: number;
 }) {
   const router = useRouter();
   const open = () => router.push(repoLink(hostId, overview.path));

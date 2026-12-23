@@ -11,7 +11,7 @@ import {
   SkipForward,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toastRebaseError } from './rebase-errors';
 import { notifyRebaseResult } from './rebase-feedback';
@@ -28,7 +28,17 @@ export function RebaseStatusBanner({ path }: { path: string }) {
   const [abortArmed, setAbortArmed] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
+  const prevStatusRef = useRef<typeof statusEntries | undefined>(statusEntries);
+
   useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = statusEntries;
+    // Skip redundant initial mount call when useRepoStatusPoll has already
+    // populated or started loading rebaseState; still refresh whenever status changes.
+    if (statusEntries === undefined) return;
+    if (prev === statusEntries && useRepoStore.getState().rebaseState[path] !== undefined) {
+      return;
+    }
     void useRepoStore.getState().reloadRebaseState(path);
   }, [path, statusEntries]);
 

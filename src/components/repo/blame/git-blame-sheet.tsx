@@ -5,6 +5,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
 import { GitCommitHorizontal, Loader2, X } from "lucide-react";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -149,7 +150,97 @@ function CommitInfoCard({
   );
 }
 
-function BlameLines({
+const BlameRow = memo(function BlameRow({
+  item,
+  start,
+  lineNoWidth,
+  language,
+  onAuthorClick,
+}: {
+  item: BlameItem;
+  start: number;
+  lineNoWidth: number;
+  language: string;
+  onAuthorClick: (entry: BlameEntry, rect: DOMRect) => void;
+}) {
+  const { entry, isFirstInGroup, isLastInGroup, groupIndex } = item;
+  const color = nameToHsl(entry.author);
+  const isEvenGroup = groupIndex % 2 === 0;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        transform: `translateY(${start}px)`,
+        height: LINE_HEIGHT,
+      }}
+      className={`flex items-stretch hover:bg-primary/5 ${
+        isEvenGroup ? "bg-muted/10" : ""
+      }`}
+    >
+      <div
+        className={`w-[3px] shrink-0 transition-colors ${
+          isFirstInGroup ? "rounded-t-full" : ""
+        } ${isLastInGroup ? "rounded-b-full" : ""}`}
+        style={{ background: color, opacity: 0.7 }}
+      />
+
+      <span
+        className="flex shrink-0 select-none items-center justify-end pr-3 pl-2 font-mono text-[0.6875rem] text-muted-foreground/40"
+        style={{ width: `${lineNoWidth + 2}ch` }}
+      >
+        {entry.line_no}
+      </span>
+
+      <div
+        className="flex shrink-0 items-center"
+        style={{ width: META_WIDTH }}
+      >
+        {isFirstInGroup ? (
+          <ListRow
+            size="xs"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onAuthorClick(entry, rect);
+            }}
+            className="group"
+          >
+            <div
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[0.5625rem] font-bold text-white shadow-sm"
+              style={{ background: color }}
+            >
+              {initials(entry.author)}
+            </div>
+            <span className="min-w-0 flex-1 truncate text-left text-[0.6875rem] font-semibold text-foreground/80">
+              {entry.author}
+            </span>
+            <span className="shrink-0 text-[0.625rem] text-muted-foreground/60">
+              {formatRelative(entry.timestamp, language)}
+            </span>
+          </ListRow>
+        ) : (
+          <div className="flex w-full items-center pl-1.5">
+            <div
+              className="ml-0.5 mr-2 h-full w-[1px] self-stretch opacity-20"
+              style={{ background: color }}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="w-px shrink-0 self-stretch bg-border/30" />
+
+      <span className="min-w-0 flex-1 self-center truncate whitespace-pre px-3 font-mono text-[0.75rem] text-foreground/85">
+        {entry.content}
+      </span>
+    </div>
+  );
+});
+
+const BlameLines = memo(function BlameLines({
   items,
   onAuthorClick,
 }: {
@@ -162,7 +253,7 @@ function BlameLines({
     count: items.length,
     getScrollElement: () => scrollerRef.current,
     estimateSize: () => LINE_HEIGHT,
-    overscan: 30,
+    overscan: 12,
   });
 
   const maxLineNo = items.length > 0 ? items[items.length - 1]!.entry.line_no : 1;
@@ -176,87 +267,21 @@ function BlameLines({
         {virtualizer.getVirtualItems().map((vi) => {
           const item = items[vi.index];
           if (!item) return null;
-          const { entry, isFirstInGroup, isLastInGroup, groupIndex } = item;
-          const color = nameToHsl(entry.author);
-          const isEvenGroup = groupIndex % 2 === 0;
-
           return (
-            <div
+            <BlameRow
               key={vi.key}
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                transform: `translateY(${vi.start}px)`,
-                height: LINE_HEIGHT,
-              }}
-              className={`flex items-stretch hover:bg-primary/5 ${
-                isEvenGroup ? "bg-muted/10" : ""
-              }`}
-            >
-              <div
-                className={`w-[3px] shrink-0 transition-colors ${
-                  isFirstInGroup ? "rounded-t-full" : ""
-                } ${isLastInGroup ? "rounded-b-full" : ""}`}
-                style={{ background: color, opacity: 0.7 }}
-              />
-
-              <span
-                className="flex shrink-0 select-none items-center justify-end pr-3 pl-2 font-mono text-[0.6875rem] text-muted-foreground/40"
-                style={{ width: `${lineNoWidth + 2}ch` }}
-              >
-                {entry.line_no}
-              </span>
-
-              <div
-                className="flex shrink-0 items-center"
-                style={{ width: META_WIDTH }}
-              >
-                {isFirstInGroup ? (
-                  <ListRow
-                    size="xs"
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      onAuthorClick(entry, rect);
-                    }}
-                    className="group"
-                  >
-                    <div
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[0.5625rem] font-bold text-white shadow-sm"
-                      style={{ background: color }}
-                    >
-                      {initials(entry.author)}
-                    </div>
-                    <span className="min-w-0 flex-1 truncate text-left text-[0.6875rem] font-semibold text-foreground/80">
-                      {entry.author}
-                    </span>
-                    <span className="shrink-0 text-[0.625rem] text-muted-foreground/60">
-                      {formatRelative(entry.timestamp, i18n.language)}
-                    </span>
-                  </ListRow>
-                ) : (
-                  <div className="flex w-full items-center pl-1.5">
-                    <div
-                      className="ml-0.5 mr-2 h-full w-[1px] self-stretch opacity-20"
-                      style={{ background: color }}
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="w-px shrink-0 self-stretch bg-border/30" />
-
-              <span className="min-w-0 flex-1 self-center truncate whitespace-pre px-3 font-mono text-[0.75rem] text-foreground/85">
-                {entry.content}
-              </span>
-            </div>
+              item={item}
+              start={vi.start}
+              lineNoWidth={lineNoWidth}
+              language={i18n.language}
+              onAuthorClick={onAuthorClick}
+            />
           );
         })}
       </div>
     </div>
   );
-}
+});
 
 export function GitBlameSheet({
   path,

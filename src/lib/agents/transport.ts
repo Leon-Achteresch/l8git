@@ -1,4 +1,4 @@
-import { channel, invoke } from "@/lib/platform/ipc";
+import { channel, disposeChannel, invoke } from "@/lib/platform/ipc";
 
 export type AgentTransportProvider = "codex" | "claude" | (string & {});
 
@@ -65,6 +65,7 @@ export async function openAgentTransport(
     if (released) return;
     released = true;
     handleEvent = () => {};
+    disposeChannel(onEvent);
     liveTransports.delete(fail);
   };
   const fail = (code: number) => {

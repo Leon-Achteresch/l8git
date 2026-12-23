@@ -506,30 +506,30 @@ fn render_adf(value: &Value, out: &mut String, depth: usize) {
 /// Projects a raw Jira issue onto the compact shape the UI and the agent see.
 pub fn summarize_issue(raw: &Value, base_url: &str, max_body_chars: usize) -> JiraIssue {
     let key = str_field(raw, "key");
-    let fields = raw.get("fields").cloned().unwrap_or(Value::Null);
+    let fields = raw.get("fields").unwrap_or(&Value::Null);
     let description = fields
         .get("description")
         .map(adf_to_text)
         .unwrap_or_default();
     let (description, truncated) = truncate_text(&description, max_body_chars);
     JiraIssue {
-        summary: nested_str(&fields, &["summary"]),
-        status: nested_str(&fields, &["status", "name"]),
-        status_category: nested_str(&fields, &["status", "statusCategory", "name"]),
-        issue_type: nested_str(&fields, &["issuetype", "name"]),
-        priority: nested_str(&fields, &["priority", "name"]),
-        assignee: nested_str(&fields, &["assignee", "displayName"]),
-        reporter: nested_str(&fields, &["reporter", "displayName"]),
-        resolution: nested_str(&fields, &["resolution", "name"]),
+        summary: nested_str(fields, &["summary"]),
+        status: nested_str(fields, &["status", "name"]),
+        status_category: nested_str(fields, &["status", "statusCategory", "name"]),
+        issue_type: nested_str(fields, &["issuetype", "name"]),
+        priority: nested_str(fields, &["priority", "name"]),
+        assignee: nested_str(fields, &["assignee", "displayName"]),
+        reporter: nested_str(fields, &["reporter", "displayName"]),
+        resolution: nested_str(fields, &["resolution", "name"]),
         labels: names(fields.get("labels"), "name"),
         components: names(fields.get("components"), "name"),
         fix_versions: names(fields.get("fixVersions"), "name"),
-        parent: nested_str(&fields, &["parent", "key"]),
+        parent: nested_str(fields, &["parent", "key"]),
         subtasks: names(fields.get("subtasks"), "key"),
-        project: nested_str(&fields, &["project", "key"]),
-        due_date: nested_str(&fields, &["duedate"]),
-        created: nested_str(&fields, &["created"]),
-        updated: nested_str(&fields, &["updated"]),
+        project: nested_str(fields, &["project", "key"]),
+        due_date: nested_str(fields, &["duedate"]),
+        created: nested_str(fields, &["created"]),
+        updated: nested_str(fields, &["updated"]),
         url: if key.is_empty() || base_url.is_empty() {
             String::new()
         } else {
@@ -574,13 +574,18 @@ pub fn describe_http_error(status: u16, body: &str, token: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         // A redirect would replay the Authorization header at whatever host the
         // response points to. Never follow one.
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| format!("Jira HTTP-Client: {e}"))
+        .map_err(|e| format!("Jira HTTP-Client: {e}"))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 fn basic_auth(credentials: &JiraCredentials) -> String {
@@ -622,13 +627,10 @@ async fn jira_get(
             return Err(coded!(JiraResponseTooLarge));
         }
     }
-    let bytes = response
-        .bytes()
+    let bytes = crate::providers::read_capped(response, MAX_RESPONSE_BYTES as usize)
         .await
-        .map_err(|e| format!("Jira: {}", redact_secret(&e.to_string(), &credentials.api_token)))?;
-    if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-        return Err(coded!(JiraResponseTooLarge));
-    }
+        .map_err(|e| format!("Jira: {}", redact_secret(&e.to_string(), &credentials.api_token)))?
+        .ok_or_else(|| coded!(JiraResponseTooLarge))?;
     if !status.is_success() {
         let body = String::from_utf8_lossy(&bytes);
         return Err(describe_http_error(
@@ -819,4 +821,31 @@ pub async fn search_issues(jql: &str, limit: u32) -> Result<JiraSearchResult, St
         total,
         issues,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pr::http_fixture::Fixture;
+
+    #[tokio::test]
+    async fn response_without_length_is_cut_at_the_size_limit() {
+        let server = Fixture::start(|line, _| {
+            let mut reply = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+            let size = if line.contains("large") { MAX_RESPONSE_BYTES as usize - 1 } else { MAX_RESPONSE_BYTES as usize - 2 };
+            reply.push(b'"');
+            reply.resize(reply.len() + size, b'x');
+            reply.push(b'"');
+            reply
+        });
+        let credentials = JiraCredentials {
+            base_url: server.url.clone(),
+            email: "a@example.invalid".into(),
+            api_token: "fixture".into(),
+        };
+        let fits = jira_get(&credentials, "/rest/api/3/myself", &[]).await.unwrap();
+        assert_eq!(fits.as_str().unwrap().len(), MAX_RESPONSE_BYTES as usize - 2);
+        let error = jira_get(&credentials, "/rest/api/3/myself", &[("size", "large".into())]).await.unwrap_err();
+        assert_eq!(error, coded!(JiraResponseTooLarge));
+    }
 }

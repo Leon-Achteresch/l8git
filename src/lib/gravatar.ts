@@ -53,50 +53,56 @@ function persistHashes() {
   }, 500);
 }
 
-export function useGravatarUrl(email: string, size = 64): string | undefined {
-  const key = email.trim().toLowerCase();
-  const urlKey = `${key}:${size}`;
+const MAX_CACHE_ENTRIES = 1000;
 
-  const initial = (() => {
-    const cached = urlCache.get(urlKey);
-    if (cached) return cached;
-    const hash = hashCache.get(key);
-    if (hash) {
-      const url = `https://www.gravatar.com/avatar/${hash}?s=${size}&d=404`;
-      urlCache.set(urlKey, url);
-      return url;
+function lookupGravatarUrl(key: string, size: number, urlKey: string): string | undefined {
+  if (!key) return undefined;
+  const cached = urlCache.get(urlKey);
+  if (cached) return cached;
+  const hash = hashCache.get(key);
+  if (hash) {
+    const url = `https://www.gravatar.com/avatar/${hash}?s=${size}&d=404`;
+    if (urlCache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = urlCache.keys().next().value;
+      if (oldest !== undefined) urlCache.delete(oldest);
     }
-    return undefined;
-  })();
+    urlCache.set(urlKey, url);
+    return url;
+  }
+  return undefined;
+}
 
-  const [url, setUrl] = useState<string | undefined>(initial);
+export function useGravatarUrl(email: string, size = 64): string | undefined {
+  const key = email ? email.trim().toLowerCase() : "";
+  const urlKey = key ? `${key}:${size}` : "";
+  const syncUrl = key ? lookupGravatarUrl(key, size, urlKey) : undefined;
+
+  const [resolved, setResolved] = useState<{ urlKey: string; url: string } | null>(null);
 
   useEffect(() => {
-    if (!key) return;
-    const cachedUrl = urlCache.get(urlKey);
-    if (cachedUrl) {
-      setUrl(cachedUrl);
-      return;
-    }
-    const cachedHash = hashCache.get(key);
-    if (cachedHash) {
-      const next = `https://www.gravatar.com/avatar/${cachedHash}?s=${size}&d=404`;
-      urlCache.set(urlKey, next);
-      setUrl(next);
-      return;
-    }
+    if (!key || syncUrl) return;
     let cancelled = false;
     sha256Hex(key).then((hash) => {
+      if (hashCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = hashCache.keys().next().value;
+        if (oldest !== undefined) hashCache.delete(oldest);
+      }
       hashCache.set(key, hash);
       persistHashes();
       const next = `https://www.gravatar.com/avatar/${hash}?s=${size}&d=404`;
+      if (urlCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = urlCache.keys().next().value;
+        if (oldest !== undefined) urlCache.delete(oldest);
+      }
       urlCache.set(urlKey, next);
-      if (!cancelled) setUrl(next);
+      if (!cancelled) setResolved({ urlKey, url: next });
     });
     return () => {
       cancelled = true;
     };
-  }, [key, size, urlKey]);
+  }, [key, size, syncUrl, urlKey]);
 
-  return url;
+  if (!key) return undefined;
+  if (syncUrl) return syncUrl;
+  return resolved?.urlKey === urlKey ? resolved.url : undefined;
 }

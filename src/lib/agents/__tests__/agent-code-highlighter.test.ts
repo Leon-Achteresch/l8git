@@ -32,23 +32,23 @@ afterEach(() => {
 });
 
 describe("tokenizeAgentCode worker lifetime", () => {
-  it("stops the worker after two idle minutes and starts a new one on demand", async () => {
+  it("stops the worker after the idle timeout and starts a new one on demand", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("Worker", FakeWorker);
-    const { tokenizeAgentCode } = await import("@/lib/agents/agent-code-highlighter");
+    const { AGENT_CODE_WORKER_IDLE_MS, tokenizeAgentCode } = await import("@/lib/agents/agent-code-highlighter");
 
     const first = tokenizeAgentCode("a", "typescript");
     const worker = FakeWorker.created[0];
     worker.reply(worker.requests[0].id);
     await first;
-    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(Math.floor(AGENT_CODE_WORKER_IDLE_MS / 2));
     const second = tokenizeAgentCode("b", "typescript");
-    vi.advanceTimersByTime(120_000);
+    vi.advanceTimersByTime(AGENT_CODE_WORKER_IDLE_MS);
     expect(worker.terminated).toBe(false);
 
     worker.reply(worker.requests[1].id);
     await second;
-    vi.advanceTimersByTime(119_999);
+    vi.advanceTimersByTime(AGENT_CODE_WORKER_IDLE_MS - 1);
     expect(worker.terminated).toBe(false);
     vi.advanceTimersByTime(1);
     expect(worker.terminated).toBe(true);
@@ -74,5 +74,28 @@ describe("tokenizeAgentCode worker lifetime", () => {
 
     void tokenizeAgentCode("b", "typescript");
     expect(FakeWorker.created).toHaveLength(2);
+  });
+
+  it("rejects open requests when the worker fails to boot and returns plain tokens afterwards", async () => {
+    vi.stubGlobal("Worker", FakeWorker);
+    const { tokenizeAgentCode } = await import("@/lib/agents/agent-code-highlighter");
+
+    const first = tokenizeAgentCode("a", "typescript");
+    FakeWorker.created[0].onerror?.();
+    await expect(first).rejects.toThrow("highlighter worker failed");
+
+    await expect(tokenizeAgentCode("b", "typescript")).resolves.toEqual([[{ content: "b", offset: 0 }]]);
+    expect(FakeWorker.created).toHaveLength(1);
+  });
+
+  it("returns unstyled lines without worker support", async () => {
+    vi.stubGlobal("Worker", undefined);
+    const { tokenizeAgentCode } = await import("@/lib/agents/agent-code-highlighter");
+
+    await expect(tokenizeAgentCode("const a = 1;\n\nb", "typescript")).resolves.toEqual([
+      [{ content: "const a = 1;", offset: 0 }],
+      [],
+      [{ content: "b", offset: 0 }],
+    ]);
   });
 });

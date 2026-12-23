@@ -3,6 +3,7 @@ import { useRepoStore, type Branch, type PullRequest, type StashEntry, type TagR
 import { useUiStore } from '@/lib/ui-store';
 import { useTerminalStore } from '@/lib/terminal-store';
 import { useInboxStore } from '@/lib/inbox-store';
+import { useAppUpdateStore } from '@/lib/app-updater';
 import { accountKey, hubCache, useHubStore } from '@/lib/hub/store';
 import type { HubAccount, HubContributorStats, HubPr, HubRepo, HubRepoDetail } from '@/lib/hub/types';
 import type { InboxCiItem, InboxPrItem } from '@/lib/inbox';
@@ -10,7 +11,7 @@ import { FIXTURE_PATH, seedAuditFixture } from './audit-fixtures';
 
 // One big repository for every view benchmark: the `performance` fixture (1000 files, 10000 commits)
 // plus large branch, PR, stash, dashboard, hub, inbox, command-log and terminal data.
-declare global { interface Window { __L8GIT_PERF__?: { router: typeof router; ui: typeof useUiStore; terminal: typeof useTerminalStore; seedHub: () => void } } }
+declare global { interface Window { __L8GIT_PERF__?: { router: typeof router; ui: typeof useUiStore; terminal: typeof useTerminalStore; update: typeof useAppUpdateStore; inbox: typeof useInboxStore; seedHub: () => void } } }
 
 const DAY = 86_400_000;
 // Today at 00:00 UTC: stable within a day and always inside the dashboard's "last N days" windows.
@@ -99,7 +100,7 @@ export function seedPerfFixture(scene: string): boolean {
   });
   // Hub reads go through a 60 s cache; seeding it skips the GitHub wire formats.
   useHubStore.setState({ accounts: [account], activeKey: accountKey(account) });
-  window.__L8GIT_PERF__ = { router, ui: useUiStore, terminal: useTerminalStore, seedHub };
+  window.__L8GIT_PERF__ = { router, ui: useUiStore, terminal: useTerminalStore, update: useAppUpdateStore, inbox: useInboxStore, seedHub };
   seedHub();
   return true;
 }

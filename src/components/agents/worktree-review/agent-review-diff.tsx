@@ -1,15 +1,17 @@
 import { Check, Loader2, Trash2 } from "lucide-react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AgentsEnter } from "@/components/agents/ui/agents-enter";
 import { UnifiedDiffBody } from "@/components/repo/commit/unified-diff-body";
 import { Button } from "@/components/ui/button";
+import { ChunkedList } from "@/components/ui/chunked-list";
 import {
   hunkCounts,
   hunkDiffText,
   type AgentReviewFile,
 } from "@/lib/agents/agent-review";
-import type { ParsedDiff } from "@/lib/unified-diff";
+import type { ParsedDiff, ParsedHunk } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
 import { SpinIcon } from "@/components/motion/kit";
 import { workspaceScale } from "@/lib/responsive-workspace";
@@ -65,6 +67,81 @@ function HunkActions({
     </div>
   );
 }
+
+const hunkKey = (hunk: ParsedHunk, hunkIdx: number) => `${hunk.header}:${hunkIdx}`;
+
+const HUNK_CHROME_PX = 46;
+
+function averageHunkRem(hunks: readonly ParsedHunk[]): number {
+  const total = hunks.reduce((sum, hunk) => sum + blockHeight(hunk.lines.length + 1, 1) + HUNK_CHROME_PX, 0);
+  return total / Math.max(1, hunks.length) / 16;
+}
+
+const HunkCard = memo(function HunkCard({
+  hunk,
+  hunkIdx,
+  filePath,
+  accepted,
+  locked,
+  uiScale,
+  onAcceptHunk,
+  onDiscardHunk,
+}: {
+  hunk: ParsedHunk;
+  hunkIdx: number;
+  filePath: string;
+  accepted: boolean;
+  locked: boolean;
+  uiScale: number;
+  onAcceptHunk: (hunkIdx: number) => void;
+  onDiscardHunk: (hunkIdx: number) => void;
+}) {
+  const { t } = useTranslation();
+  const counts = useMemo(() => hunkCounts(hunk), [hunk]);
+  const text = useMemo(() => hunkDiffText(hunk), [hunk]);
+
+  return (
+    <div
+      className={cn(
+        "rounded-[var(--ag-r-md)] border border-[var(--ag-line)] bg-[var(--ag-surface)] shadow-[inset_0_1px_0_rgb(255_255_255_/_0.08)] transition-[transform,border-color,box-shadow] duration-200 hover:border-[var(--ag-line-strong)] overflow-hidden rounded-lg",
+        accepted && "ring-1 ring-git-added/40",
+      )}
+    >
+      <div className="border-[var(--ag-line)] flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
+        <span className="shrink-0 text-[0.6875rem] font-medium">
+          {t("agentReview.hunkLabel", { index: hunkIdx + 1 })}
+        </span>
+        <span className="min-w-20 flex-1 truncate font-mono text-[0.65625rem] text-muted-foreground">
+          {hunk.header}
+        </span>
+        <span className="shrink-0 text-[0.6875rem] tabular-nums">
+          <span className="text-git-added">+{counts.additions}</span>{" "}
+          <span className="text-git-removed">-{counts.deletions}</span>
+        </span>
+        <HunkActions
+          accepted={accepted}
+          locked={locked}
+          onAccept={() => onAcceptHunk(hunkIdx)}
+          onDiscard={() => onDiscardHunk(hunkIdx)}
+          acceptLabel={t("agentReview.accept")}
+          discardLabel={t("agentReview.discard")}
+        />
+      </div>
+      <div style={{ height: blockHeight(hunk.lines.length + 1, uiScale) }}>
+        <UnifiedDiffBody
+          loading={false}
+          failed={false}
+          isBinary={false}
+          unifiedText={text}
+          untrackedPlain={null}
+          emptyHint={t("agentReview.emptyDiff")}
+          failedHint={t("agentReview.diffFailed")}
+          filePath={filePath}
+        />
+      </div>
+    </div>
+  );
+});
 
 export function AgentReviewDiffPane({
   file,
@@ -165,53 +242,29 @@ export function AgentReviewDiffPane({
           {t("agentReview.emptyDiff")}
         </div>
       ) : (
-        <div className="[scrollbar-color:color-mix(in_oklab,var(--foreground)_16%,transparent)_transparent] [scrollbar-width:thin] min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
-          {hunks.map((hunk, hunkIdx) => {
-            const counts = hunkCounts(hunk);
-            const accepted = acceptedHunks.has(hunkIdx);
-            return (
-              <div
-                key={`${hunk.header}:${hunkIdx}`}
-                className={cn(
-                  "rounded-[var(--ag-r-md)] border border-[var(--ag-line)] bg-[var(--ag-surface)] shadow-[inset_0_1px_0_rgb(255_255_255_/_0.08)] transition-[transform,border-color,box-shadow] duration-200 hover:border-[var(--ag-line-strong)] overflow-hidden rounded-lg",
-                  accepted && "ring-1 ring-git-added/40",
-                )}
-              >
-                <div className="border-[var(--ag-line)] flex flex-wrap items-center gap-2 border-b px-3 py-1.5">
-                  <span className="shrink-0 text-[0.6875rem] font-medium">
-                    {t("agentReview.hunkLabel", { index: hunkIdx + 1 })}
-                  </span>
-                  <span className="min-w-20 flex-1 truncate font-mono text-[0.65625rem] text-muted-foreground">
-                    {hunk.header}
-                  </span>
-                  <span className="shrink-0 text-[0.6875rem] tabular-nums">
-                    <span className="text-git-added">+{counts.additions}</span>{" "}
-                    <span className="text-git-removed">-{counts.deletions}</span>
-                  </span>
-                  <HunkActions
-                    accepted={accepted}
-                    locked={locked}
-                    onAccept={() => onAcceptHunk(hunkIdx)}
-                    onDiscard={() => onDiscardHunk(hunkIdx)}
-                    acceptLabel={t("agentReview.accept")}
-                    discardLabel={t("agentReview.discard")}
-                  />
-                </div>
-                <div style={{ height: blockHeight(hunk.lines.length + 1, uiScale) }}>
-                  <UnifiedDiffBody
-                    loading={false}
-                    failed={false}
-                    isBinary={false}
-                    unifiedText={hunkDiffText(hunk)}
-                    untrackedPlain={null}
-                    emptyHint={t("agentReview.emptyDiff")}
-                    failedHint={t("agentReview.diffFailed")}
-                    filePath={file.path}
-                  />
-                </div>
-              </div>
-            );
-          })}
+        <div className="[scrollbar-color:color-mix(in_oklab,var(--foreground)_16%,transparent)_transparent] [scrollbar-width:thin] min-h-0 flex-1 overflow-y-auto p-2">
+          <ChunkedList
+            as="div"
+            className=""
+            rowsClassName="space-y-2"
+            gap="0.5rem"
+            rowRem={averageHunkRem(hunks)}
+            items={hunks}
+            getKey={hunkKey}
+            renderItem={(hunk, hunkIdx) => (
+              <HunkCard
+                key={hunkKey(hunk, hunkIdx)}
+                hunk={hunk}
+                hunkIdx={hunkIdx}
+                filePath={file.path}
+                accepted={acceptedHunks.has(hunkIdx)}
+                locked={locked}
+                uiScale={uiScale}
+                onAcceptHunk={onAcceptHunk}
+                onDiscardHunk={onDiscardHunk}
+              />
+            )}
+          />
         </div>
       )}
     </div>

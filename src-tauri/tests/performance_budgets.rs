@@ -1,6 +1,7 @@
 mod common;
 use common::{json, TestRepo};
 use l8git_lib::git;
+use std::io::Write;
 use std::time::Instant;
 
 fn resident_bytes() -> u64 {
@@ -70,7 +71,12 @@ async fn status_and_diff_stay_bounded_on_a_fixed_large_worktree() {
 async fn background_status_counts_large_untracked_text() {
     let repo = TestRepo::new("idle-status");
     let lines = 1_048_576;
-    repo.write("build-output.txt", &"a thirty-two byte log message!!\n".repeat(lines));
+    let mut log = std::fs::File::create(repo.path.join("build-output.txt")).unwrap();
+    let block = "a thirty-two byte log message!!\n".repeat(1024);
+    for _ in 0..lines / 1024 {
+        log.write_all(block.as_bytes()).unwrap();
+    }
+    drop(log);
     let mut samples = Vec::new();
     let mut path_samples = Vec::new();
     for round in 0..7 {

@@ -53,11 +53,39 @@ export const CONFIRM_NO = "__cancel__";
 
 export type RankedOption = { option: PaletteOption; match: FuzzyMatch };
 
-export function rankOptions(query: string, options: readonly PaletteOption[]): RankedOption[] {
+export function rankOptions(
+  query: string,
+  options: readonly PaletteOption[],
+  limit?: number,
+): RankedOption[] {
   const q = query.trim();
-  if (!q) return options.map(option => ({ option, match: { score: 0, positions: [] } }));
+  if (!q) {
+    const slice = limit !== undefined && options.length > limit ? options.slice(0, limit) : options;
+    return slice.map(option => ({ option, match: { score: 0, positions: [] } }));
+  }
+  // When only the top-K results are needed (e.g. inline args across thousands of
+  // branches/commits), maintain a tiny sorted top-K buffer instead of sorting all matches.
+  if (limit !== undefined && limit > 0 && limit <= 16) {
+    const top: RankedOption[] = [];
+    for (let i = 0; i < options.length; i++) {
+      const option = options[i];
+      const label = fuzzyMatch(q, option.label);
+      const match = label ?? (option.keywords ? (() => {
+        const extra = fuzzyMatch(q, option.keywords!);
+        return extra ? { score: extra.score - 20, positions: [] } : null;
+      })() : null);
+      if (!match) continue;
+      if (top.length === limit && match.score <= top[limit - 1].match.score) continue;
+      let pos = top.length;
+      while (pos > 0 && match.score > top[pos - 1].match.score) pos--;
+      top.splice(pos, 0, { option, match });
+      if (top.length > limit) top.pop();
+    }
+    return top;
+  }
   const ranked: RankedOption[] = [];
-  for (const option of options) {
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i];
     const label = fuzzyMatch(q, option.label);
     const extra = label ? null : option.keywords ? fuzzyMatch(q, option.keywords) : null;
     if (label) ranked.push({ option, match: label });
@@ -68,10 +96,20 @@ export function rankOptions(query: string, options: readonly PaletteOption[]): R
 
 function bestCommandMatch(part: string, flow: PaletteFlow): FuzzyMatch | null {
   const threshold = part.replace(/\s+/g, "").length * 3;
-  const candidates = [flow.title, ...(flow.alias ? [flow.alias] : []), ...(flow.keywords?.split(/\s+/) ?? [])]
-    .map(text => fuzzyMatch(part, text))
-    .filter((match): match is FuzzyMatch => !!match && match.score >= threshold);
-  return candidates.sort((a, b) => b.score - a.score)[0] ?? null;
+  let best: FuzzyMatch | null = null;
+  const check = (text: string) => {
+    const match = fuzzyMatch(part, text);
+    if (match && match.score >= threshold && (!best || match.score > best.score)) {
+      best = match;
+    }
+  };
+  check(flow.title);
+  if (flow.alias) check(flow.alias);
+  if (flow.keywords) {
+    const words = flow.keywords.split(/\s+/);
+    for (let i = 0; i < words.length; i++) check(words[i]);
+  }
+  return best;
 }
 
 export type InlineArgMatch = {
@@ -89,8 +127,10 @@ export function inlineArgMatches(
   const tokens = query.trim().split(/\s+/).filter(Boolean);
   if (tokens.length < 2) return [];
   const whole = tokens.join(" ");
+  const wholeThreshold = whole.replace(/\s+/g, "").length * 3;
   const namesCommand = (flow: PaletteFlow) =>
-    [flow.title, flow.alias].some(name => name && (fuzzyMatch(whole, name)?.score ?? 0) >= whole.replace(/\s+/g, "").length * 3);
+    (fuzzyMatch(whole, flow.title)?.score ?? 0) >= wholeThreshold ||
+    (!!flow.alias && (fuzzyMatch(whole, flow.alias)?.score ?? 0) >= wholeThreshold);
   const best = new Map<string, InlineArgMatch>();
   for (const flow of flows) {
     if (!flow.inlineArgs) continue;
@@ -103,7 +143,7 @@ export function inlineArgMatches(
     const step = flow.step([]);
     if (step?.kind !== "pick") continue;
     for (const { command, argPart } of splits) {
-      for (const { option, match } of rankOptions(argPart, step.options).slice(0, 3)) {
+      for (const { option, match } of rankOptions(argPart, step.options, 3)) {
         const key = `${flow.id}\u0000${option.id}`;
         const score = command.score + match.score;
         const previous = best.get(key);

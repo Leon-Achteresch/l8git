@@ -2,9 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
 import {
+  closeMediaFile,
   isMissingPathError,
+  openMediaFile,
   parseFileTooLarge,
   type LfsPointerInfo,
+  type MediaFile,
   type MediaFileBytes,
 } from "./media";
 
@@ -13,7 +16,7 @@ export type MediaTreeish = string | null;
 export type MediaFileState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; file: MediaFileBytes; treeish: MediaTreeish }
+  | { status: "ready"; file: MediaFile; treeish: MediaTreeish }
   | { status: "tooLarge"; size: number }
   | { status: "missing" }
   | { status: "error"; message: string };
@@ -47,19 +50,21 @@ export function useMediaFile(
       return;
     }
     let cancelled = false;
+    let opened: MediaFile | null = null;
     setState({ status: "loading" });
     void (async () => {
       let lastError: unknown = null;
       for (const treeish of list) {
         if (cancelled) return;
         try {
-          const file = await invoke<MediaFileBytes>("repo_file_bytes_at", {
+          const payload = await invoke<ArrayBuffer | MediaFileBytes>("repo_file_bytes_at", {
             path: repoPath,
             treeish,
             filePath,
           });
           if (cancelled) return;
-          setState({ status: "ready", file, treeish });
+          opened = openMediaFile(payload);
+          setState({ status: "ready", file: opened, treeish });
           return;
         } catch (e) {
           const tooLarge = parseFileTooLarge(e);
@@ -79,6 +84,7 @@ export function useMediaFile(
     })();
     return () => {
       cancelled = true;
+      if (opened) closeMediaFile(opened);
     };
   }, [repoPath, filePath, candidateKey, enabled]);
 

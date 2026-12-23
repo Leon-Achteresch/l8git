@@ -117,44 +117,18 @@ export function HubContributorsTab({ account, repo }: { account: HubAccount; rep
             </div>
             <div className="divide-y divide-border/40">
               {rows.map((p) => (
-                <button
+                <LeaderRow
                   key={p.login}
-                  type="button"
-                  onClick={() => setSelected(p.login)}
-                  aria-pressed={p.login === person.login}
-                  className={cn(
-                    "grid w-full grid-cols-[28px_minmax(120px,1fr)_120px_96px_120px_88px] items-center gap-3 px-5 py-2 text-left text-[13px] transition-colors hover:bg-muted/40 max-lg:grid-cols-[28px_minmax(120px,1fr)_96px_88px]",
-                    p.login === person.login && "bg-muted/50",
-                  )}
-                >
-                  <span className="font-mono text-xs text-muted-foreground">{data.people.indexOf(p) + 1}</span>
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <UserAvatar src={p.avatarUrl} login={p.login} size={22} />
-                    <span className="min-w-0">
-                      <span className="block truncate">{p.login}</span>
-                      {p.languages.length > 0 && (
-                        <span className="mt-0.5 flex h-1 w-24 gap-px overflow-hidden rounded-full bg-muted">
-                          {p.languages.slice(0, 4).map((l) => (
-                            <span key={l.name} title={l.name} style={{ flexGrow: l.lines, background: colorOf(l.name) }} />
-                          ))}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                  <Bars values={p.weekly.slice(-24)} color={colorFor.get(p.login) ?? "var(--muted-foreground)"} className="h-5 max-lg:hidden" />
-                  <span>
-                    <span className="font-mono text-xs">{compact(p.commits)}</span>
-                    <span className="ml-1.5 text-[11px] text-muted-foreground">{pct(p.commits, totals.commits)}</span>
-                    <span className="mt-1 block h-0.5 rounded-full bg-muted">
-                      <span className="block h-full rounded-full bg-[var(--chart-1)]" style={{ width: `${(p.commits / (data.people[0].commits || 1)) * 100}%` }} />
-                    </span>
-                  </span>
-                  <span className="font-mono text-xs max-lg:hidden">
-                    <span className="text-git-added">+{p.additions == null ? "–" : compact(p.additions)}</span>{" "}
-                    <span className="text-destructive">−{p.deletions == null ? "–" : compact(p.deletions)}</span>
-                  </span>
-                  <span className="truncate text-xs text-muted-foreground">{p.lastActive ? formatRelative(iso(p.lastActive)!) : "–"}</span>
-                </button>
+                  person={p}
+                  rank={data.people.indexOf(p) + 1}
+                  total={totals.commits}
+                  top={data.people[0].commits || 1}
+                  last={p.lastActive ? formatRelative(iso(p.lastActive)!) : "–"}
+                  color={colorFor.get(p.login) ?? "var(--muted-foreground)"}
+                  colorOf={colorOf}
+                  active={p.login === person.login}
+                  onSelect={setSelected}
+                />
               ))}
               {rows.length === 0 && <EmptyRow>{t("hub.contrib.noMatch")}</EmptyRow>}
             </div>
@@ -186,6 +160,68 @@ export function HubContributorsTab({ account, repo }: { account: HubAccount; rep
     </div>
   );
 }
+
+const LeaderRow = memo(function LeaderRow({
+  person: p,
+  rank,
+  total,
+  top,
+  last,
+  color,
+  colorOf,
+  active,
+  onSelect,
+}: {
+  person: ContributorInsight;
+  rank: number;
+  total: number;
+  top: number;
+  last: string;
+  color: string;
+  colorOf: (name: string) => string;
+  active: boolean;
+  onSelect: (login: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(p.login)}
+      aria-pressed={active}
+      className={cn(
+        "grid w-full grid-cols-[28px_minmax(120px,1fr)_120px_96px_120px_88px] items-center gap-3 px-5 py-2 text-left text-[13px] transition-colors hover:bg-muted/40 max-lg:grid-cols-[28px_minmax(120px,1fr)_96px_88px]",
+        active && "bg-muted/50",
+      )}
+    >
+      <span className="font-mono text-xs text-muted-foreground">{rank}</span>
+      <span className="flex min-w-0 items-center gap-2.5">
+        <UserAvatar src={p.avatarUrl} login={p.login} size={22} />
+        <span className="min-w-0">
+          <span className="block truncate">{p.login}</span>
+          {p.languages.length > 0 && (
+            <span className="mt-0.5 flex h-1 w-24 gap-px overflow-hidden rounded-full bg-muted">
+              {p.languages.slice(0, 4).map((l) => (
+                <span key={l.name} title={l.name} style={{ flexGrow: l.lines, background: colorOf(l.name) }} />
+              ))}
+            </span>
+          )}
+        </span>
+      </span>
+      <Bars values={p.weekly.slice(-24)} color={color} className="h-5 max-lg:hidden" />
+      <span>
+        <span className="font-mono text-xs">{compact(p.commits)}</span>
+        <span className="ml-1.5 text-[11px] text-muted-foreground">{pct(p.commits, total)}</span>
+        <span className="mt-1 block h-0.5 rounded-full bg-muted">
+          <span className="block h-full rounded-full bg-[var(--chart-1)]" style={{ width: `${(p.commits / top) * 100}%` }} />
+        </span>
+      </span>
+      <span className="font-mono text-xs max-lg:hidden">
+        <span className="text-git-added">+{p.additions == null ? "–" : compact(p.additions)}</span>{" "}
+        <span className="text-destructive">−{p.deletions == null ? "–" : compact(p.deletions)}</span>
+      </span>
+      <span className="truncate text-xs text-muted-foreground">{last}</span>
+    </button>
+  );
+});
 
 function Kpi({ label, value, tone, hint }: { label: string; value: string; tone?: string; hint?: string }) {
   return (
@@ -263,7 +299,7 @@ function Bars({ values, color, className }: { values: number[]; color: string; c
   );
 }
 
-function PunchCard({ values }: { values: number[] }) {
+const PunchCard = memo(function PunchCard({ values }: { values: number[] }) {
   const { t, i18n } = useTranslation();
   const max = Math.max(1, ...values);
   const fmt = new Intl.DateTimeFormat(i18n.language, { weekday: "short" });
@@ -293,14 +329,14 @@ function PunchCard({ values }: { values: number[] }) {
       <span className="mt-1">{t("hub.contrib.localTime")}</span>
     </div>
   );
-}
+});
 
 function share(list: LangLines[]): HubLanguage[] {
   const total = list.reduce((s, l) => s + l.lines, 0) || 1;
   return list.map((l) => ({ name: l.name, color: null, share: l.lines / total }));
 }
 
-function PersonDetail({
+const PersonDetail = memo(function PersonDetail({
   person: p,
   total,
   weeks,
@@ -427,9 +463,9 @@ function PersonDetail({
       </section>
     </div>
   );
-}
+});
 
-function Highlights({ people, exactFirst, onPick }: { people: ContributorInsight[]; exactFirst: boolean; onPick: (login: string) => void }) {
+const Highlights = memo(function Highlights({ people, exactFirst, onPick }: { people: ContributorInsight[]; exactFirst: boolean; onPick: (login: string) => void }) {
   const { t } = useTranslation();
   const best = (score: (p: ContributorInsight) => number | null, min = 0) => {
     let out: { p: ContributorInsight; v: number } | null = null;
@@ -467,9 +503,9 @@ function Highlights({ people, exactFirst, onPick }: { people: ContributorInsight
         ))}
     </div>
   );
-}
+});
 
-function LanguageMatrix({ people, team, colorOf, onPick }: { people: ContributorInsight[]; team: LangLines[]; colorOf: (n: string) => string; onPick: (login: string) => void }) {
+const LanguageMatrix = memo(function LanguageMatrix({ people, team, colorOf, onPick }: { people: ContributorInsight[]; team: LangLines[]; colorOf: (n: string) => string; onPick: (login: string) => void }) {
   const { t } = useTranslation();
   const withLangs = people.filter((p) => p.languages.length).slice(0, 10);
   if (!withLangs.length) return <EmptyRow>{t("hub.contrib.noLang")}</EmptyRow>;
@@ -499,4 +535,4 @@ function LanguageMatrix({ people, team, colorOf, onPick }: { people: Contributor
       </div>
     </div>
   );
-}
+});

@@ -1,5 +1,6 @@
 import { useStore } from "zustand";
 
+import { markAgentStoresLoaded } from "@/lib/agents/chat-store-lifecycle";
 import { useAgentChatStore as useCodexChatStore, type AgentChatState } from "@/lib/agents/chat-store";
 import { claudeChatStore } from "@/lib/agents/providers/claude/chat-store";
 import { cursorChatStore } from "@/lib/agents/providers/cursor/chat-store";
@@ -37,3 +38,5 @@ export function useProviderChatStore<T>(
 export const useAgentChatStore = Object.assign(useActiveChatStore, {
   getState: (): AgentChatState => activeStore().getState(),
 });
+
+markAgentStoresLoaded();

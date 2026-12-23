@@ -213,6 +213,7 @@ test('stash commands pick a stash and drop only after confirmation', async ({ pa
   await openScene(page);
   await openCommands(page);
   await input(page).fill('apply stash');
+  await expect(selected(page)).toContainText('Apply Stash…');
   await page.keyboard.press('Enter');
   await expect(selected(page)).toContainText('stash@{0}: WIP on login form');
   await page.keyboard.press('Enter');
@@ -220,7 +221,9 @@ test('stash commands pick a stash and drop only after confirmation', async ({ pa
 
   await openCommands(page);
   await input(page).fill('drop stash');
+  await expect(selected(page)).toContainText('Drop Stash…');
   await page.keyboard.press('Enter');
+  await expect(selected(page)).toContainText('stash@{0}: WIP on login form');
   await page.keyboard.press('Enter');
   await expect(breadcrumb(page)).toContainText('Confirm Stash Drop');
   await page.keyboard.press('ArrowDown');
@@ -310,4 +313,95 @@ test('Amend is disabled without staged changes and Run Git Command validates its
   await expect(page.getByRole('option', { name: 'Enter a git command' })).toHaveAttribute('aria-disabled', 'true');
   await input(page).fill('git log --oneline -3');
   await expect(selected(page)).toContainText('Run “git log --oneline -3” in the terminal');
+});
+
+test('arrows, Home, End and Page keys move through the listbox and keep aria-activedescendant on the selected option', async ({ page }) => {
+  await openScene(page);
+  await openCommands(page);
+  const list = page.getByRole('listbox');
+  const options = list.getByRole('option');
+  const enabled = list.locator('[role="option"]:not([aria-disabled="true"])');
+  const expectActive = async (target: number | 'last') => {
+    const option = target === 'last' ? enabled.last() : enabled.nth(target);
+    await expect(option).toHaveAttribute('aria-selected', 'true');
+    await expect(option).toBeInViewport();
+    await expect(list.locator('[aria-selected="true"]')).toHaveCount(1);
+    await expect(input(page)).toHaveAttribute('aria-activedescendant', (await option.getAttribute('id'))!);
+    await expect(input(page)).toBeFocused();
+  };
+  await expect(input(page)).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!);
+  await expectActive(0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expectActive(2);
+  await page.keyboard.press('ArrowUp');
+  await expectActive(1);
+  await page.keyboard.press('PageDown');
+  await page.keyboard.press('PageUp');
+  await expectActive(1);
+  await page.keyboard.press('End');
+  expect(await options.count()).toBeGreaterThan(30);
+  await expectActive('last');
+  await page.keyboard.press('ArrowDown');
+  await expectActive('last');
+  await page.keyboard.press('Home');
+  await expectActive(0);
+  await page.keyboard.press('ArrowUp');
+  await expectActive(0);
+  await page.keyboard.press('End');
+  await input(page).fill('stash');
+  await expectActive(0);
+});
+
+test('typing and Enter right after opening run the first match without waiting for the rows', async ({ page }) => {
+  await openScene(page);
+  await openCommands(page);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  for (const confirm of ['Enter', 'ControlOrMeta+Enter']) {
+    await page.keyboard.press('ControlOrMeta+Shift+P');
+    await page.keyboard.press('m');
+    await page.keyboard.press('b');
+    await page.keyboard.press(confirm);
+    await expect(breadcrumb(page)).toContainText('Merge Branch…');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});
+
+test('a query without results shows the empty state and clears aria-activedescendant', async ({ page }) => {
+  await openScene(page);
+  await openCommands(page);
+  await input(page).fill('zzzzqqqq');
+  await expect(page.locator('[data-slot="command-empty"]')).toBeVisible();
+  await expect(page.getByRole('option')).toHaveCount(0);
+  await expect(input(page)).not.toHaveAttribute('aria-activedescendant', /./);
+  await page.keyboard.press('Enter');
+  await expect(input(page)).toBeFocused();
+});
+
+test('Enter while closing does not re-run a command or execute after Escape', async ({ page }) => {
+  await openScene(page);
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  });
+
+  await openCommands(page);
+  await input(page).fill('pull');
+  await expect(selected(page)).toContainText('Pull');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await calls(page, 'git_pull')).toHaveLength(0);
+
+  await openCommands(page);
+  await input(page).fill('pull');
+  await expect(selected(page)).toContainText('Pull');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(async () => (await calls(page, 'git_pull')).length).toBe(1);
+  await page.waitForTimeout(150);
+  expect(await calls(page, 'git_pull')).toHaveLength(1);
 });

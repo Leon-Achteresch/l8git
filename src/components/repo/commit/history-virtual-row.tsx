@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { HistoryRowObserver } from "./history-row-measurement";
 
@@ -16,17 +16,26 @@ export function HistoryVirtualRow({
 }) {
   const elementRef = useRef<HTMLLIElement | null>(null);
   const pointerKeyRef = useRef<VirtualItem["key"] | null>(null);
+  const latestItemRef = useRef(item);
+  latestItemRef.current = item;
   const setElement = useCallback(
     (element: HTMLLIElement | null) => {
       const previous = elementRef.current;
-      if (previous) {
+      if (previous && previous !== element) {
         observer.unbind(previous);
       }
       elementRef.current = element;
-      if (element) observer.bind(element, item.index, item.key);
+      if (element) {
+        const current = latestItemRef.current;
+        observer.bind(element, current.index, current.key, current.size);
+      }
     },
-    [observer, item.index, item.key],
+    [observer],
   );
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (element) observer.bind(element, item.index, item.key, item.size);
+  }, [observer, item.index, item.key, item.size]);
 
   return (
     <li

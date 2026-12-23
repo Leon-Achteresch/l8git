@@ -166,6 +166,18 @@ pub(crate) fn repo_conflicted_paths(repo: &PathBuf) -> Result<Vec<String>, Strin
     )
 }
 
+fn resolve_git_commits(repo: &PathBuf, commits: &[String]) -> Result<Vec<String>, String> {
+    if commits.len() > 1 && commits.iter().all(|commit| is_full_hash(commit)) {
+        let revisions: Vec<String> = commits.iter().map(|commit| format!("{commit}^{{commit}}")).collect();
+        let args: Vec<&str> = std::iter::once("rev-parse").chain(revisions.iter().map(String::as_str)).collect();
+        let resolved = run_git(repo, &args).unwrap_or_default();
+        if resolved.lines().count() == commits.len() {
+            return Ok(resolved.lines().map(str::to_string).collect());
+        }
+    }
+    commits.iter().map(|commit| resolve_git_commit(repo, commit)).collect()
+}
+
 #[tauri::command]
 pub async fn git_cherry_pick(
     path: String,
@@ -190,9 +202,7 @@ pub async fn git_cherry_pick(
             parts.push("-m".into());
             parts.push(m.to_string());
         }
-        for c in &cleaned {
-            parts.push(resolve_git_commit(&repo, c)?);
-        }
+        parts.extend(resolve_git_commits(&repo, &cleaned)?);
         let args: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
         run_git_merged_output(&repo, &args)
     })
@@ -233,17 +243,7 @@ pub async fn git_cherry_pick_abort(path: String) -> Result<String, String> {
 pub async fn cherry_pick_state(path: String) -> Result<CherryPickState, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let head_path_raw = run_git(&repo, &["rev-parse", "--git-path", "CHERRY_PICK_HEAD"])?;
-        let head_path = head_path_raw.strip_suffix('\n').unwrap_or(&head_path_raw);
-        let abs_head = if std::path::Path::new(head_path).is_absolute() {
-            PathBuf::from(head_path)
-        } else {
-            repo.join(head_path)
-        };
-        let head = std::fs::read_to_string(&abs_head)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let head = operation_head(&repo, "CHERRY_PICK_HEAD")?;
         let in_progress = head.is_some();
         let conflicted_paths = if in_progress {
             repo_conflicted_paths(&repo)?
@@ -270,17 +270,7 @@ pub struct MergeState {
 pub async fn merge_state(path: String) -> Result<MergeState, String> {
     spawn_git(move || {
         let repo = PathBuf::from(&path);
-        let head_path_raw = run_git(&repo, &["rev-parse", "--git-path", "MERGE_HEAD"])?;
-        let head_path = head_path_raw.strip_suffix('\n').unwrap_or(&head_path_raw);
-        let abs_head = if std::path::Path::new(head_path).is_absolute() {
-            PathBuf::from(head_path)
-        } else {
-            repo.join(head_path)
-        };
-        let merge_head = std::fs::read_to_string(&abs_head)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let merge_head = operation_head(&repo, "MERGE_HEAD")?;
         let in_progress = merge_head.is_some();
         let conflicted_paths = if in_progress {
             repo_conflicted_paths(&repo)?
@@ -329,6 +319,10 @@ pub(super) fn is_git_metadata_path(path: &Path) -> bool {
 
 impl WorktreePathGuard {
     pub(crate) fn new(repo: &PathBuf) -> Result<Self, String> {
+        if is_worktree_root(repo) {
+            let root = repo.canonicalize().map_err(|e| e.to_string())?;
+            return Ok(Self { cwd: root.clone(), root });
+        }
         let root = run_git(repo, &["rev-parse", "--show-toplevel"])?;
         let root = root.strip_suffix('\n').unwrap_or(&root);
         #[cfg(windows)]
@@ -415,11 +409,16 @@ pub async fn git_get_conflict_versions(
 
         let current = std::fs::read_to_string(absolute).unwrap_or_default();
 
-        Ok(ConflictVersions {
-            base: stage("1"),
-            ours: stage("2"),
-            theirs: stage("3"),
-            current,
+        std::thread::scope(|scope| {
+            let base = scope.spawn(|| stage("1"));
+            let ours = scope.spawn(|| stage("2"));
+            let theirs = stage("3");
+            Ok(ConflictVersions {
+                base: base.join().map_err(|_| "conflict base thread panicked")?,
+                ours: ours.join().map_err(|_| "conflict ours thread panicked")?,
+                theirs,
+                current,
+            })
         })
     })
     .await

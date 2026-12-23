@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, ChevronDown, GitBranch } from "lucide-react";
 import { m } from "motion/react";
+import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
+import { ChunkedList } from "@/components/ui/chunked-list";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,25 +33,113 @@ function cmpBranches(a: Branch, b: Branch) {
   return collator.compare(branchDisplayName(a), branchDisplayName(b));
 }
 
+const ROW_REM = 1.125;
+
+function BranchMenuRows({ branches, renderAll, onPick }: {
+  branches: Branch[];
+  renderAll: boolean;
+  onPick: (b: Branch) => void;
+}) {
+  const widest = useMemo(
+    () => branches.reduce((longest, b) => {
+      const label = branchDisplayName(b);
+      return label.length > longest.length ? label : longest;
+    }, ""),
+    [branches],
+  );
+  return (
+    <>
+      <div aria-hidden className="invisible flex h-0 gap-1 overflow-hidden pr-1.5 pl-1">
+        <span className="size-3 shrink-0" />
+        <span className="min-w-0 flex-1 truncate font-mono text-[0.7rem]">{widest}</span>
+      </div>
+      <ChunkedList
+        as="div"
+        className=""
+        rowsClassName=""
+        gap="0px"
+        rowRem={ROW_REM}
+        renderAll={renderAll}
+        items={branches}
+        getKey={(b) => b.name}
+        renderItem={(b) => (
+          <DropdownMenuItem
+            key={b.name}
+            disabled={b.is_current}
+            onSelect={() => onPick(b)}
+            className="min-w-0 gap-1 py-0.5 pr-1.5 pl-1 text-xs"
+          >
+            {b.is_current ? (
+              <Check className="size-3 text-muted-foreground" strokeWidth={2} />
+            ) : (
+              <span className="size-3 shrink-0" aria-hidden />
+            )}
+            <span className="min-w-0 flex-1 truncate font-mono text-[0.7rem] leading-tight">
+              {branchDisplayName(b)}
+            </span>
+          </DropdownMenuItem>
+        )}
+      />
+    </>
+  );
+}
+
+function BranchMenuSections({ branches, renderAll, onPick }: {
+  branches: Branch[];
+  renderAll: boolean;
+  onPick: (b: Branch) => void;
+}) {
+  const { t } = useTranslation();
+  const locals = useMemo(() => branches.filter((b) => !b.is_remote).sort(cmpBranches), [branches]);
+  const remotes = useMemo(() => branches.filter((b) => b.is_remote).sort(cmpBranches), [branches]);
+  return (
+    <>
+      {locals.length > 0 ? (
+        <>
+          <DropdownMenuLabel className="px-1.5 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground/90">
+            {t("branchMenu.sectionLocal")}
+          </DropdownMenuLabel>
+          <BranchMenuRows branches={locals} renderAll={renderAll} onPick={onPick} />
+        </>
+      ) : null}
+      {locals.length > 0 && remotes.length > 0 ? <DropdownMenuSeparator /> : null}
+      {remotes.length > 0 ? (
+        <>
+          <DropdownMenuLabel className="px-1.5 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground/90">
+            {t("branchMenu.sectionRemote")}
+          </DropdownMenuLabel>
+          <BranchMenuRows branches={remotes} renderAll={renderAll} onPick={onPick} />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function needsAllRows(event: KeyboardEvent<HTMLElement>) {
+  if (event.ctrlKey || event.altKey || event.metaKey) return false;
+  if (event.key === "End" || event.key === "PageDown") return true;
+  if (event.key === "ArrowUp") return event.target === event.currentTarget;
+  return event.key.length === 1 && event.key !== " ";
+}
+
 export function AppHeaderBranchSelect({ className }: { className?: string } = {}) {
   const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
-  const { activePath, repo, repoLoading } = useRepoStore(
+  const [allRows, setAllRows] = useState(false);
+  const { activePath, branches, branch, unborn, repoLoading } = useRepoStore(
     useShallow((s) => {
       const p = s.activePath;
+      const repo = p ? s.repos[p] : undefined;
       return {
         activePath: p,
-        repo: p ? s.repos[p] : null,
+        branches: repo?.branches,
+        branch: repo?.branch,
+        unborn: repo?.is_unborn === true && repo.is_bare !== true,
         repoLoading: p ? !!s.loading[p] : false,
       };
     }),
   );
   const checkoutBranch = useRepoStore((s) => s.checkoutBranch);
-
-  // Keyed on the branch list: the repo object changes with every status refresh.
-  const branches = repo?.branches;
-  const locals = useMemo(() => (branches ?? []).filter((b) => !b.is_remote).sort(cmpBranches), [branches]);
-  const remotes = useMemo(() => (branches ?? []).filter((b) => b.is_remote).sort(cmpBranches), [branches]);
 
   const onPick = useCallback(
     (b: Branch) => {
@@ -70,15 +160,20 @@ export function AppHeaderBranchSelect({ className }: { className?: string } = {}
     [activePath, checkoutBranch, t],
   );
 
-  if (!activePath || !repo) return null;
+  if (!activePath || !branches) return null;
 
-  const disabled = repoLoading || repo.branches.length === 0;
-  const shown = repo.branch || "…";
-  const unborn = repo.is_unborn === true && repo.is_bare !== true;
+  const disabled = repoLoading || branches.length === 0;
+  const shown = branch || "…";
   const unbornLabel = unborn ? t("branchMenu.unbornLabel", { branch: shown }) : undefined;
 
   return (
-    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+    <DropdownMenu
+      open={menuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (open) setAllRows(false);
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <m.button
           type="button"
@@ -87,13 +182,12 @@ export function AppHeaderBranchSelect({ className }: { className?: string } = {}
           aria-label={unbornLabel ?? t("branchMenu.pickAria")}
           style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
           whileHover={disabled ? undefined : { scale: 1.02 }}
-          whileTap={disabled ? undefined : { scale: 0.97 }}
           transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.35 }}
           className={cn(
             "mr-0.5 inline-flex h-7 max-w-[min(10rem,calc(100vw-300px))] shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/95 px-1.5 text-xs font-medium text-foreground shadow-none",
             disabled
               ? !unborn && "opacity-50"
-              : "cursor-pointer hover:bg-muted/50",
+              : "cursor-pointer transition-[scale] duration-100 hover:bg-muted/50 active:scale-95",
             className,
           )}
         >
@@ -122,62 +216,11 @@ export function AppHeaderBranchSelect({ className }: { className?: string } = {}
         align="start"
         sideOffset={6}
         className="max-h-64 min-w-[10.5rem] gap-0 p-0.5"
+        onKeyDownCapture={(event) => {
+          if (!allRows && needsAllRows(event)) flushSync(() => setAllRows(true));
+        }}
       >
-        {locals.length > 0 ? (
-          <>
-            <DropdownMenuLabel className="px-1.5 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground/90">
-              {t("branchMenu.sectionLocal")}
-            </DropdownMenuLabel>
-            {locals.map((b) => {
-              const label = branchDisplayName(b);
-              return (
-                <DropdownMenuItem
-                  key={`l:${b.name}`}
-                  disabled={b.is_current}
-                  onSelect={() => onPick(b)}
-                  className="min-w-0 gap-1 py-0.5 pr-1.5 pl-1 text-xs"
-                >
-                  {b.is_current ? (
-                    <Check className="size-3 text-muted-foreground" strokeWidth={2} />
-                  ) : (
-                    <span className="size-3 shrink-0" aria-hidden />
-                  )}
-                  <span className="min-w-0 flex-1 truncate font-mono text-[0.7rem] leading-tight">
-                    {label}
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
-          </>
-        ) : null}
-        {locals.length > 0 && remotes.length > 0 ? <DropdownMenuSeparator /> : null}
-        {remotes.length > 0 ? (
-          <>
-            <DropdownMenuLabel className="px-1.5 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground/90">
-              {t("branchMenu.sectionRemote")}
-            </DropdownMenuLabel>
-            {remotes.map((b) => {
-              const label = branchDisplayName(b);
-              return (
-                <DropdownMenuItem
-                  key={`r:${b.name}`}
-                  disabled={b.is_current}
-                  onSelect={() => onPick(b)}
-                  className="min-w-0 gap-1 py-0.5 pr-1.5 pl-1 text-xs"
-                >
-                  {b.is_current ? (
-                    <Check className="size-3 text-muted-foreground" strokeWidth={2} />
-                  ) : (
-                    <span className="size-3 shrink-0" aria-hidden />
-                  )}
-                  <span className="min-w-0 flex-1 truncate font-mono text-[0.7rem] leading-tight">
-                    {label}
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
-          </>
-        ) : null}
+        <BranchMenuSections branches={branches} renderAll={allRows} onPick={onPick} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -2,6 +2,7 @@ import { ChevronRight, type LucideIcon } from 'lucide-react-native';
 import * as React from 'react';
 import { View } from 'react-native';
 import Animated, {
+  FadeIn,
   FadeInDown,
   LinearTransition,
   useAnimatedStyle,
@@ -10,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { PressableRow } from '~/components/shared/pressable-row';
+import { useRowPages } from '~/components/shared/show-more';
 import { Icon } from '~/components/ui/icon';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Text } from '~/components/ui/text';
@@ -34,26 +36,31 @@ function SectionSkeleton() {
   );
 }
 
-export function InboxSection({
+const INITIAL_ROWS = 10;
+const MORE_ROWS = 20;
+
+export function InboxSection<T extends { key: string }>({
   icon,
   title,
-  count,
+  items,
   color,
   hint,
   loading = false,
   index = 0,
-  children,
+  renderRow,
 }: {
   icon: LucideIcon;
   title: string;
-  count: number;
+  items: readonly T[];
   color?: string;
   tone?: InboxSectionTone;
   hint: string;
   loading?: boolean;
   index?: number;
-  children?: React.ReactNode;
+  renderRow: (item: T, divider: boolean) => React.ReactNode;
 }) {
+  const count = items.length;
+  const { visible, more } = useRowPages(items, INITIAL_ROWS, MORE_ROWS);
   const [open, setOpen] = React.useState(true);
   const rotation = useSharedValue(1);
 
@@ -121,7 +128,14 @@ export function InboxSection({
           ) : count === 0 ? (
             <Text className="text-muted-foreground/80 px-4 py-4 text-sm">{hint}</Text>
           ) : (
-            children
+            <>
+              {visible.map((item, row) => (
+                <Animated.View key={item.key} entering={FadeIn.duration(180)}>
+                  {renderRow(item, row > 0)}
+                </Animated.View>
+              ))}
+              {more}
+            </>
           )}
         </Animated.View>
       ) : null}

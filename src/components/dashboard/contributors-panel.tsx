@@ -1,6 +1,6 @@
 import { formatBackendError } from '@/lib/backend-error';
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PanelError, PanelValue } from "@/components/dashboard/panel-bits";
@@ -23,7 +23,7 @@ type ContributorSummary = {
   other_commits: number;
 };
 
-export function ContributorsPanel({
+export const ContributorsPanel = memo(function ContributorsPanel({
   path,
   range,
   className,
@@ -106,4 +106,4 @@ export function ContributorsPanel({
       </CardContent>
     </Card>
   );
-}
+});

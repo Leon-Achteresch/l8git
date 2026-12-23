@@ -2,8 +2,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::cmd::git_command;
+use crate::git::{tree_blob, TreeBlob};
 
 pub const LFS_UNAVAILABLE: &str = "__LFS_UNAVAILABLE__";
 const POINTER_HEADER: &str = "version https://git-lfs.github.com/spec/v1";
@@ -99,10 +101,6 @@ fn lfs_version() -> Option<String> {
 
 pub fn is_lfs_installed() -> bool {
     lfs_version().is_some()
-}
-
-fn ensure_installed() -> Result<String, String> {
-    lfs_version().ok_or_else(|| LFS_UNAVAILABLE.to_string())
 }
 
 fn hooks_have_lfs(repo: &Path) -> bool {
@@ -377,6 +375,12 @@ pub fn parse_ls_files_line(line: &str) -> Option<LfsFile> {
 }
 
 #[derive(Deserialize)]
+struct JsonLfsListing<'a> {
+    #[serde(borrow)]
+    files: &'a RawValue,
+}
+
+#[derive(Deserialize)]
 struct JsonLfsFile {
     name: String,
     size: u64,
@@ -386,18 +390,13 @@ struct JsonLfsFile {
 }
 
 pub fn parse_ls_files_json(text: &str) -> Result<Vec<LfsFile>, String> {
-    let value: serde_json::Value = serde_json::from_str(text)
+    let listing: JsonLfsListing = serde_json::from_str(text)
         .map_err(|error| format!("Cannot parse git lfs ls-files JSON: {error}"))?;
-    let files = value
-        .get("files")
-        .ok_or("Git LFS JSON is missing its files array")?;
-    if files.is_null() {
-        return Ok(Vec::new());
-    }
-    let files: Vec<JsonLfsFile> = serde_json::from_value(files.clone())
+    let files: Option<Vec<JsonLfsFile>> = serde_json::from_str(listing.files.get())
         .map_err(|error| format!("Invalid Git LFS file record: {error}"))?;
     files
         .into_iter()
+        .flatten()
         .map(|file| {
             if file.oid_type != "sha256"
                 || pointer_oid(&format!("sha256:{}", file.oid)).is_none()
@@ -500,6 +499,41 @@ fn pointer_oid(value: &str) -> Option<&str> {
     .then_some(digest)
 }
 
+fn committed_pointer(
+    repo: &Path,
+    treeish: &str,
+    rel: &str,
+) -> Option<Result<Option<String>, String>> {
+    match tree_blob(
+        repo,
+        &format!("{treeish}^{{tree}}"),
+        rel,
+        POINTER_MAX_BYTES - 1,
+    )? {
+        TreeBlob::Missing | TreeBlob::TooLarge(_) => Some(Ok(None)),
+        TreeBlob::Found { root, bytes } => {
+            let text = crate::git::decode_git_text(bytes);
+            if parse_pointer(&text).is_none() {
+                return Some(Ok(None));
+            }
+            let args = [
+                "--literal-pathspecs",
+                "ls-tree",
+                "--full-tree",
+                "-z",
+                &root,
+                "--",
+                rel,
+            ];
+            let entry = crate::git::run_git(&repo.to_path_buf(), &args);
+            Some(entry.map(|entry| {
+                (entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "))
+                    .then_some(text)
+            }))
+        }
+    }
+}
+
 fn pointer_head(
     repo: &PathBuf,
     treeish: Option<&str>,
@@ -590,6 +624,14 @@ fn map_lfs_error(message: String) -> String {
     }
 }
 
+fn lfs_failure(message: String) -> String {
+    let error = map_lfs_error(message);
+    if error != LFS_UNAVAILABLE && !is_lfs_installed() {
+        return LFS_UNAVAILABLE.to_string();
+    }
+    error
+}
+
 fn status_for(repo: &PathBuf) -> Result<LfsStatus, String> {
     let version = lfs_version();
     let installed = version.is_some();
@@ -606,27 +648,30 @@ fn status_for(repo: &PathBuf) -> Result<LfsStatus, String> {
 }
 
 fn tracked_patterns_for(repo: &PathBuf) -> Result<Vec<LfsPattern>, String> {
-    if is_lfs_installed() {
-        let args = ["lfs", "track", "--json"];
-        let span = crate::cmdlog::start(&repo.to_string_lossy(), &args);
-        let output = git_command()
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .env("GIT_LFS_TRACK_NO_INSTALL_HOOKS", "1")
-            .output()
-            .map_err(|error| error.to_string())?;
-        span.finish(output.status.success());
-        if output.status.success() {
-            return parse_track_json(&String::from_utf8_lossy(&output.stdout));
-        }
-        let error = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        );
-        if !unsupported_json_option(&error) {
-            return Err(map_lfs_error(error.trim().into()));
+    let args = ["lfs", "track", "--json"];
+    let span = crate::cmdlog::start(&repo.to_string_lossy(), &args);
+    let output = git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .env("GIT_LFS_TRACK_NO_INSTALL_HOOKS", "1")
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        span.finish(true);
+        return parse_track_json(&String::from_utf8_lossy(&output.stdout));
+    }
+    let error = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let unsupported = unsupported_json_option(&error);
+    let error = if unsupported { error } else { lfs_failure(error.trim().into()) };
+    if error != LFS_UNAVAILABLE {
+        span.finish(false);
+        if !unsupported {
+            return Err(error);
         }
     }
     let mut out: Vec<LfsPattern> = Vec::new();
@@ -690,7 +735,6 @@ pub async fn lfs_tracked_patterns(path: String) -> Result<Vec<LfsPattern>, Strin
 #[tauri::command]
 pub async fn lfs_track(path: String, pattern: String) -> Result<String, String> {
     spawn_git(move || {
-        ensure_installed()?;
         let repo = repository(&path)?;
         let lock = crate::git::repo_mutation_mutex(&repo)?;
         let _guard = lock.lock().map_err(|error| error.to_string())?;
@@ -702,7 +746,7 @@ pub async fn lfs_track(path: String, pattern: String) -> Result<String, String> 
         if ok {
             Ok(out)
         } else {
-            Err(map_lfs_error(out))
+            Err(lfs_failure(out))
         }
     })
     .await
@@ -711,7 +755,6 @@ pub async fn lfs_track(path: String, pattern: String) -> Result<String, String> 
 #[tauri::command]
 pub async fn lfs_untrack(path: String, pattern: String) -> Result<String, String> {
     spawn_git(move || {
-        ensure_installed()?;
         let repo = repository(&path)?;
         let lock = crate::git::repo_mutation_mutex(&repo)?;
         let _guard = lock.lock().map_err(|error| error.to_string())?;
@@ -723,7 +766,7 @@ pub async fn lfs_untrack(path: String, pattern: String) -> Result<String, String
         if ok {
             Ok(out)
         } else {
-            Err(map_lfs_error(out))
+            Err(lfs_failure(out))
         }
     })
     .await
@@ -732,16 +775,15 @@ pub async fn lfs_untrack(path: String, pattern: String) -> Result<String, String
 #[tauri::command]
 pub async fn lfs_ls_files(path: String, limit: Option<u32>) -> Result<LfsFileList, String> {
     spawn_git(move || {
-        ensure_installed()?;
         let repo = repository(&path)?;
         let all = match crate::git::run_git(&repo, &["lfs", "ls-files", "--json"]) {
             Ok(out) => parse_ls_files_json(&out)?,
             Err(error) if unsupported_json_option(&error) => {
-                let out = crate::git::run_git(&repo, &["lfs", "ls-files", "--size"]).map_err(map_lfs_error)?;
+                let out = crate::git::run_git(&repo, &["lfs", "ls-files", "--size"]).map_err(lfs_failure)?;
                 out.lines().filter(|line| !line.is_empty()).map(|line| parse_ls_files_line(line)
                     .ok_or_else(|| "Cannot parse this Git LFS file listing; update Git LFS for JSON support.".to_string())).collect::<Result<Vec<_>, _>>()?
             },
-            Err(error) => return Err(map_lfs_error(error)),
+            Err(error) => return Err(lfs_failure(error)),
         };
         let total = all.len();
         let cap = match limit {
@@ -762,7 +804,6 @@ pub async fn lfs_ls_files(path: String, limit: Option<u32>) -> Result<LfsFileLis
 #[tauri::command]
 pub async fn lfs_pull(path: String) -> Result<String, String> {
     spawn_git(move || {
-        ensure_installed()?;
         let repo = repository(&path)?;
         let lock = crate::git::repo_mutation_mutex(&repo)?;
         let _guard = lock.lock().map_err(|error| error.to_string())?;
@@ -770,7 +811,7 @@ pub async fn lfs_pull(path: String) -> Result<String, String> {
         if ok {
             Ok(out)
         } else {
-            Err(map_lfs_error(out))
+            Err(lfs_failure(out))
         }
     })
     .await
@@ -783,7 +824,6 @@ pub async fn lfs_pointer_info(
     treeish: Option<String>,
 ) -> Result<LfsPointer, String> {
     spawn_git(move || {
-        let repo = repository(&path)?;
         let rel = relative_path(&file_path)?;
         let tree = match treeish {
             Some(tree) => {
@@ -794,7 +834,13 @@ pub async fn lfs_pointer_info(
             }
             None => None,
         };
-        let head = pointer_head(&repo, tree.as_deref(), &rel)?;
+        let committed = tree
+            .as_deref()
+            .and_then(|tree| committed_pointer(Path::new(&path), tree, &rel));
+        let head = match committed {
+            Some(head) => head?,
+            None => pointer_head(&repository(&path)?, tree.as_deref(), &rel)?,
+        };
         let parsed = head.as_deref().and_then(parse_pointer);
         Ok(match parsed {
             Some((oid, size)) => LfsPointer {

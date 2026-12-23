@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { Download, FolderGit2, FolderPlus, Plus, type LucideIcon } from "lucide-react";
-import { AnimatePresence, LayoutGroup, m, type Variants } from "motion/react";
+import { AnimatePresence, m, type Variants } from "motion/react";
 import {
   useEffect,
   useLayoutEffect,
@@ -16,8 +16,6 @@ import {
   useAnchorBox,
 } from "@/components/ui/overlay-portal";
 import { RepoSourceDialogs } from "./repo-source-dialogs";
-
-const REPO_ADD_MORPH_ID = "add-repo-dialog-surface";
 
 // `up` is the variant `custom`: true when the menu grows upward beside the button.
 const menuPanelVariants: Variants = {
@@ -181,39 +179,37 @@ export function AddRepoButton({
 
   return (
     <div className="relative shrink-0" ref={wrapRef}>
-      <LayoutGroup>
-        <m.button
-          ref={buttonRef}
-          type="button"
-          layoutId={REPO_ADD_MORPH_ID}
-          whileTap={{ scale: 0.92 }}
-          transition={{
-            type: "spring",
-            stiffness: 520,
-            damping: 28,
-            mass: 0.35,
-          }}
-          onClick={(e) => {
-            // detail 0: activated by Enter/Space, so move focus into the menu.
-            openedByKeyboard.current = e.detail === 0;
-            if (menuOpen) closeMenu();
-            else setMenuOpen(true);
-          }}
-          onKeyDown={onMenuKeyDown}
-          title={t("addRepo.buttonTitle")}
-          aria-label={t("addRepo.buttonAria")}
-          aria-expanded={menuOpen}
-          aria-haspopup="menu"
-          className={cn(
-            "flex size-7 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-foreground/10 hover:text-foreground",
-            menuOpen && "bg-foreground/10 text-foreground",
-            menuOpen && !beside && "rounded-b-none",
-          )}
-        >
-          <Plus className="h-4 w-4" />
-        </m.button>
+      <m.button
+        ref={buttonRef}
+        type="button"
+        whileTap={{ scale: 0.92 }}
+        transition={{
+          type: "spring",
+          stiffness: 520,
+          damping: 28,
+          mass: 0.35,
+        }}
+        onClick={(e) => {
+          // detail 0: activated by Enter/Space, so move focus into the menu.
+          openedByKeyboard.current = e.detail === 0;
+          if (menuOpen) closeMenu();
+          else setMenuOpen(true);
+        }}
+        onKeyDown={onMenuKeyDown}
+        title={t("addRepo.buttonTitle")}
+        aria-label={t("addRepo.buttonAria")}
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+        className={cn(
+          "flex size-7 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-foreground/10 hover:text-foreground",
+          menuOpen && "bg-foreground/10 text-foreground",
+          menuOpen && !beside && "rounded-b-none",
+        )}
+      >
+        <Plus className="h-4 w-4" />
+      </m.button>
 
-        <OverlayPortal>
+      <OverlayPortal>
         <AnimatePresence>
           {menuOpen ? (
             <m.div
@@ -263,14 +259,13 @@ export function AddRepoButton({
             </m.div>
           ) : null}
         </AnimatePresence>
-        </OverlayPortal>
-        <RepoSourceDialogs
-          cloneOpen={cloneOpen}
-          initOpen={initOpen}
-          onCloseClone={() => setCloneOpen(false)}
-          onCloseInit={() => setInitOpen(false)}
-        />
-      </LayoutGroup>
+      </OverlayPortal>
+      <RepoSourceDialogs
+        cloneOpen={cloneOpen}
+        initOpen={initOpen}
+        onCloseClone={() => setCloneOpen(false)}
+        onCloseInit={() => setInitOpen(false)}
+      />
     </div>
   );
 }

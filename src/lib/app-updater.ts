@@ -1,4 +1,5 @@
 import i18n from "@/lib/i18n";
+import { markAppUpdateDialogRequested } from "@/lib/app-update-signal";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
@@ -46,7 +47,10 @@ const initialDialogState = {
 
 export const useAppUpdateStore = create<AppUpdateStore>()((set) => ({
   ...initialDialogState,
-  setDialogState: (next) => set(next),
+  setDialogState: (next) => {
+    if (next.open) markAppUpdateDialogRequested();
+    set(next);
+  },
   resetDialog: () => set(initialDialogState),
 }));
 

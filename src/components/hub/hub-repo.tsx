@@ -19,12 +19,11 @@ import {
   ThumbsUp,
   GitMerge,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RepoCiPanel } from "@/components/repo/ci/repo-ci-panel";
-import { CloneRepoDialog } from "@/components/repo/tabs/clone-repo-dialog";
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -62,12 +61,29 @@ import {
   UserAvatar,
   useHubNav,
 } from "./hub-bits";
-import { HubCreatePr } from "./hub-create-pr";
-import { HubContributorsTab } from "./hub-contributors";
-import { IssueCreateDialog } from "@/components/repo/github/issue-create-dialog";
-import { HubIssueSheet } from "@/components/hub/hub-issue-sheet";
-import { IssueDetailSheet } from "@/components/repo/github/issue-detail-sheet";
 import { CHECK_COLOR, CiStrip, langColor, LanguageBar, StarArea } from "./hub-viz";
+
+const RepoCiPanel = lazy(() =>
+  import("@/components/repo/ci/repo-ci-panel").then((m) => ({ default: m.RepoCiPanel })),
+);
+const CloneRepoDialog = deferredDialog(() =>
+  import("@/components/repo/tabs/clone-repo-dialog").then((m) => m.CloneRepoDialog),
+);
+const HubCreatePr = lazy(() =>
+  import("./hub-create-pr").then((m) => ({ default: m.HubCreatePr })),
+);
+const HubContributorsTab = lazy(() =>
+  import("./hub-contributors").then((m) => ({ default: m.HubContributorsTab })),
+);
+const IssueCreateDialog = deferredDialog(() =>
+  import("@/components/repo/github/issue-create-dialog").then((m) => m.IssueCreateDialog),
+);
+const HubIssueSheet = lazy(() =>
+  import("@/components/hub/hub-issue-sheet").then((m) => ({ default: m.HubIssueSheet })),
+);
+const IssueDetailSheet = lazy(() =>
+  import("@/components/repo/github/issue-detail-sheet").then((m) => ({ default: m.IssueDetailSheet })),
+);
 
 type Tab = "overview" | "pulls" | "issues" | "releases" | "actions" | "contributors";
 
@@ -132,7 +148,11 @@ export function HubRepoPage({ account, fullName }: { account: HubAccount; fullNa
             {tab === "issues" && <IssuesTab account={account} fullName={r.fullName} />}
             {tab === "releases" && <ReleasesTab account={account} fullName={r.fullName} />}
             {tab === "actions" && <ActionsTab account={account} fullName={r.fullName} />}
-            {tab === "contributors" && <HubContributorsTab account={account} repo={r} />}
+            {tab === "contributors" && (
+              <Suspense fallback={<SkeletonRows />}>
+                <HubContributorsTab account={account} repo={r} />
+              </Suspense>
+            )}
           </>
         )}
       </div>
@@ -584,7 +604,11 @@ function PullsTab({ account, repo }: { account: HubAccount; repo: HubRepoDetail 
       }
       className="border-t border-border/60"
     >
-      {creating && <HubCreatePr account={account} repo={repo} onClose={() => setCreating(false)} onCreated={number => { setCreating(false); nav("pr", repo.fullName, number); }} />}
+      {creating && (
+        <Suspense fallback={null}>
+          <HubCreatePr account={account} repo={repo} onClose={() => setCreating(false)} onCreated={number => { setCreating(false); nav("pr", repo.fullName, number); }} />
+        </Suspense>
+      )}
       {q.error ? (
         <ErrorRow error={q.error} onRetry={refresh} />
       ) : !q.data ? (
@@ -704,12 +728,15 @@ function IssuesTab({ account, fullName }: { account: HubAccount; fullName: strin
         </div>
       )}
       <IssueCreateDialog account={account} fullName={fullName} open={creating} onOpenChange={setCreating} onCreated={refresh} />
-      {openIssue !== null &&
-        (sheet === "github" ? (
-          <IssueDetailSheet account={account} fullName={fullName} number={openIssue.number} onClose={() => setOpenIssue(null)} onChanged={refresh} />
-        ) : (
-          <HubIssueSheet account={account} fullName={fullName} number={openIssue.number} url={openIssue.url} onClose={() => setOpenIssue(null)} onChanged={refresh} />
-        ))}
+      {openIssue !== null && (
+        <Suspense fallback={null}>
+          {sheet === "github" ? (
+            <IssueDetailSheet account={account} fullName={fullName} number={openIssue.number} onClose={() => setOpenIssue(null)} onChanged={refresh} />
+          ) : (
+            <HubIssueSheet account={account} fullName={fullName} number={openIssue.number} url={openIssue.url} onClose={() => setOpenIssue(null)} onChanged={refresh} />
+          )}
+        </Suspense>
+      )}
     </Panel>
   );
 }
@@ -756,7 +783,9 @@ function ActionsTab({ account, fullName }: { account: HubAccount; fullName: stri
   if (account.provider === "github") {
     return (
       <div className="h-[calc(100vh-14rem)] min-h-[520px] border-t border-border/60">
-        <RepoCiPanel path={hubRepoPath(account, fullName)} />
+        <Suspense fallback={<SkeletonRows />}>
+          <RepoCiPanel path={hubRepoPath(account, fullName)} />
+        </Suspense>
       </div>
     );
   }

@@ -1,5 +1,7 @@
 // Patch export (`git format-patch`, `git diff --binary`) and import (`git am`, `git apply`).
-use super::{repo_conflicted_paths, resolve_git_commit, run_git, run_git_merged_output, spawn_git};
+use super::{
+    private_git_dir, repo_conflicted_paths, resolve_git_commit, run_git, run_git_merged_output, spawn_git,
+};
 use crate::cmd::git_command;
 use crate::cmdlog;
 use crate::coded;
@@ -54,6 +56,22 @@ fn run_with_files(repo: &PathBuf, args: &[&str], files: &[PathBuf]) -> Result<St
     run_git_merged_output(repo, &refs)
 }
 
+fn listed_commits(repo: &PathBuf, commits: &[String]) -> Option<bool> {
+    if !commits.iter().all(|hash| matches!(hash.len(), 40 | 64) && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))) {
+        return None;
+    }
+    let args = ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"];
+    let listed = super::patch_batch::git_input(repo, &args, &(commits.join("\n") + "\n")).ok()?;
+    let listed = String::from_utf8(listed).ok()?;
+    let parents = listed
+        .lines()
+        .filter_map(|line| line.split_once(' ').or(Some((line, ""))))
+        .collect::<std::collections::HashMap<_, _>>();
+    commits.iter().try_fold(false, |merge, hash| {
+        Some(merge | (parents.get(hash.as_str())?.split_whitespace().count() > 1))
+    })
+}
+
 /// Writes one `NNNN-subject.patch` per commit into `out_dir`, numbered in the given order.
 #[tauri::command]
 pub async fn git_format_patch(
@@ -71,23 +89,25 @@ pub async fn git_format_patch(
             return Err(coded!(GitCommitHashRequired));
         }
         // Validate the whole selection before writing any files; format-patch silently skips merges.
-        let hashes = commits.iter().map(|commit| {
-            let hash = resolve_git_commit(&repo, commit)?;
-            let parents = run_git(&repo, &["rev-list", "--parents", "-n", "1", &hash])?;
-            if parents.split_whitespace().count() > 2 {
-                return Err(coded!(PatchMergeUnsupported));
-            }
-            Ok(hash)
-        }).collect::<Result<Vec<_>, String>>()?;
+        let hashes = match listed_commits(&repo, &commits) {
+            Some(false) => commits,
+            Some(true) => return Err(coded!(PatchMergeUnsupported)),
+            None => commits.iter().map(|commit| {
+                let hash = resolve_git_commit(&repo, commit)?;
+                let parents = run_git(&repo, &["rev-list", "--parents", "-n", "1", &hash])?;
+                if parents.split_whitespace().count() > 2 {
+                    return Err(coded!(PatchMergeUnsupported));
+                }
+                Ok(hash)
+            }).collect::<Result<Vec<_>, String>>()?,
+        };
         let dir_arg = dir.to_string_lossy().to_string();
+        let numbered = hashes.iter().enumerate().map(|(i, hash)| ((i + 1).to_string(), hash)).collect::<Vec<_>>();
         let mut written = Vec::new();
-        for (i, hash) in hashes.iter().enumerate() {
-            let number = (i + 1).to_string();
-            let out = run_git(
-                &repo,
-                &["format-patch", "-1", "--start-number", &number, "-o", &dir_arg, &hash],
-            )?;
-            written.extend(out.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
+        for out in crate::stack::map_bounded(&numbered, |(number, hash)| {
+            run_git(&repo, &["format-patch", "-1", "--start-number", number, "-o", &dir_arg, hash])
+        }) {
+            written.extend(out?.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
         }
         Ok(written)
     })
@@ -193,9 +213,7 @@ pub struct AmState {
 }
 
 pub(crate) fn am_dir(repo: &PathBuf) -> Option<PathBuf> {
-    let raw = run_git(repo, &["rev-parse", "--git-path", "rebase-apply"]).ok()?;
-    let p = PathBuf::from(raw.trim_end_matches('\n'));
-    let dir = if p.is_absolute() { p } else { repo.join(p) };
+    let dir = private_git_dir(repo).ok()?.join("rebase-apply");
     // `rebase-apply` is shared with the apply backend of rebase; `applying` marks git am.
     dir.join("applying").exists().then_some(dir)
 }
@@ -352,6 +370,29 @@ mod tests {
         crate::undo::undo_last_operation(dst.path(), Some(preview.snapshot)).await.unwrap();
         assert_eq!(dst.git(&["rev-parse", "HEAD"]), previous);
         assert_eq!(fs::read_to_string(dst.0.join("a.txt")).unwrap(), "1\n");
+    }
+
+    #[tokio::test]
+    async fn exported_series_keeps_the_selection_order_for_full_and_short_hashes() {
+        let src = TestRepo::new();
+        let hashes = (0..9).map(|n| src.commit("a.txt", &format!("{n}\n"), &format!("change {n}"))).collect::<Vec<_>>();
+        let selection = [8, 0, 3, 3, 5].map(|n| hashes[n].clone());
+        let expected = [(1, 8), (2, 0), (3, 3), (4, 3), (5, 5)].map(|(at, n)| format!("{at:04}-change-{n}.patch"));
+        for length in [40, 10] {
+            let out = TestRepo::new();
+            let commits = selection.iter().map(|hash| hash[..length].to_string()).collect();
+            let files = git_format_patch(src.path(), commits, out.path()).await.unwrap();
+            let names = files.iter().map(|file| file.rsplit('/').next().unwrap()).collect::<Vec<_>>();
+            assert_eq!(names, expected);
+            for (file, hash) in files.iter().zip(&selection) {
+                assert!(fs::read_to_string(file).unwrap().starts_with(&format!("From {hash} ")));
+            }
+        }
+        for unknown in ["f".repeat(40), src.git(&["rev-parse", "HEAD^{tree}"]).trim().to_string()] {
+            let out = TestRepo::new();
+            assert!(git_format_patch(src.path(), vec![hashes[1].clone(), unknown], out.path()).await.is_err());
+            assert!(fs::read_dir(&out.0).unwrap().all(|entry| entry.unwrap().path().extension().is_none()));
+        }
     }
 
     #[tokio::test]

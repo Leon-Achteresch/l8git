@@ -1,7 +1,7 @@
 use crate::coded;
 use crate::error::{coded, ErrorCode, Label, Param};
 use std::collections::HashMap;
-use std::io::{BufReader, Write};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -12,8 +12,10 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::cmd::cli_command;
+use crate::ordered_writer::OrderedWriter;
 use crate::shell::resolve_cli_path;
 
 /// A byte-transparent JSONL process transport. Provider-specific JSON-RPC
@@ -53,7 +55,7 @@ struct AgentTransport {
     child: Mutex<Child>,
     #[cfg(windows)]
     job: Mutex<Option<crate::pty::job::PtyJob>>,
-    stdin: Mutex<Option<ChildStdin>>,
+    stdin: Arc<OrderedWriter<ChildStdin>>,
     closed: AtomicBool,
     sequence: AtomicU64,
     last_activity: AtomicU64,
@@ -64,7 +66,11 @@ const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(crate) const MAX_CONCURRENT_TRANSPORTS: usize = 32;
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+const DRAIN_STALL_TIMEOUT: Duration = Duration::from_millis(500);
+const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
+const BURST_WINDOW: Duration = Duration::from_secs(1);
 const MAX_BURST_LINES: u32 = 2000;
 const BACKPRESSURE_COOLDOWN: Duration = Duration::from_millis(200);
 
@@ -92,7 +98,7 @@ impl AgentTransport {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
-        drop(self.stdin.lock().unwrap().take());
+        self.stdin.close();
         let mut child = self.child.lock().unwrap();
         if child.try_wait().ok().flatten().is_some() {
             #[cfg(windows)]
@@ -201,7 +207,7 @@ pub struct AgentStreamEvent {
     session_id: String,
     sequence: u64,
     stream: &'static str,
-    payload: Box<serde_json::value::RawValue>,
+    payload: Box<RawValue>,
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), String> {
@@ -223,12 +229,27 @@ fn encode_json_line(message: &serde_json::Value) -> Result<Vec<u8>, String> {
     Ok(encoded)
 }
 
-fn json_line(line: &str) -> serde_json::Result<&serde_json::value::RawValue> {
-    let payload = serde_json::from_str::<&serde_json::value::RawValue>(line)?;
-    if line.contains("\\ud") || line.contains("\\uD") {
-        serde_json::from_str::<serde_json::Value>(line)?;
+fn json_line(line: String) -> serde_json::Result<Box<RawValue>> {
+    let payload = RawValue::from_string(line)?;
+    let bytes = payload.get().as_bytes();
+    if [b"\\ud", b"\\uD"].iter().any(|escape| memchr::memmem::find(bytes, *escape).is_some()) {
+        serde_json::from_str::<serde_json::Value>(payload.get())?;
     }
     Ok(payload)
+}
+
+fn raw_event(
+    transport: &AgentTransport,
+    stream: &'static str,
+    payload: Box<RawValue>,
+) -> AgentStreamEvent {
+    transport.last_activity.store(now_secs(), Ordering::Relaxed);
+    AgentStreamEvent {
+        session_id: transport.session_id.clone(),
+        sequence: transport.sequence.fetch_add(1, Ordering::Relaxed),
+        stream,
+        payload,
+    }
 }
 
 fn stream_event(
@@ -236,12 +257,20 @@ fn stream_event(
     stream: &'static str,
     payload: impl Serialize,
 ) -> AgentStreamEvent {
-    transport.last_activity.store(now_secs(), Ordering::Relaxed);
-    AgentStreamEvent {
-        session_id: transport.session_id.clone(),
-        sequence: transport.sequence.fetch_add(1, Ordering::Relaxed),
-        stream,
-        payload: serde_json::value::to_raw_value(&payload).expect("stream payload serializes"),
+    let payload = serde_json::value::to_raw_value(&payload).expect("stream payload serializes");
+    raw_event(transport, stream, payload)
+}
+
+#[cfg(unix)]
+fn wait_until_exited(pid: u32) {
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let result = unsafe {
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if result == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return;
+        }
     }
 }
 
@@ -458,7 +487,7 @@ fn read_framed_line<R: std::io::BufRead>(
         if available.is_empty() {
             break;
         }
-        let newline = available.iter().position(|byte| *byte == b'\n');
+        let newline = memchr::memchr(b'\n', available);
         let take = newline.map(|pos| pos + 1).unwrap_or(available.len());
         if !overflowed {
             if elide_base64_results {
@@ -479,9 +508,7 @@ fn read_framed_line<R: std::io::BufRead>(
             while buffer.last() == Some(&b'\n') || buffer.last() == Some(&b'\r') {
                 buffer.pop();
             }
-            return Ok(FramedLine::Line(
-                String::from_utf8_lossy(&buffer).into_owned(),
-            ));
+            return Ok(FramedLine::Line(crate::git::decode_git_text(buffer)));
         }
     }
     if buffer.is_empty() && !overflowed {
@@ -493,9 +520,7 @@ fn read_framed_line<R: std::io::BufRead>(
     while buffer.last() == Some(&b'\n') || buffer.last() == Some(&b'\r') {
         buffer.pop();
     }
-    Ok(FramedLine::Line(
-        String::from_utf8_lossy(&buffer).into_owned(),
-    ))
+    Ok(FramedLine::Line(crate::git::decode_git_text(buffer)))
 }
 
 fn spawn_pumps(
@@ -506,12 +531,16 @@ fn spawn_pumps(
     on_event: Channel<AgentStreamEvent>,
     elide_base64_results: bool,
 ) -> Result<(), String> {
+    let (draining, drained) = std::sync::mpsc::channel::<()>();
     let stdout_process = Arc::downgrade(transport);
     let stdout_events = on_event.clone();
+    let stdout_draining = draining.clone();
     thread::Builder::new()
         .name(format!("l8git-agent-{id}-stdout"))
         .spawn(move || {
-            let mut reader = BufReader::new(stdout);
+            let _draining = stdout_draining;
+            let mut burst_started = std::time::Instant::now();
+            let mut reader = BufReader::with_capacity(STDOUT_BUFFER_BYTES, stdout);
             let mut burst_count: u32 = 0;
             loop {
                 let framed = read_framed_line(&mut reader, elide_base64_results);
@@ -536,8 +565,8 @@ fn spawn_pumps(
                     }
                     Ok(FramedLine::Line(line)) => {
                         burst_count += 1;
-                        let event = match json_line(&line) {
-                            Ok(payload) => stream_event(&process, "json", payload),
+                        let event = match json_line(line) {
+                            Ok(payload) => raw_event(&process, "json", payload),
                             Err(error) => stream_event(
                                 &process,
                                 "diagnostic",
@@ -558,6 +587,12 @@ fn spawn_pumps(
                     }
                 }
                 if over_burst_limit(burst_count, MAX_BURST_LINES) {
+                    let sustained = burst_started.elapsed() >= BURST_WINDOW;
+                    burst_started = std::time::Instant::now();
+                    if sustained {
+                        burst_count = 0;
+                        continue;
+                    }
                     let event = stream_event(
                         &process,
                         "backpressure",
@@ -582,6 +617,7 @@ fn spawn_pumps(
     thread::Builder::new()
         .name(format!("l8git-agent-{id}-stderr"))
         .spawn(move || {
+            let _draining = draining;
             let mut reader = BufReader::new(stderr);
             loop {
                 let framed = read_framed_line(&mut reader, false);
@@ -627,8 +663,26 @@ fn spawn_pumps(
             error.to_string()
         })?;
 
+    let (exited, exit_signal) = std::sync::mpsc::channel::<()>();
+    #[cfg(unix)]
+    {
+        let pid = transport.child.lock().unwrap().id();
+        thread::Builder::new()
+            .name(format!("l8git-agent-{id}-exit"))
+            .spawn(move || {
+                wait_until_exited(pid);
+                drop(exited);
+            })
+            .map_err(|error| {
+                transport.stop();
+                error.to_string()
+            })?;
+    }
+    #[cfg(not(unix))]
+    drop(exited);
     let exit_process = Arc::downgrade(transport);
     let exit_events = on_event;
+    let mut exit_signaled = false;
     thread::Builder::new()
         .name(format!("l8git-agent-{id}-wait"))
         .spawn(move || loop {
@@ -639,6 +693,24 @@ fn spawn_pumps(
             match status {
                 Ok(Some(status)) => {
                     process.closed.store(true, Ordering::Release);
+                    let mut delivered = process.sequence.load(Ordering::Relaxed);
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        match drained.recv_timeout(remaining.min(DRAIN_STALL_TIMEOUT)) {
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                let current = process.sequence.load(Ordering::Relaxed);
+                                if current == delivered {
+                                    break;
+                                }
+                                delivered = current;
+                            }
+                            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
                     let _ = exit_events.send(stream_event(
                         &process,
                         "exit",
@@ -667,7 +739,12 @@ fn spawn_pumps(
                         ));
                     }
                     drop(process);
-                    thread::sleep(IDLE_CHECK_INTERVAL);
+                    if exit_signaled {
+                        thread::sleep(EXIT_POLL_INTERVAL);
+                    } else {
+                        exit_signaled = exit_signal.recv_timeout(IDLE_CHECK_INTERVAL)
+                            == Err(std::sync::mpsc::RecvTimeoutError::Disconnected);
+                    }
                 }
                 Err(error) => {
                     log::warn!("agent transport id={id} wait failed: {error}");
@@ -935,7 +1012,7 @@ pub(crate) async fn agent_transport_open_inner(
             child: Mutex::new(child),
             #[cfg(windows)]
             job: Mutex::new(job),
-            stdin: Mutex::new(Some(stdin)),
+            stdin: OrderedWriter::new(stdin),
             closed: AtomicBool::new(false),
             sequence: AtomicU64::new(1),
             last_activity: AtomicU64::new(now_secs()),
@@ -991,13 +1068,9 @@ pub(crate) fn agent_transport_send_inner(
     }
     transport.last_activity.store(now_secs(), Ordering::Relaxed);
     let message = encode_json_line(&message)?;
-    let mut guard = transport.stdin.lock().unwrap();
-    let stdin = guard
-        .as_mut()
-        .ok_or_else(|| coded!(AgentTransportEnded))?;
-    stdin
-        .write_all(&message)
-        .and_then(|_| stdin.flush())
+    transport
+        .stdin
+        .push(message)
         .map_err(|error| coded!(AgentSendFailed, error = error))
 }
 
@@ -1160,7 +1233,7 @@ mod tests {
         add_cursor_directories, cli_command, cursor_process, encode_json_line, is_idle, json_line,
         is_over_capacity, now_secs, over_burst_limit, provider_process, read_framed_line, redact,
         safe_path_argument, safe_prompt, validate_session_id, AgentStreamEvent, AgentTransport,
-        AgentTransportOptions, AgentTransportState, FramedLine, IDLE_TIMEOUT, MAX_BURST_LINES,
+        AgentTransportOptions, AgentTransportState, FramedLine, OrderedWriter, IDLE_TIMEOUT, MAX_BURST_LINES,
         MAX_CONCURRENT_TRANSPORTS, MAX_LINE_BYTES, MIN_ELIDED_BASE64,
     };
     use std::collections::HashMap;
@@ -1168,12 +1241,12 @@ mod tests {
 
     #[test]
     fn json_lines_with_lone_surrogates_stay_diagnostics() {
-        assert!(json_line(r#"{"text":"\ud83d"}"#).is_err());
+        assert!(json_line(r#"{"text":"\ud83d"}"#.into()).is_err());
         let paired = r#"{"text":"\ud83d\ude00"}"#;
-        assert_eq!(json_line(paired).unwrap().get(), paired);
+        assert_eq!(json_line(paired.into()).unwrap().get(), paired);
         let escaped = r#"{"path":"C:\\udata"}"#;
-        assert_eq!(json_line(escaped).unwrap().get(), escaped);
-        assert!(json_line("{\"a\":").is_err());
+        assert_eq!(json_line(escaped.into()).unwrap().get(), escaped);
+        assert!(json_line("{\"a\":".into()).is_err());
     }
 
     #[test]
@@ -1617,7 +1690,7 @@ mod tests {
             child: Mutex::new(child),
             #[cfg(windows)]
             job: Mutex::new(None),
-            stdin: Mutex::new(Some(stdin)),
+            stdin: OrderedWriter::new(stdin),
             closed: AtomicBool::new(true),
             sequence: AtomicU64::new(1),
             last_activity: AtomicU64::new(now_secs()),
@@ -1652,7 +1725,7 @@ mod tests {
         let transport = Arc::new(AgentTransport {
             session_id: "uncooperative".into(),
             child: Mutex::new(child),
-            stdin: Mutex::new(Some(stdin)),
+            stdin: OrderedWriter::new(stdin),
             closed: AtomicBool::new(false),
             sequence: AtomicU64::new(1),
             last_activity: AtomicU64::new(now_secs()),
@@ -1672,7 +1745,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_pumps_release_a_transport_whose_open_call_was_canceled() {
-        use super::{now_secs, spawn_pumps, AgentTransport};
+        use super::{now_secs, spawn_pumps, AgentTransport, OrderedWriter};
         use crate::cmd::cli_command;
         use std::process::Stdio;
         use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -1691,7 +1764,7 @@ mod tests {
         let transport = Arc::new(AgentTransport {
             session_id: "canceled".into(),
             child: Mutex::new(child),
-            stdin: Mutex::new(Some(stdin)),
+            stdin: OrderedWriter::new(stdin),
             closed: AtomicBool::new(false),
             sequence: AtomicU64::new(1),
             last_activity: AtomicU64::new(now_secs()),
@@ -1744,5 +1817,66 @@ mod tests {
 
         assert!(!over_burst_limit(MAX_BURST_LINES - 1, MAX_BURST_LINES));
         assert!(over_burst_limit(MAX_BURST_LINES, MAX_BURST_LINES));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_exit_follows_all_output_and_does_not_wait_for_a_grandchild_holding_the_pipes() {
+        let events = events_of("sleep 20 & exit 3");
+        assert_eq!(events.last().unwrap()["stream"], "exit");
+        assert_eq!(events.last().unwrap()["payload"], 3);
+
+        for _ in 0..5 {
+            let events = events_of("i=0; while [ $i -lt 1500 ]; do echo $i; i=$((i+1)); done");
+            assert_eq!(events.len(), 1501);
+            assert_eq!(events[1499]["payload"], 1499);
+            assert_eq!(events[1500]["stream"], "exit");
+        }
+    }
+
+    #[cfg(unix)]
+    fn events_of(script: &str) -> Vec<serde_json::Value> {
+        use super::spawn_pumps;
+        use std::process::Stdio;
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        use std::sync::{mpsc, Arc, Mutex};
+
+        let mut child = cli_command("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let transport = Arc::new(AgentTransport {
+            session_id: "exit".into(),
+            child: Mutex::new(child),
+            stdin: OrderedWriter::new(stdin),
+            closed: AtomicBool::new(false),
+            sequence: AtomicU64::new(1),
+            last_activity: AtomicU64::new(now_secs()),
+        });
+        let (events, received) = mpsc::channel();
+        let events = Mutex::new(events);
+        let channel = tauri::ipc::Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(body) = body {
+                let _ = events.lock().unwrap().send(body);
+            }
+            Ok(())
+        });
+        spawn_pumps(1, &transport, stdout, stderr, channel, false).unwrap();
+        let mut collected = Vec::new();
+        loop {
+            let event = received.recv_timeout(Duration::from_secs(10)).unwrap();
+            let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+            let exited = event["stream"] == "exit";
+            collected.push(event);
+            if exited {
+                return collected;
+            }
+        }
     }
 }

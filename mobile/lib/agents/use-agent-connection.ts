@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { failAgentTransports } from '@desktop/lib/agents/transport';
 
-import { getClient, useConnections, useHostMeta, useHostRuntime } from '~/lib/connections';
+import { getClient, useConnections, useHostMeta, useHostOnline } from '~/lib/connections';
 import { useHostRepoPaths } from '~/lib/repo/registry';
 
 import {
@@ -13,9 +13,15 @@ import {
   useBindingOwners,
   type AgentBindingState,
 } from './binding';
+import { forgetAskedRows } from './compact-host';
 import { applyProviderForHost, useActiveProvider } from './provider-selection';
 import { useAgentRuntime } from './runtime';
-import { recordBoundSnapshot, unbindHostSnapshot, useAgentSnapshots } from './snapshots';
+import {
+  recordBoundSnapshot,
+  subscribeOverviewChanges,
+  unbindHostSnapshot,
+  useAgentSnapshots,
+} from './snapshots';
 import {
   resetAllChatStores,
   tryChatStore,
@@ -40,6 +46,7 @@ let boundClient: unknown = null;
 
 function releaseAgentSessions(): void {
   failAgentTransports();
+  forgetAskedRows();
   resetAllChatStores();
 }
 
@@ -66,7 +73,10 @@ export interface AgentConnection {
 export function useAgentConnection(hostId: string | null | undefined): AgentConnection {
   const target = hostId ?? null;
   const runtimePhase = useAgentRuntime((state) => state.phase);
-  const hostRuntime = useHostRuntime(target);
+  const online = useHostOnline(target);
+  const hostError = useConnections((state) =>
+    target ? (state.runtime[target]?.lastError ?? null) : null
+  );
   const meta = useHostMeta(target);
   const clientEpoch = useConnections((state) => state.clientEpoch);
   const provider = useActiveProvider();
@@ -76,7 +86,6 @@ export function useAgentConnection(hostId: string | null | undefined): AgentConn
   const [attempt, setAttempt] = React.useState(0);
 
   const ready = runtimePhase === 'ready';
-  const online = hostRuntime.status === 'online';
 
   React.useEffect(() => {
     if (!ready || !owner) {
@@ -135,7 +144,7 @@ export function useAgentConnection(hostId: string | null | undefined): AgentConn
       return;
     }
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = store.subscribe(() => {
+    const off = subscribeOverviewChanges(store, () => {
       if (timer) {
         return;
       }
@@ -183,7 +192,7 @@ export function useAgentConnection(hostId: string | null | undefined): AgentConn
     hostName: meta?.name ?? null,
     provider,
     status,
-    error: connectionError ?? hostRuntime.lastError ?? null,
+    error: connectionError ?? hostError,
     bound: bound === target && target !== null,
     reconnect: React.useCallback(() => {
       if (owner) {

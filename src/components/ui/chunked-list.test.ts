@@ -31,4 +31,18 @@ describe("assignChunks", () => {
     assignChunks(["a", "b"], previous, ids());
     expect([...previous]).toEqual([["a", 7]]);
   });
+
+  it("batches repeated prepends into the head chunk instead of creating 1-row chunks", () => {
+    const newId = ids();
+    let previous: ReadonlyMap<string | number, number> = new Map();
+    let list = keys(0, 50);
+    let result = assignChunks(list, previous, newId);
+    previous = result.membership;
+    for (let i = 0; i < 60; i++) {
+      list = [`live-${i}`, ...list.slice(0, 49)];
+      result = assignChunks(list, previous, newId);
+      previous = result.membership;
+    }
+    expect(result.chunks.length).toBeLessThanOrEqual(4);
+  });
 });

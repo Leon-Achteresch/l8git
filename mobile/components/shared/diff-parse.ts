@@ -23,6 +23,8 @@ export type DiffFile = {
   rows: DiffRow[];
 };
 
+const AUTO_EXPAND_ROWS = 900;
+
 const FILE_SPLIT = /^diff --(?:git|cc) /;
 const GIT_HEADER = /^diff --git a\/(.+?) b\/(.+)$/;
 const PLUS_HEADER = /^\+\+\+ (?:b\/)?(.*)$/;
@@ -211,6 +213,49 @@ export function untrackedDiffFile(path: string, content: string): DiffFile {
     hunkCount: rows.length > 0 ? 1 : 0,
     rows: rows.length > 0 ? [{ kind: 'hunk', text: `@@ -0,0 +1,${rows.length} @@`, oldNo: null, newNo: null }, ...rows] : rows,
   };
+}
+
+export function initialCollapsedIds(
+  files: readonly DiffFile[],
+  collapsible: boolean
+): ReadonlySet<string> {
+  const collapsed = new Set<string>();
+  if (!collapsible || files.length < 2) {
+    return collapsed;
+  }
+  let budget = AUTO_EXPAND_ROWS;
+  for (const file of files) {
+    if (budget <= 0) {
+      collapsed.add(file.id);
+    }
+    budget -= file.rows.length;
+  }
+  return collapsed;
+}
+
+export type DiffRowRun = {
+  kind: DiffRowKind;
+  startIndex: number;
+  rows: DiffRow[];
+};
+
+const MAX_RUN_LINES = 32;
+
+export function groupDiffRows(
+  rows: readonly DiffRow[],
+  maxRunLines = MAX_RUN_LINES,
+): DiffRowRun[] {
+  const runs: DiffRowRun[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const last = runs[runs.length - 1];
+    if (last && last.kind === row.kind && last.rows.length < maxRunLines) {
+      last.rows.push(row);
+    } else {
+      runs.push({ kind: row.kind, startIndex: i, rows: [row] });
+    }
+  }
+  return runs;
 }
 
 export function diffTotals(files: readonly DiffFile[]): { additions: number; deletions: number } {

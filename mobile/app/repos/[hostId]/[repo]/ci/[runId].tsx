@@ -9,7 +9,7 @@ import {
   Workflow,
 } from 'lucide-react-native';
 import * as React from 'react';
-import { Linking, RefreshControl, ScrollView, View } from 'react-native';
+import { Linking, ScrollView, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { EmptyState } from '~/components/empty-state';
@@ -19,7 +19,10 @@ import {
   useRerunWorkflowMutation,
   useWorkflowJobs,
   useWorkflowRun,
+  workflowJobsKey,
+  workflowRunsKey,
 } from '~/components/repo/ci/ci-queries';
+import { CiRefreshControl, CiReloadButton } from '~/components/repo/ci/ci-refresh';
 import { CiStatusIcon } from '~/components/repo/ci/ci-status-icon';
 import {
   CI_TONE,
@@ -39,12 +42,12 @@ import { decodeRouteValue, useRepoRoute } from '~/lib/repo/route';
 import { SectionHeader } from '~/components/section-header';
 import { relativeTime, shortHash } from '~/components/shared/format';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useNow } from '~/components/shared/use-now';
 import { SkeletonList } from '~/components/skeleton-list';
 import { GlassCircle, GlassPill, SolidPill } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Text } from '~/components/ui/text';
-import { palette } from '~/lib/theme';
 import { cn } from '~/lib/utils';
 
 const RUN_SURFACE: Record<CiState, string> = {
@@ -76,12 +79,14 @@ export default function WorkflowRunDetailScreen() {
   const runId = Number.parseInt(decodeRouteValue(params.runId) || '0', 10);
   const scope = useRepoScope(hostId, repoPath);
   const toast = useGitToast();
+  const now = useNow();
 
   const caps = usePrCapabilities(scope);
   const workflowsSupported = caps.data ? caps.data.can_workflows : true;
   const { run, query: runs } = useWorkflowRun(scope, runId, workflowsSupported);
   const jobs = useWorkflowJobs(scope, runId, workflowsSupported);
   const refresh = useCiRefresh(scope);
+  const jobsKey = workflowJobsKey(scope, runId);
 
   const rerun = useRerunWorkflowMutation(scope);
   const cancel = useCancelWorkflowMutation(scope);
@@ -151,13 +156,7 @@ export default function WorkflowRunDetailScreen() {
             onPress={openOnWeb}
           />
         ) : null}
-        <GlassCircle
-          icon={RotateCw}
-          label="Reload run"
-          size={40}
-          color={jobs.isFetching ? palette.foreground : palette.mutedForeground}
-          onPress={refresh}
-        />
+        <CiReloadButton queryKey={jobsKey} label="Reload run" size={40} onPress={refresh} />
       </View>
 
       {!scope.online ? (
@@ -173,10 +172,9 @@ export default function WorkflowRunDetailScreen() {
           contentContainerClassName="gap-3 px-5 pb-28 pt-1"
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl
-              refreshing={jobs.isRefetching || runs.isRefetching}
+            <CiRefreshControl
+              queryKeys={[jobsKey, workflowRunsKey(scope)]}
               onRefresh={refresh}
-              tintColor={palette.mutedForeground}
             />
           }>
           {run ? (
@@ -222,7 +220,7 @@ export default function WorkflowRunDetailScreen() {
                 <Text
                   style={{ fontVariant: ['tabular-nums'] }}
                   className="text-muted-foreground text-2xs">
-                  {relativeTime(run.created_at)}
+                  {relativeTime(run.created_at, now)}
                 </Text>
                 {run.run_attempt && run.run_attempt > 1 ? (
                   <StatusPill label={`attempt ${run.run_attempt}`} tone="warning" size="xs" />

@@ -5,10 +5,13 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import {
   diffTotals,
+  groupDiffRows,
+  initialCollapsedIds,
   parseDiffFiles,
   untrackedDiffFile,
   type DiffFile,
   type DiffRow,
+  type DiffRowRun,
 } from '~/components/shared/diff-parse';
 import { FileStatusBadge } from '~/components/shared/file-change-row';
 import { expandTabs, middleTruncate, splitPath } from '~/components/shared/format';
@@ -25,26 +28,32 @@ export type { DiffFile, DiffRow } from '~/components/shared/diff-parse';
 
 const ROW_HEIGHT = 18;
 const FONT_SIZE = 11;
-const LINE_HEIGHT = 15;
 const CHAR_WIDTH = 6.4;
 const INITIAL_ROWS = 220;
 const MORE_ROWS = 600;
-const AUTO_EXPAND_ROWS = 900;
 
-const ROW_SURFACE: Record<DiffRow['kind'], string> = {
-  add: 'bg-git-added-subtle/45',
-  del: 'bg-git-removed-subtle/45',
-  ctx: 'bg-transparent',
-  hunk: 'bg-white/5',
-  meta: 'bg-white/5',
+const GUTTER_SURFACE_CLASS: Record<DiffRow['kind'], string> = {
+  add: 'flex-row px-1 bg-git-added-subtle/45',
+  del: 'flex-row px-1 bg-git-removed-subtle/45',
+  ctx: 'flex-row px-1 bg-transparent',
+  hunk: 'flex-row px-1 bg-white/5',
+  meta: 'flex-row px-1 bg-white/5',
 };
 
-const ROW_TEXT: Record<DiffRow['kind'], string> = {
-  add: 'text-git-added',
-  del: 'text-git-removed',
-  ctx: 'text-foreground/75',
-  hunk: 'text-muted-foreground',
-  meta: 'text-muted-foreground/60',
+const CODE_SURFACE_CLASS: Record<DiffRow['kind'], string> = {
+  add: 'pl-1.5 pr-4 bg-git-added-subtle/45',
+  del: 'pl-1.5 pr-4 bg-git-removed-subtle/45',
+  ctx: 'pl-1.5 pr-4 bg-transparent',
+  hunk: 'pl-1.5 pr-4 bg-white/5',
+  meta: 'pl-1.5 pr-4 bg-white/5',
+};
+
+const CODE_TEXT_CLASS: Record<DiffRow['kind'], string> = {
+  add: 'font-mono text-git-added',
+  del: 'font-mono text-git-removed',
+  ctx: 'font-mono text-foreground/75',
+  hunk: 'font-mono text-muted-foreground',
+  meta: 'font-mono text-muted-foreground/60',
 };
 
 const ROW_BORDER: Record<DiffRow['kind'], string> = {
@@ -63,10 +72,9 @@ const PREFIX: Record<DiffRow['kind'], string> = {
   meta: '',
 };
 
-const MONO_TEXT = {
+const MONO_RUN_TEXT = {
   fontSize: FONT_SIZE,
-  lineHeight: LINE_HEIGHT,
-  height: ROW_HEIGHT,
+  lineHeight: ROW_HEIGHT,
   includeFontPadding: false,
 } as const;
 
@@ -87,42 +95,49 @@ function digitsFor(file: DiffFile): number {
   return String(max).length;
 }
 
-const GutterRow = React.memo(function GutterRow({
-  row,
+const GutterRun = React.memo(function GutterRun({
+  run,
   width,
 }: {
-  row: DiffRow;
+  run: DiffRowRun;
   width: number;
 }) {
   const half = (width - 10) / 2;
+  const oldLines = run.rows.map((r) => (r.oldNo != null ? String(r.oldNo) : ' ')).join('\n');
+  const newLines = run.rows.map((r) => (r.newNo != null ? String(r.newNo) : ' ')).join('\n');
   return (
-    <View
-      style={{ height: ROW_HEIGHT, width }}
-      className={cn('flex-row items-center px-1', ROW_SURFACE[row.kind])}>
+    <View style={{ width }} className={GUTTER_SURFACE_CLASS[run.kind]}>
       <Text
-        style={{ ...MONO_TEXT, width: half }}
+        allowFontScaling={false}
+        style={{ ...MONO_RUN_TEXT, width: half }}
         className="text-muted-foreground/45 text-right font-mono">
-        {row.oldNo ?? ''}
+        {oldLines}
       </Text>
       <Text
-        style={{ ...MONO_TEXT, width: half }}
+        allowFontScaling={false}
+        style={{ ...MONO_RUN_TEXT, width: half }}
         className="text-muted-foreground/45 text-right font-mono">
-        {row.newNo ?? ''}
+        {newLines}
       </Text>
     </View>
   );
 });
 
-const CodeRow = React.memo(function CodeRow({ row }: { row: DiffRow }) {
+const CodeRun = React.memo(function CodeRun({ run }: { run: DiffRowRun }) {
+  const prefix = PREFIX[run.kind];
+  const content = run.rows
+    .map((r) => {
+      const safe = expandTabs(r.text).replace(/[\r\f\v\u0085\u2028\u2029]/g, '\uFFFD');
+      const line = `${prefix}${safe}`;
+      return line.length > 0 ? line : ' ';
+    })
+    .join('\n');
   return (
     <View
-      style={{ height: ROW_HEIGHT, borderLeftWidth: 2, borderLeftColor: ROW_BORDER[row.kind] }}
-      className={cn('justify-center pl-1.5 pr-4', ROW_SURFACE[row.kind])}>
-      <Text
-        numberOfLines={1}
-        style={MONO_TEXT}
-        className={cn('font-mono', ROW_TEXT[row.kind])}>
-        {`${PREFIX[row.kind]}${expandTabs(row.text)}`}
+      style={{ borderLeftWidth: 2, borderLeftColor: ROW_BORDER[run.kind] }}
+      className={CODE_SURFACE_CLASS[run.kind]}>
+      <Text allowFontScaling={false} style={MONO_RUN_TEXT} className={CODE_TEXT_CLASS[run.kind]}>
+        {content}
       </Text>
     </View>
   );
@@ -135,6 +150,11 @@ function DiffFileBody({ file, initialRows }: { file: DiffFile; initialRows: numb
   React.useEffect(() => {
     setVisible(Math.min(file.rows.length, initialRows));
   }, [file, initialRows]);
+
+  const runs = React.useMemo(
+    () => groupDiffRows(file.rows.slice(0, visible)),
+    [file.rows, visible],
+  );
 
   if (file.binary) {
     return (
@@ -152,15 +172,14 @@ function DiffFileBody({ file, initialRows }: { file: DiffFile; initialRows: numb
     );
   }
 
-  const rows = file.rows.slice(0, visible);
-  const remaining = file.rows.length - rows.length;
+  const remaining = file.rows.length - visible;
 
   return (
     <Animated.View entering={FadeIn.duration(140)} className="border-white/5 border-t py-1.5">
       <View className="flex-row">
         <View className="border-white/5 border-r">
-          {rows.map((row, index) => (
-            <GutterRow key={index} row={row} width={width} />
+          {runs.map((run) => (
+            <GutterRun key={run.startIndex} run={run} width={width} />
           ))}
         </View>
         <ScrollView
@@ -169,8 +188,8 @@ function DiffFileBody({ file, initialRows }: { file: DiffFile; initialRows: numb
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ minWidth: '100%' }}>
           <View>
-            {rows.map((row, index) => (
-              <CodeRow key={index} row={row} />
+            {runs.map((run) => (
+              <CodeRun key={run.startIndex} run={run} />
             ))}
           </View>
         </ScrollView>
@@ -187,7 +206,7 @@ function DiffFileBody({ file, initialRows }: { file: DiffFile; initialRows: numb
   );
 }
 
-function DiffFileSection({
+const DiffFileSection = React.memo(function DiffFileSection({
   file,
   expanded,
   onToggle,
@@ -196,7 +215,7 @@ function DiffFileSection({
 }: {
   file: DiffFile;
   expanded: boolean;
-  onToggle: () => void;
+  onToggle: (id: string) => void;
   collapsible: boolean;
   initialRows: number;
 }) {
@@ -209,7 +228,7 @@ function DiffFileSection({
       className="bg-card overflow-hidden rounded-[28px]">
       <PressableRow
         flat
-        onPress={collapsible ? onToggle : undefined}
+        onPress={collapsible ? () => onToggle(file.id) : undefined}
         accessibilityLabel={`${file.path}, ${expanded ? 'collapse' : 'expand'}`}>
         <View className="flex-row items-center gap-3 px-4 py-3.5">
           {collapsible ? (
@@ -255,7 +274,7 @@ function DiffFileSection({
       {expanded ? <DiffFileBody file={file} initialRows={initialRows} /> : null}
     </Animated.View>
   );
-}
+});
 
 export function DiffSkeleton({ rows = 12 }: { rows?: number }) {
   return (
@@ -309,24 +328,27 @@ export function DiffView({
     return parseDiffFiles(diff);
   }, [diff, files, untracked]);
 
-  const [collapsedIds, setCollapsedIds] = React.useState<ReadonlySet<string>>(new Set());
+  const initial = React.useMemo(
+    () => initialCollapsedIds(parsed, collapsible),
+    [collapsible, parsed]
+  );
+  const [toggled, setToggled] = React.useState({ initial, ids: initial });
+  const collapsedIds = toggled.initial === initial ? toggled.ids : initial;
   const totals = React.useMemo(() => diffTotals(parsed), [parsed]);
-
-  React.useEffect(() => {
-    if (!collapsible || parsed.length < 2) {
-      setCollapsedIds(new Set());
-      return;
-    }
-    const collapsed = new Set<string>();
-    let budget = AUTO_EXPAND_ROWS;
-    for (const file of parsed) {
-      if (budget <= 0) {
-        collapsed.add(file.id);
-      }
-      budget -= file.rows.length;
-    }
-    setCollapsedIds(collapsed);
-  }, [collapsible, parsed]);
+  const toggle = React.useCallback(
+    (id: string) => {
+      setToggled((current) => {
+        const next = new Set(current.initial === initial ? current.ids : initial);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return { initial, ids: next };
+      });
+    },
+    [initial]
+  );
 
   if (loading) {
     return <DiffSkeleton />;
@@ -375,17 +397,7 @@ export function DiffView({
           collapsible={collapsible}
           initialRows={initialRows}
           expanded={!collapsedIds.has(file.id)}
-          onToggle={() =>
-            setCollapsedIds((current) => {
-              const next = new Set(current);
-              if (next.has(file.id)) {
-                next.delete(file.id);
-              } else {
-                next.add(file.id);
-              }
-              return next;
-            })
-          }
+          onToggle={toggle}
         />
       ))}
     </View>

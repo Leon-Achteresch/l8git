@@ -1,6 +1,6 @@
 import { Loader2, Plus, Search } from "lucide-react";
 import { ChunkedList } from "@/components/ui/chunked-list";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -8,10 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MountLater } from "@/components/ui/mount-later";
 import { Switch } from "@/components/ui/switch";
 import { toastError } from "@/lib/error-toast";
 import { adapterFor, useHubStore } from "@/lib/hub/store";
-import type { HubAccount, HubPr, HubSidebar, PullKind } from "@/lib/hub/types";
+import type { ContributionDay, HubAccount, HubPr, HubRepo, HubSidebar, PullKind } from "@/lib/hub/types";
 import { useHubQuery, type HubQuery } from "@/lib/hub/use-hub-query";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +21,10 @@ import { HubInbox } from "./hub-inbox";
 import { HubSavedSearches } from "./hub-saved-searches";
 import { ContributionSkyline } from "./hub-viz";
 
+const REPO_PAIR_REM = 5.25;
+
+const prKey = (p: HubPr) => p.id;
+const renderPrRow = (p: HubPr) => <PrRow key={p.id} pr={p} showRepo />;
 
 function PrList({ q }: { q: HubQuery<HubPr[]> }) {
   const { t } = useTranslation();
@@ -27,17 +32,24 @@ function PrList({ q }: { q: HubQuery<HubPr[]> }) {
   if (q.error) return <ErrorRow error={q.error} onRetry={refresh} />;
   if (!q.data) return <SkeletonRows n={5} />;
   if (q.data.length === 0) return <EmptyRow>{t("hub.pulls.empty")}</EmptyRow>;
-  // Chunked: rows render only near the viewport. The extra border continues the dividers across chunks.
   return (
-    <ChunkedList as="div" className="[&>*+*>*]:border-t [&>*+*>*]:border-border/40" rowsClassName="divide-y divide-border/40" gap="0px" rowRem={3.375}>
-      {q.data.map((p) => <PrRow key={p.id} pr={p} showRepo />)}
-    </ChunkedList>
+    <ChunkedList
+      as="div"
+      className="overflow-x-clip [&>*+*>*]:border-t [&>*+*>*]:border-border/40"
+      rowsClassName="divide-y divide-border/40"
+      gap="0px"
+      rowRem={3.375}
+      items={q.data}
+      getKey={prKey}
+      renderItem={renderPrRow}
+    />
   );
 }
 
 export function HomeView({ account, sidebar }: { account: HubAccount; sidebar: HubQuery<HubSidebar> }) {
   const { t, i18n } = useTranslation();
   const nav = useHubNav();
+  const openRepo = useCallback((fullName: string) => nav("repo", fullName), [nav]);
   const contributions = useHubQuery(account, "contributions", (ad, a) => ad.contributions(a));
   const reviews = useHubQuery(account, "pulls:review", (ad, a) => ad.pulls(a, "review"));
   const mine = useHubQuery(account, "pulls:authored", (ad, a) => ad.pulls(a, "authored"));
@@ -57,6 +69,10 @@ export function HomeView({ account, sidebar }: { account: HubAccount; sidebar: H
   const hour = new Date().getHours();
   const greet = hour < 11 ? t("hub.home.morning") : hour < 18 ? t("hub.home.day") : t("hub.home.evening");
   const dateFmt = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }), [i18n.language]);
+  const dayLabel = useCallback(
+    (d: ContributionDay) => t("hub.home.dayLabel", { count: d.count, date: dateFmt.format(new Date(`${d.date}T00:00:00`)) }),
+    [t, dateFmt],
+  );
 
   return (
     <div>
@@ -69,40 +85,48 @@ export function HomeView({ account, sidebar }: { account: HubAccount; sidebar: H
         <HomeStat label={t("hub.home.contributions")} value={stats?.total} sub={stats ? t("hub.home.streak", { n: stats.streak }) : undefined} />
       </div>
 
-      {days && days.length > 0 && (
-        <section className="border-b border-border/60 px-6 py-5" style={{ contain: "content" }}>
-          <div className="mb-3 flex items-baseline justify-between gap-2">
-            <h3 className="text-[13px] font-medium">{t("hub.home.skyline")}</h3>
-            {stats?.best && stats.best.count > 0 && (
-              <span className="text-xs text-muted-foreground">{t("hub.home.bestDay", { n: stats.best.count, date: dateFmt.format(new Date(`${stats.best.date}T00:00:00`)) })}</span>
-            )}
-          </div>
-          <ContributionSkyline days={days} label={(d) => t("hub.home.dayLabel", { count: d.count, date: dateFmt.format(new Date(`${d.date}T00:00:00`)) })} />
-        </section>
-      )}
-
-      <div className="grid xl:grid-cols-2">
-        <Panel title={t("hub.home.waitingForYou")} count={reviews.data?.length} className="xl:border-r xl:border-border/60">
-          <PrList q={reviews} />
-        </Panel>
-        <Panel title={t("hub.home.yourPrs")} count={mine.data?.length} className="border-t border-border/60 xl:border-t-0">
-          <PrList q={mine} />
-        </Panel>
-      </div>
-
-      <Panel title={t("hub.home.recentRepos")} className="border-t border-border/60">
-        {sidebar.data ? (
-          <div className="grid divide-border/40 md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40">
-            {sidebar.data.repos.slice(0, 8).map((r) => (
-              <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
-            ))}
-          </div>
-        ) : sidebar.error ? (
-          <ErrorRow error={sidebar.error} />
-        ) : (
-          <SkeletonRows />
+      <MountLater>
+        {days && days.length > 0 && (
+          <section className="border-b border-border/60 px-6 py-5" style={{ contain: "content" }}>
+            <div className="mb-3 flex items-baseline justify-between gap-2">
+              <h3 className="text-[13px] font-medium">{t("hub.home.skyline")}</h3>
+              {stats?.best && stats.best.count > 0 && (
+                <span className="text-xs text-muted-foreground">{t("hub.home.bestDay", { n: stats.best.count, date: dateFmt.format(new Date(`${stats.best.date}T00:00:00`)) })}</span>
+              )}
+            </div>
+            <ContributionSkyline days={days} label={dayLabel} />
+          </section>
         )}
-      </Panel>
+      </MountLater>
+
+      <MountLater steps={2}>
+        <div className="grid xl:grid-cols-2">
+          <Panel title={t("hub.home.waitingForYou")} count={reviews.data?.length} className="xl:border-r xl:border-border/60">
+            <PrList q={reviews} />
+          </Panel>
+          <MountLater>
+            <Panel title={t("hub.home.yourPrs")} count={mine.data?.length} className="border-t border-border/60 xl:border-t-0">
+              <PrList q={mine} />
+            </Panel>
+          </MountLater>
+        </div>
+      </MountLater>
+
+      <MountLater steps={4}>
+        <Panel title={t("hub.home.recentRepos")} className="border-t border-border/60">
+          {sidebar.data ? (
+            <div className="grid divide-border/40 md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40">
+              {sidebar.data.repos.slice(0, 8).map((r) => (
+                <RepoRow key={r.fullName} repo={r} onOpen={openRepo} />
+              ))}
+            </div>
+          ) : sidebar.error ? (
+            <ErrorRow error={sidebar.error} />
+          ) : (
+            <SkeletonRows />
+          )}
+        </Panel>
+      </MountLater>
     </div>
   );
 }
@@ -161,6 +185,7 @@ export function PullsView({ account, initial }: { account: HubAccount; initial: 
 export function ReposView({ account, starred }: { account: HubAccount; starred?: boolean }) {
   const { t } = useTranslation();
   const nav = useHubNav();
+  const openRepo = useCallback((fullName: string) => nav("repo", fullName), [nav]);
   const refresh = useHubStore((s) => s.refresh);
   const [filter, setFilter] = useState("");
   const [creating, setCreating] = useState(false);
@@ -169,6 +194,22 @@ export function ReposView({ account, starred }: { account: HubAccount; starred?:
     const f = filter.trim().toLowerCase();
     return (q.data ?? []).filter((r) => !f || r.fullName.toLowerCase().includes(f) || r.description?.toLowerCase().includes(f));
   }, [q.data, filter]);
+  const pairs = useMemo(() => {
+    const rows: HubRepo[][] = [];
+    for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2));
+    return rows;
+  }, [list]);
+  const pairKey = useCallback((pair: HubRepo[]) => pair[0].fullName, []);
+  const renderPair = useCallback(
+    (pair: HubRepo[]) => (
+      <div key={pair[0].fullName} className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
+        {pair.map((r) => (
+          <RepoRow key={r.fullName} repo={r} onOpen={openRepo} />
+        ))}
+      </div>
+    ),
+    [openRepo],
+  );
   return (
     <div>
       <PageHead
@@ -197,11 +238,16 @@ export function ReposView({ account, starred }: { account: HubAccount; starred?:
         ) : list.length === 0 ? (
           <EmptyRow>{t("hub.repos.empty")}</EmptyRow>
         ) : (
-          <div className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
-            {list.map((r) => (
-              <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
-            ))}
-          </div>
+          <ChunkedList
+            as="div"
+            className="overflow-x-clip"
+            rowsClassName=""
+            gap="0px"
+            rowRem={REPO_PAIR_REM}
+            items={pairs}
+            getKey={pairKey}
+            renderItem={renderPair}
+          />
         )}
       </div>
       {!starred && <NewRepoDialog account={account} open={creating} onOpenChange={setCreating} />}

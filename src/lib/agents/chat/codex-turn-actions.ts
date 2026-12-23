@@ -11,7 +11,7 @@ import {
   inputFromAttachment,
   threadSummary,
 } from "@/lib/agents/chat/codex-normalize";
-import { optimisticId, renameSequenceByThread } from "@/lib/agents/chat/codex-state";
+import { codexConversationCache, optimisticId, renameSequenceByThread } from "@/lib/agents/chat/codex-state";
 
 export const codexTurnActions = (
   set: StoreApi<AgentChatState>["setState"],
@@ -20,6 +20,8 @@ export const codexTurnActions = (
       sendMessage: async (path, text, attachments = []) => {
         let threadId = get().activeThreadByPath[path];
         if (!threadId) threadId = await get().createThread(path);
+        if (!get().conversations[threadId]) await get().openThread(path, threadId);
+        codexConversationCache.touch(threadId);
         let state = get();
         let conversation = state.conversations[threadId];
         if (!conversation) throw new Error("Unterhaltung konnte nicht geöffnet werden.");
@@ -438,7 +440,7 @@ export const codexTurnActions = (
         const summary = threadSummary(runtime.thread);
         codexSessionManager.setVisibleThread(conversation.threadId);
         set((current) => ({
-          conversations: { ...current.conversations, [conversation.threadId]: conversation },
+          conversations: codexConversationCache.put(current, conversation),
           visibleThreadId: conversation.threadId,
           activeThreadByPath: { ...current.activeThreadByPath, [path]: conversation.threadId },
           threadsByPath: {

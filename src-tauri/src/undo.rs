@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::cmd::git_command;
 use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
-use crate::git::{repo_mutation_mutex, resolve_git_commit};
+use crate::git::{active_operation, is_full_hash, private_git_dir, repo_mutation_mutex, resolve_git_commit};
 
 const ANALYSIS_DEPTH: u32 = 250;
 const DEFAULT_LIMIT: u32 = 50;
@@ -64,8 +64,10 @@ struct Analysis {
     action: String,
     mode: UndoMode,
     target_hash: String,
+    target_short_hash: String,
     description_key: String,
     reflog_snapshot: String,
+    logged_head: ReflogEntry,
 }
 
 async fn spawn_git<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -200,6 +202,7 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
         .filter(|path| !path.is_empty())
         .collect();
     let mut blocked = Vec::new();
+    let mut directories: HashSet<&str> = HashSet::new();
     for file in target_files.split('\0').filter(|path| !path.is_empty()) {
         // Git tree paths must remain within the repository when checked on disk.
         let relative = Path::new(file);
@@ -209,13 +212,11 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
         {
             return Err(coded!(UndoPathUnchecked, path = file));
         }
-        let mut prefix = PathBuf::new();
-        for component in relative.components() {
-            prefix.push(component);
-            let name = prefix
-                .to_str()
-                .ok_or_else(|| coded!(UndoNonUtf8Paths))?;
-            let metadata = match std::fs::symlink_metadata(repo.join(&prefix)) {
+        for name in file.match_indices('/').map(|(end, _)| &file[..end]).chain([file]) {
+            if directories.contains(name) {
+                continue;
+            }
+            let metadata = match std::fs::symlink_metadata(repo.join(name)) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
                 Err(error) => {
@@ -245,6 +246,8 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
                             .filter(|path| !path.is_empty())
                             .map(str::to_string),
                     );
+                } else {
+                    directories.insert(name);
                 }
                 continue;
             }
@@ -260,32 +263,11 @@ fn hard_reset_collisions(repo: &Path, target: &str) -> Result<Vec<String>, Strin
     Ok(blocked)
 }
 
-fn git_path(repo: &Path, name: &str) -> Option<PathBuf> {
-    let (ok, out) = run_git_raw(repo, &["rev-parse", "--git-path", name]);
-    if !ok {
-        return None;
-    }
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let p = Path::new(trimmed);
-    Some(if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        repo.join(p)
-    })
+fn ensure_repo(repo: &Path) -> Result<PathBuf, String> {
+    private_git_dir(repo).map_err(map_error)
 }
 
-fn ensure_repo(repo: &Path) -> Result<(), String> {
-    let (ok, out) = run_git_raw(repo, &["rev-parse", "--absolute-git-dir"]);
-    if !ok || out.trim().is_empty() {
-        return Err(map_error(out));
-    }
-    Ok(())
-}
-
-fn pending_operation(repo: &Path) -> Option<String> {
+fn pending_operation(repo: &Path) -> Result<Option<&'static str>, String> {
     let candidates = [
         ("rebase-merge", "rebase"),
         ("rebase-apply/applying", "am"),
@@ -294,12 +276,11 @@ fn pending_operation(repo: &Path) -> Option<String> {
         ("CHERRY_PICK_HEAD", "cherry-pick"),
         ("REVERT_HEAD", "revert"),
     ];
-    for (name, label) in candidates {
-        if git_path(repo, name).map(|p| p.exists()).unwrap_or(false) {
-            return Some(label.to_string());
-        }
-    }
-    None
+    let active = active_operation(repo, &candidates.map(|(name, _)| name))?;
+    Ok(candidates
+        .into_iter()
+        .find(|(name, _)| Some(*name) == active)
+        .map(|(_, label)| label))
 }
 
 fn resolve_commit(repo: &Path, rev: &str) -> Option<String> {
@@ -434,19 +415,21 @@ fn description_key(action: &str, supported: bool) -> String {
     format!("undo.action.{key}")
 }
 
-fn unsupported(action: &str, reflog_snapshot: String) -> Analysis {
+fn unsupported(logged_head: ReflogEntry, reflog_snapshot: String) -> Analysis {
     Analysis {
-        action: action.to_string(),
+        action: logged_head.action.clone(),
         mode: UndoMode::None,
         target_hash: String::new(),
-        description_key: description_key(action, false),
+        target_short_hash: String::new(),
+        description_key: description_key(&logged_head.action, false),
         reflog_snapshot,
+        logged_head,
     }
 }
 
 fn analyze(repo: &Path) -> Result<Analysis, String> {
-    ensure_repo(repo)?;
-    if let Some(op) = pending_operation(repo) {
+    let git_dir = ensure_repo(repo)?;
+    if let Some(op) = pending_operation(repo)? {
         return Err(coded!(UndoOperationInProgress, operation = op));
     }
     let entries = read_reflog(repo, ANALYSIS_DEPTH, 0)?;
@@ -454,7 +437,7 @@ fn analyze(repo: &Path) -> Result<Analysis, String> {
         return Err(coded!(UndoNothingToUndo));
     };
     // The file length also detects identical operations appended within one second.
-    let log_metadata = git_path(repo, "logs/HEAD").and_then(|path| std::fs::metadata(path).ok());
+    let log_metadata = std::fs::metadata(git_dir.join("logs/HEAD")).ok();
     let reflog_snapshot = serde_json::to_string(&(
         &entries,
         log_metadata.as_ref().map(|metadata| metadata.len()),
@@ -499,21 +482,20 @@ fn analyze(repo: &Path) -> Result<Analysis, String> {
     };
 
     let Some(index) = target_index else {
-        return Ok(unsupported(&action, reflog_snapshot));
+        return Ok(unsupported(head.clone(), reflog_snapshot));
     };
     let Some(target) = entries.get(index) else {
-        return Ok(unsupported(&action, reflog_snapshot));
-    };
-    let Some(hash) = resolve_commit(repo, &target.hash) else {
-        return Ok(unsupported(&action, reflog_snapshot));
+        return Ok(unsupported(head.clone(), reflog_snapshot));
     };
 
     Ok(Analysis {
         description_key: description_key(&action, true),
         action,
         mode,
-        target_hash: hash,
+        target_hash: target.hash.clone(),
+        target_short_hash: target.short_hash.clone(),
         reflog_snapshot,
+        logged_head: head.clone(),
     })
 }
 
@@ -529,8 +511,12 @@ fn undo_snapshot(
     repo: &PathBuf,
     analysis: &Analysis,
 ) -> Result<(String, String, Option<String>), String> {
-    let current_hash = resolve_git_commit(repo, "HEAD")?;
-    let name = head_name(repo);
+    let (current_hash, name) = std::thread::scope(|scope| {
+        let name = scope.spawn(|| head_name(repo));
+        (resolve_git_commit(repo, "HEAD"), name.join())
+    });
+    let current_hash = current_hash?;
+    let name = name.map_err(|_| "branch name thread panicked")?;
     let snapshot = serde_json::to_string(&(
         &current_hash,
         &name,
@@ -578,25 +564,29 @@ pub async fn undo_preview(path: String) -> Result<UndoPreview, String> {
             .lock()
             .map_err(|_| coded!(UndoLockPoisoned))?;
         let analysis = analyze(&repo)?;
-        let (snapshot, current_hash, name) = undo_snapshot(&repo, &analysis)?;
         let supported = analysis.mode != UndoMode::None;
-        let (target_short_hash, target_subject) = if supported {
-            (
-                short_hash(&repo, &analysis.target_hash),
-                commit_subject(&repo, &analysis.target_hash),
-            )
-        } else {
-            (String::new(), String::new())
-        };
+        let (current, target_subject) = std::thread::scope(|scope| {
+            let subject = supported.then(|| scope.spawn(|| commit_subject(&repo, &analysis.target_hash)));
+            (undo_snapshot(&repo, &analysis), subject.map(|subject| subject.join()))
+        });
+        let (snapshot, current_hash, name) = current?;
+        let target_subject = target_subject
+            .transpose()
+            .map_err(|_| "commit subject thread panicked")?
+            .unwrap_or_default();
         Ok(UndoPreview {
             action: analysis.action,
             supported,
             target_hash: analysis.target_hash,
-            target_short_hash,
+            target_short_hash: analysis.target_short_hash,
             target_subject,
             description_key: analysis.description_key,
             snapshot,
-            current_short_hash: short_hash(&repo, &current_hash),
+            current_short_hash: if analysis.logged_head.hash == current_hash {
+                analysis.logged_head.short_hash
+            } else {
+                short_hash(&repo, &current_hash)
+            },
             current_hash,
             head_name: name,
             mode: mode_name(analysis.mode).into(),
@@ -660,7 +650,7 @@ pub async fn reset_to_reflog_entry(
             .lock()
             .map_err(|_| coded!(UndoLockPoisoned))?;
         ensure_repo(&repo)?;
-        if let Some(op) = pending_operation(&repo) {
+        if let Some(op) = pending_operation(&repo)? {
             return Err(coded!(UndoResetBlockedByOperation, operation = op));
         }
         let selector = parse_selector(&selector)?;
@@ -773,10 +763,17 @@ pub async fn commit_full_message(path: String, hash: String) -> Result<String, S
         if rev.is_empty() {
             return Err(required(Label::Commit));
         }
+        let message = |revision: &str| run_git_raw(&repo, &["log", "-1", "--format=%B", revision]);
+        if is_full_hash(&rev) {
+            let (ok, out) = message(&format!("{rev}^{{commit}}"));
+            if ok {
+                return Ok(out);
+            }
+        }
         let Some(target) = resolve_commit(&repo, &rev) else {
             return Err(coded!(GitUnknownCommit, commit = rev));
         };
-        let (ok, out) = run_git_raw(&repo, &["log", "-1", "--format=%B", &target]);
+        let (ok, out) = message(&target);
         if !ok {
             return Err(map_error(out));
         }
@@ -1119,6 +1116,32 @@ mod tests {
         assert!(err.contains("in progress"), "{err}");
         repo.git(&["merge", "--abort"]);
         assert!(undo_preview(repo.str_path()).await.is_ok());
+    }
+
+    #[test]
+    fn hard_reset_collisions_find_every_untracked_path_in_shared_folders() {
+        let repo = TestRepo::new();
+        for file in ["a/b/one.txt", "a/b/two.txt", "a/c/three.txt", "d/four.txt", "e", "keep/x.txt"] {
+            let path = repo.path.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "tracked").unwrap();
+        }
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "all"]);
+        let target = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+        repo.git(&["rm", "-rq", "a", "d", "e"]);
+        repo.git(&["commit", "-qm", "removed"]);
+        fs::create_dir_all(repo.path.join("a/b")).unwrap();
+        fs::write(repo.path.join("a/b/one.txt"), "mine").unwrap();
+        fs::write(repo.path.join("a/b/two.txt"), "mine").unwrap();
+        fs::write(repo.path.join("a/c"), "mine").unwrap();
+        fs::write(repo.path.join("d"), "mine").unwrap();
+        fs::create_dir_all(repo.path.join("e")).unwrap();
+        fs::write(repo.path.join("e/inner.txt"), "mine").unwrap();
+        assert_eq!(
+            hard_reset_collisions(&repo.path, &target).unwrap(),
+            ["a/b/one.txt", "a/b/two.txt", "a/c", "d", "e/"]
+        );
     }
 
     #[tokio::test]

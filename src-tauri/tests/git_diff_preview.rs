@@ -60,6 +60,14 @@ async fn expanded_context_keeps_literal_paths_and_pinned_refs() {
     assert!(large.patch.contains(" line 0"));
     assert!(!large.patch.contains("should not appear"));
     assert_eq!(large.base_sha.as_deref(), Some(base.as_str()));
+    repo.git(&["tag", "-a", "-m", "release", "v1", &base]);
+    let mut tagged = request("merge-base", "[literal].txt");
+    tagged.base = Some(repo.git(&["rev-parse", "v1"])); tagged.head = Some(head.clone()); tagged.context = 20;
+    let tagged = repo_diff_preview(repo.s(), tagged).await.unwrap();
+    assert_eq!((tagged.patch, tagged.base_sha, tagged.head_sha), (large.patch.clone(), Some(base.clone()), Some(head.clone())));
+    let mut missing = request("compare", "[literal].txt");
+    missing.base = Some("1".repeat(40)); missing.head = Some(head.clone());
+    assert!(repo_diff_preview(repo.s(), missing).await.is_err());
     assert_eq!(large.head_sha.as_deref(), Some(head.as_str()));
 }
 

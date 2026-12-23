@@ -1,7 +1,14 @@
 use super::*;
 
 pub(super) fn tags_by_target(repo: &PathBuf) -> HashMap<String, Vec<String>> {
-    tag_map_from_refs(&tag_refs(repo))
+    tags_by_target_with(repo, git_command())
+}
+
+pub(super) fn tags_by_target_with(
+    repo: &PathBuf,
+    command: std::process::Command,
+) -> HashMap<String, Vec<String>> {
+    tag_map_from_refs(&tag_refs_with_fields(repo, command, ""))
 }
 
 /// Groups tag names by the commit they point at. Annotated tags are already
@@ -89,12 +96,13 @@ fn strip_signature_block(contents: &str) -> String {
 }
 
 pub(super) fn tag_refs(repo: &PathBuf) -> Vec<TagRef> {
-    tag_refs_with(repo, git_command())
+    let details = format!("%(taggername){TAG_FIELD_SEP}%(contents)");
+    tag_refs_with_fields(repo, git_command(), &details)
 }
 
-pub(super) fn tag_refs_with(repo: &PathBuf, command: std::process::Command) -> Vec<TagRef> {
+fn tag_refs_with_fields(repo: &PathBuf, command: std::process::Command, details: &str) -> Vec<TagRef> {
     let format = format!(
-        "%(refname:strip=2){s}%(objecttype){s}%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end){s}%(taggername){s}%(contents){r}",
+        "%(refname:strip=2){s}%(objecttype){s}%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end){s}{details}{r}",
         s = TAG_FIELD_SEP,
         r = TAG_RECORD_SEP
     );

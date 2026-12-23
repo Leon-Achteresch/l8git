@@ -1,4 +1,4 @@
-use super::{file_snapshot, repo_mutation_mutex, run_git, spawn_git, WorktreePathGuard};
+use super::{file_snapshot, repo_mutation_mutex, spawn_git, WorktreePathGuard};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -23,7 +23,7 @@ impl Action {
         }
     }
 
-    fn arguments(self, check: bool) -> Vec<&'static str> {
+    fn arguments(self) -> Vec<&'static str> {
         let mut arguments = Vec::new();
         // On Unix, core.filemode=false otherwise makes Git replace a live
         // executable file with the index's nonexecutable mode during discard.
@@ -37,9 +37,6 @@ impl Action {
         }
         if matches!(self, Self::Unstage) {
             arguments.push("--reverse");
-        }
-        if check {
-            arguments.push("--check");
         }
         arguments
     }
@@ -187,7 +184,7 @@ pub(super) fn validate_text_batch(patches: &[String], file: &str) -> Result<Stri
     Ok(patches.concat())
 }
 
-pub(super) fn git_input(
+pub(crate) fn git_input(
     repo: &PathBuf,
     arguments: &[&str],
     input: &str,
@@ -266,49 +263,40 @@ fn apply_reviewed_hunks(
     let _lock = lock.lock().map_err(|error| error.to_string())?;
     let guard = WorktreePathGuard::new(repo)?;
     guard.path(file)?;
-    if expected_fingerprint.is_empty()
-        || file_snapshot::fingerprint(repo, file)? != expected_fingerprint
-    {
-        return Err(format!("__FILE_CHANGED__|{file}"));
+    let changed = || format!("__FILE_CHANGED__|{file}");
+    if expected_fingerprint.is_empty() {
+        return Err(changed());
+    }
+    let snapshot = file_snapshot::file_snapshot(&guard, repo, file)?;
+    if snapshot.token != expected_fingerprint {
+        return Err(changed());
     }
     guard.regular_file(file)?;
     // Text selections do not edit symlink/gitlink blobs or conflict stages.
-    let index = run_git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "ls-files",
-            "--stage",
-            "-z",
-            "--",
-            file,
-        ],
-    )?;
-    for record in index.split_terminator('\0') {
+    for record in snapshot.index.split_terminator('\0').filter(|record| !record.starts_with("? ")) {
         let (metadata, path) = record.split_once('\t').ok_or_else(|| invalid_patch(file))?;
         let fields = metadata.split(' ').collect::<Vec<_>>();
         if path != file
-            || fields.len() != 3
-            || !matches!(fields[0], "100644" | "100755")
-            || fields[2] != "0"
+            || fields.len() != 4
+            || !matches!(fields[1], "100644" | "100755")
+            || fields[3] != "0"
         {
             return Err(invalid_patch(file));
         }
     }
     let patch = validate_text_batch(patches, file)?;
-    for arguments in [
-        &["apply", "--numstat", "-z"][..],
-        &["apply", "--reverse", "--numstat", "-z"][..],
-    ] {
-        validate_numstat(&git_input(repo, arguments, &patch)?, file)?;
-    }
-    git_input(repo, &action.arguments(true), &patch)?;
-    if file_snapshot::fingerprint(repo, file)? != expected_fingerprint {
-        return Err(format!("__FILE_CHANGED__|{file}"));
+    let (forward, reverse) = std::thread::scope(|scope| {
+        let reverse = scope.spawn(|| git_input(repo, &["apply", "--reverse", "--numstat", "-z"], &patch));
+        (git_input(repo, &["apply", "--numstat", "-z"], &patch), reverse.join())
+    });
+    validate_numstat(&forward?, file)?;
+    validate_numstat(&reverse.map_err(|_| "Git input thread panicked")??, file)?;
+    if file_snapshot::guarded_fingerprint(&guard, repo, file)? != expected_fingerprint {
+        return Err(changed());
     }
     // Without --reject/--3way, Git validates the complete input before writing.
     // One invocation also holds one index lock for the entire index update.
-    git_input(repo, &action.arguments(false), &patch)?;
+    git_input(repo, &action.arguments(), &patch)?;
     Ok(())
 }
 

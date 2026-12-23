@@ -59,12 +59,16 @@ const IGNORED_DIR_NAMES: &[&str] = &[
     "cmake-build-release",
 ];
 
+#[cfg(target_os = "linux")]
+const MAX_SPLIT_DEPTH: usize = usize::MAX;
+#[cfg(not(target_os = "linux"))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const MAX_SPLIT_DEPTH: usize = 2;
 const DEBOUNCE: Duration = Duration::from_millis(600);
 const IGNORE_CHECK_LIMIT: usize = 1024;
 const IGNORE_CACHE_TTL: Duration = Duration::from_secs(300);
 const CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(3);
+const COVERED_CATALOG_PROBE_INTERVAL: Duration = Duration::from_secs(30);
 pub const WORKTREE_CATALOG_EVENT: &str = "repo-worktrees-changed";
 
 fn is_ignored_dir_name(name: &str) -> bool {
@@ -90,6 +94,49 @@ fn is_ignored_path(roots: &[PathBuf], path: &Path) -> bool {
             return true;
         }
     }
+    if let Ok(inside) = rel.strip_prefix(".git") {
+        let mut names = inside.components();
+        let first = names.next();
+        if first == Some(Component::Normal("lfs".as_ref()))
+            || inside.extension().is_some_and(|extension| extension == "lock")
+        {
+            return true;
+        }
+        // Only ignore `objects` / `logs` under `.git/modules/...` when its parent
+        // directory is an actual submodule gitdir (contains `HEAD`), so a submodule
+        // named e.g. `third_party/objects` does not have its git metadata ignored.
+        if first == Some(Component::Normal("modules".as_ref())) {
+            let mut cur = path;
+            while let Some(parent) = cur.parent() {
+                if parent.file_name().is_some_and(|n| n == "modules") {
+                    break;
+                }
+                if cur
+                    .file_name()
+                    .is_some_and(|n| n == "objects" || n == "logs")
+                {
+                    if parent.exists() {
+                        if parent.join("HEAD").is_file() {
+                            return true;
+                        }
+                    } else {
+                        // Synthetic / non-existent path fallback (e.g. unit tests):
+                        // treat as git object/log storage unless metadata lives beneath it.
+                        let child = path.strip_prefix(cur).ok().and_then(|p| p.components().next());
+                        let looks_like_gitdir = matches!(
+                            child,
+                            Some(Component::Normal(n))
+                                if n == "HEAD" || n == "refs" || n == "index" || n == "config"
+                        );
+                        if !looks_like_gitdir {
+                            return true;
+                        }
+                    }
+                }
+                cur = parent;
+            }
+        }
+    }
     let mut in_git_dir = false;
     for comp in rel.components() {
         let Component::Normal(raw) = comp else {
@@ -98,10 +145,7 @@ fn is_ignored_path(roots: &[PathBuf], path: &Path) -> bool {
         let Some(name) = raw.to_str() else {
             continue;
         };
-        if in_git_dir && (name == "objects" || name == "logs") {
-            return true;
-        }
-        if in_git_dir && name.ends_with(".lock") {
+        if in_git_dir && (name == "objects" || name == "logs" || name.ends_with(".lock")) {
             return true;
         }
         if is_ignored_dir_name(name) {
@@ -135,6 +179,15 @@ fn read_only_event(kind: EventKind) -> bool {
             AccessKind::Read | AccessKind::Open(_) | AccessKind::Close(AccessMode::Read)
         )
     )
+}
+
+fn relevant_event(roots: &[PathBuf], event: &notify::Event) -> bool {
+    event.need_rescan()
+        || (!read_only_event(event.kind)
+            && event.paths.iter().any(|path| {
+                relative_to_roots(roots, path).is_none_or(|rel| rel.starts_with(".git/worktrees"))
+                    || !is_ignored_path(roots, path)
+            }))
 }
 
 // The common directory holds linked checkout paths and lock state.
@@ -338,9 +391,10 @@ fn attach_dir<W: Watcher>(
     roots: &[PathBuf],
     dir: &Path,
     depth: usize,
+    max_split_depth: usize,
     shallow: &mut HashSet<PathBuf>,
 ) {
-    if depth >= MAX_SPLIT_DEPTH {
+    if depth >= max_split_depth {
         let _ = watcher.watch(dir, RecursiveMode::Recursive);
         return;
     }
@@ -366,7 +420,7 @@ fn attach_dir<W: Watcher>(
         if name == ".git" || is_ignored_dir_name(name) {
             continue;
         }
-        attach_dir(watcher, roots, &child, depth + 1, shallow);
+        attach_dir(watcher, roots, &child, depth + 1, max_split_depth, shallow);
     }
 }
 
@@ -448,7 +502,13 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     }
 
     let (tx, rx) = channel();
-    let mut watcher = RecommendedWatcher::new(tx, notify::Config::default())
+    let event_roots = roots.clone();
+    let forward = move |event: notify::Result<notify::Event>| {
+        if event.as_ref().map_or(true, |event| relevant_event(&event_roots, event)) {
+            let _ = tx.send(event);
+        }
+    };
+    let mut watcher = RecommendedWatcher::new(forward, notify::Config::default())
         .map_err(|e| format!("watcher init failed: {e}"))?;
 
     #[allow(unused_mut)]
@@ -456,7 +516,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
     let mut extra: Vec<(PathBuf, RecursiveMode)> = Vec::new();
     #[cfg(not(target_os = "macos"))]
     {
-        attach_dir(&mut watcher, &roots, &repo_path, 0, &mut shallow);
+        attach_dir(&mut watcher, &roots, &repo_path, 0, MAX_SPLIT_DEPTH, &mut shallow);
         if shallow.is_empty() {
             return Err("watcher attach failed".into());
         }
@@ -485,13 +545,23 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         }
         (catalog, attach_catalog)
     });
-    let outside = catalog.as_ref().and_then(|(catalog, _)| {
+    let covered = catalog
+        .as_ref()
+        .is_some_and(|(catalog, _)| roots.iter().any(|root| catalog.starts_with(root)));
+    // On Windows (\\?\ canonical prefix) and symlinked Linux repos, catalog_path
+    // is canonicalized while .git may be watched under the non-canonical repo_path,
+    // so create events for a newly created .git/worktrees directory may not match
+    // is_catalog_change. Only stretch the probe interval when event paths align.
+    let events_match = cfg!(target_os = "macos")
+        || catalog.as_ref().is_some_and(|(catalog, _)| catalog.starts_with(&repo_path));
+    let probe_interval = if covered && events_match {
+        COVERED_CATALOG_PROBE_INTERVAL
+    } else {
+        CATALOG_PROBE_INTERVAL
+    };
+    let outside = catalog.as_ref().filter(|_| !covered).and_then(|(catalog, _)| {
         let common = catalog.parent()?.to_path_buf();
-        if roots.iter().any(|root| common.starts_with(root)) {
-            return None;
-        }
-        let raw = crate::git::run_git(&repo_path, &["rev-parse", "--absolute-git-dir"]).ok()?;
-        let private = PathBuf::from(raw.strip_suffix('\n').unwrap_or(&raw));
+        let private = crate::git::private_git_dir(&repo_path).ok()?;
         extra.push((private.clone(), RecursiveMode::Recursive));
         extra.push((common.join("refs"), RecursiveMode::Recursive));
         if common.join("reftable").is_dir() {
@@ -520,7 +590,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
         let mut members = members;
         let mut stamp = stamp;
         let mut probe_cursor = 0;
-        let mut next_probe = Instant::now() + CATALOG_PROBE_INTERVAL;
+        let mut next_probe = Instant::now() + probe_interval;
         let mut flush_at: Option<Instant> = None;
         let mut meaningful = false;
         let mut git_meta = false;
@@ -603,7 +673,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                     let Some(depth) = depth_from_root(&roots, p) else {
                         continue;
                     };
-                    attach_dir(&mut watcher, &roots, p, depth, &mut shallow);
+                    attach_dir(&mut watcher, &roots, p, depth, MAX_SPLIT_DEPTH, &mut shallow);
                 }
             }
             // Recover coalesced events without spawning Git or notifying the
@@ -614,7 +684,7 @@ fn start_watcher(key: &str, registration: Arc<Registration>) -> Result<(), Strin
                 ignore_cache.clear();
             }
             if now >= next_probe {
-                next_probe = now + CATALOG_PROBE_INTERVAL;
+                next_probe = now + probe_interval;
                 if let Some((path, attach_catalog)) = &catalog {
                     let next = Some(catalog_stamp(path));
                     if next != stamp {
@@ -686,6 +756,7 @@ pub(crate) fn unwatch_repo_inner(path: String) -> Result<(), String> {
     let registration = registry().lock().map_err(|err| err.to_string())?.remove(&path);
     if let Some(registration) = registration {
         *registration.stopped.lock().unwrap_or_else(|err| err.into_inner()) = true;
+        crate::git::release_repo_caches(&path);
     }
     Ok(())
 }
@@ -779,6 +850,75 @@ mod tests {
         assert!(is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/logs/HEAD")));
         assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt/HEAD")));
         assert!(!is_ignored_path(&roots, Path::new("/r/.git/worktrees/wt")));
+    }
+
+    #[test]
+    fn ignores_nested_lock_files_lfs_data_and_submodule_objects() {
+        let roots = vec![PathBuf::from("/r")];
+        let ignored = |path: &str| is_ignored_path(&roots, Path::new(path));
+        assert!(ignored("/r/.git/refs/heads/main.lock"));
+        assert!(ignored("/r/.git/lfs/objects/ab/cd"));
+        assert!(ignored("/r/.git/modules/libs/one/objects/ab/cd"));
+        assert!(ignored("/r/.git/modules/one/index.lock"));
+        assert!(ignored("/r/nested/.git/index.lock"));
+        assert!(!ignored("/r/.git/modules/one/HEAD"));
+        assert!(!ignored("/r/.git/modules/objects/HEAD"));
+        assert!(!ignored("/r/.git/modules/one/refs/heads/main"));
+        assert!(!ignored("/r/lfs/readme.txt"));
+        assert!(!ignored("/r/src/yarn.lock"));
+    }
+
+    #[test]
+    fn noise_is_dropped_before_it_is_queued_but_rescans_and_catalog_changes_pass() {
+        let roots = vec![PathBuf::from("/r")];
+        let event = |paths: &[&str]| {
+            paths.iter().fold(notify::Event::new(EventKind::Modify(ModifyKind::Any)), |event, path| {
+                event.add_path(PathBuf::from(path))
+            })
+        };
+        assert!(!relevant_event(&roots, &event(&["/r/target/debug/a.o", "/r/node_modules/x.js"])));
+        assert!(!relevant_event(&roots, &event(&["/r/.git/objects/ab/cd"])));
+        assert!(relevant_event(&roots, &event(&["/r/target/debug/a.o", "/r/src/main.rs"])));
+        assert!(relevant_event(&roots, &event(&["/r/.git/worktrees/wt/locked"])));
+        assert!(relevant_event(&roots, &event(&["/other/.git/refs/heads/main"])));
+        assert!(relevant_event(&roots, &event(&["/r/target"]).set_flag(notify::event::Flag::Rescan)));
+        assert!(!relevant_event(&roots, &notify::Event::new(EventKind::Access(AccessKind::Read)).add_path("/r/src/main.rs".into())));
+    }
+
+    #[test]
+    fn split_attach_skips_ignored_directories_at_every_depth() {
+        #[derive(Default)]
+        struct Recorder(Vec<(PathBuf, RecursiveMode)>);
+        impl Watcher for Recorder {
+            fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
+                Ok(Self::default())
+            }
+            fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+                self.0.push((path.to_path_buf(), mode));
+                Ok(())
+            }
+            fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
+                Ok(())
+            }
+            fn kind() -> notify::WatcherKind {
+                notify::WatcherKind::NullWatcher
+            }
+        }
+        let root = std::env::temp_dir().join(format!("l8git-watch-split-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("packages/app/src/view")).unwrap();
+        std::fs::create_dir_all(root.join("packages/app/node_modules/react/lib")).unwrap();
+        let roots = vec![root.clone()];
+        let mut watcher = Recorder::default();
+        let mut shallow = HashSet::new();
+        attach_dir(&mut watcher, &roots, &root, 0, usize::MAX, &mut shallow);
+        std::fs::remove_dir_all(&root).unwrap();
+        let mut watched: Vec<_> = watcher.0.iter().map(|(path, mode)| {
+            assert_eq!(*mode, RecursiveMode::NonRecursive);
+            path.strip_prefix(&root).unwrap().to_path_buf()
+        }).collect();
+        watched.sort();
+        assert_eq!(watched, ["", "packages", "packages/app", "packages/app/src", "packages/app/src/view"].map(PathBuf::from));
+        assert_eq!(shallow.len(), watched.len());
     }
 
     #[test]

@@ -1,9 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::Engine;
 use serde::Serialize;
 
 use crate::cmd::git_command;
+use crate::git::{tree_blob, TreeBlob};
 
 pub const MAX_MEDIA_BYTES: u64 = 20 * 1024 * 1024;
 pub const FILE_TOO_LARGE: &str = "__FILE_TOO_LARGE__";
@@ -158,7 +159,7 @@ fn read_working_tree(repo: &Path, rel_path: &str) -> Result<Vec<u8>, String> {
     }
     // A file can grow after the metadata check. Keep the allocation bounded
     // and let the caller report an over-limit result from the actual bytes.
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(meta.len() as usize + 64);
     input
         .take(MAX_MEDIA_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -167,6 +168,17 @@ fn read_working_tree(repo: &Path, rel_path: &str) -> Result<Vec<u8>, String> {
 }
 
 fn read_treeish(repo: &Path, treeish: &str, rel_path: &str) -> Result<Vec<u8>, String> {
+    let commit = format!("{}^{{commit}}", treeish.trim());
+    if !treeish.chars().any(char::is_control) {
+        match tree_blob(repo, &commit, &format!("./{rel_path}"), MAX_MEDIA_BYTES) {
+            Some(TreeBlob::Found { bytes, .. }) => return Ok(bytes),
+            Some(TreeBlob::TooLarge(size)) => return Err(too_large(size)),
+            Some(TreeBlob::Missing) => {
+                return Err(format!("File not found in revision: {rel_path}"))
+            }
+            None => {}
+        }
+    }
     let oid = crate::git::git_file_blob_oid(&repo.to_path_buf(), Some(treeish), rel_path)?
         .ok_or_else(|| format!("File not found in revision: {rel_path}"))?;
     let size = object_size(repo, &oid)?;
@@ -176,7 +188,11 @@ fn read_treeish(repo: &Path, treeish: &str, rel_path: &str) -> Result<Vec<u8>, S
     git_bytes(repo, &["cat-file", "blob", &oid])
 }
 
-pub fn file_bytes(repo: &Path, treeish: Option<&str>, rel_path: &str) -> Result<FileBytes, String> {
+fn read_media(
+    repo: &Path,
+    treeish: Option<&str>,
+    rel_path: &str,
+) -> Result<(Vec<u8>, String), String> {
     let rel = crate::git::literal_file_path(rel_path)?;
     let bytes = match treeish.filter(|t| !t.is_empty()) {
         Some(tree) => read_treeish(repo, tree, &rel)?,
@@ -187,13 +203,29 @@ pub fn file_bytes(repo: &Path, treeish: Option<&str>, rel_path: &str) -> Result<
         return Err(too_large(size));
     }
     let mime = detect_mime(&bytes, &rel);
-    let binary = is_binary(&bytes);
+    Ok((bytes, mime))
+}
+
+pub fn file_bytes(repo: &Path, treeish: Option<&str>, rel_path: &str) -> Result<FileBytes, String> {
+    let (bytes, mime) = read_media(repo, treeish, rel_path)?;
     Ok(FileBytes {
-        base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        size: bytes.len() as u64,
+        is_binary: is_binary(&bytes),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
         mime,
-        size,
-        is_binary: binary,
     })
+}
+
+fn framed_file_bytes(
+    repo: &Path,
+    treeish: Option<&str>,
+    rel_path: &str,
+) -> Result<Vec<u8>, String> {
+    let (mut bytes, mime) = read_media(repo, treeish, rel_path)?;
+    let mime_length = u8::try_from(mime.len()).map_err(|error| error.to_string())?;
+    bytes.extend_from_slice(mime.as_bytes());
+    bytes.push(mime_length);
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -201,12 +233,19 @@ pub async fn repo_file_bytes_at(
     path: String,
     treeish: Option<String>,
     file_path: String,
+) -> Result<tauri::ipc::Response, String> {
+    spawn_git(move || framed_file_bytes(Path::new(&path), treeish.as_deref(), &file_path))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[cfg(feature = "headless")]
+pub async fn repo_file_bytes_json(
+    path: String,
+    treeish: Option<String>,
+    file_path: String,
 ) -> Result<FileBytes, String> {
-    spawn_git(move || {
-        let repo = PathBuf::from(path);
-        file_bytes(&repo, treeish.as_deref(), &file_path)
-    })
-    .await
+    spawn_git(move || file_bytes(Path::new(&path), treeish.as_deref(), &file_path)).await
 }
 
 #[cfg(test)]
@@ -218,7 +257,7 @@ mod tests {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     struct TestRepo {
-        path: PathBuf,
+        path: std::path::PathBuf,
     }
 
     impl Drop for TestRepo {
@@ -375,6 +414,59 @@ mod tests {
             .decode(parent.base64)
             .unwrap();
         assert_eq!(decoded, first);
+    }
+
+    #[test]
+    fn framed_bytes_carry_the_same_content_and_mime_as_the_json_reply() {
+        let repo = TestRepo::new();
+        repo.write("logo.png", &png_bytes());
+        repo.write("empty.txt", b"");
+        repo.commit("files");
+        for (treeish, file) in [
+            (None, "logo.png"),
+            (Some("HEAD"), "logo.png"),
+            (Some("HEAD"), "empty.txt"),
+        ] {
+            let json = file_bytes(&repo.path, treeish, file).unwrap();
+            let mut framed = framed_file_bytes(&repo.path, treeish, file).unwrap();
+            let mime_length = framed.pop().unwrap() as usize;
+            let mime = framed.split_off(framed.len() - mime_length);
+            assert_eq!(String::from_utf8(mime).unwrap(), json.mime);
+            assert_eq!(framed.len() as u64, json.size);
+            assert_eq!(framed, decoded(json));
+        }
+    }
+
+    #[test]
+    fn committed_media_is_relative_to_the_opened_directory() {
+        let repo = TestRepo::new();
+        fs::create_dir(repo.path.join("sub")).unwrap();
+        repo.write("logo.png", b"root");
+        repo.write("sub/logo.png", b"nested");
+        repo.commit("files");
+        repo.git(&["tag", "-a", "v1", "-m", "release"]);
+        for revision in [
+            "HEAD",
+            " HEAD ",
+            "v1",
+            "main",
+            "HEAD^{tree}^{commit}",
+            "HEAD^{/files}",
+        ] {
+            let nested = file_bytes(&repo.path.join("sub"), Some(revision), "logo.png");
+            if revision.contains("tree") {
+                assert!(nested.is_err());
+            } else {
+                assert_eq!(decoded(nested.unwrap()), b"nested", "{revision}");
+            }
+        }
+        assert!(file_bytes(&repo.path, Some("HEAD"), "sub").is_err());
+        let bare = repo.path.join("bare.git");
+        repo.git(&["clone", "-q", "--bare", ".", "bare.git"]);
+        assert_eq!(
+            decoded(file_bytes(&bare, Some("HEAD"), "logo.png").unwrap()),
+            b"root"
+        );
     }
 
     #[test]

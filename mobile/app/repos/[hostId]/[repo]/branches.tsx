@@ -170,8 +170,10 @@ export default function RepoBranchesScreen() {
   const refreshRepo = useRepoRefresh(scope);
 
   const overview = useRepoOverview(scope);
-  const activity = useBranchActivity(scope);
-  const upstream = useUpstreamSync(scope);
+  const olderHost = overview.data !== undefined && !overview.data.upstream_sync;
+  const activity = useBranchActivity(scope, olderHost);
+  const upstreamCounts = useUpstreamSync(scope, olderHost);
+  const upstream = overview.data?.upstream_sync ?? upstreamCounts.data;
 
   const [segment, setSegment] = React.useState<Segment>('local');
   const [filter, setFilter] = React.useState('');
@@ -203,25 +205,70 @@ export default function RepoBranchesScreen() {
 
   const needle = filter.trim().toLowerCase();
 
-  const visibleBranches = React.useMemo(() => {
+  const sortedBranches = React.useMemo(() => {
     const wantRemote = segment === 'remote';
     return branches
       .filter((branch) => branch.is_remote === wantRemote)
-      .filter((branch) => (needle ? branch.name.toLowerCase().includes(needle) : true))
       .sort((a, b) => {
         if (a.is_current !== b.is_current) {
           return a.is_current ? -1 : 1;
         }
         return a.name.localeCompare(b.name);
       });
-  }, [branches, needle, segment]);
+  }, [branches, segment]);
+
+  const sortedTags = React.useMemo(
+    () => [...tags].sort((a, b) => b.name.localeCompare(a.name)),
+    [tags]
+  );
+
+  const visibleBranches = React.useMemo(
+    () =>
+      needle
+        ? sortedBranches.filter((branch) => branch.name.toLowerCase().includes(needle))
+        : sortedBranches,
+    [needle, sortedBranches]
+  );
 
   const visibleTags = React.useMemo(
-    () =>
-      tags
-        .filter((tag) => (needle ? tag.name.toLowerCase().includes(needle) : true))
-        .sort((a, b) => b.name.localeCompare(a.name)),
-    [needle, tags]
+    () => (needle ? sortedTags.filter((tag) => tag.name.toLowerCase().includes(needle)) : sortedTags),
+    [needle, sortedTags]
+  );
+
+  const currentAhead = upstream?.ahead ?? null;
+  const branchCount = visibleBranches.length;
+  const tagCount = visibleTags.length;
+
+  const renderBranch = React.useCallback(
+    ({ item, index }: { item: Branch; index: number }) => (
+      <BranchRow
+        name={item.name}
+        current={item.is_current}
+        remote={item.is_remote}
+        tip={item.tip}
+        behind={item.behind ?? null}
+        ahead={item.is_current ? currentAhead : null}
+        date={item.committed_at ?? dates.get(`${item.is_remote ? 'r' : 'l'}:${item.name}`) ?? null}
+        first={index === 0}
+        last={index === branchCount - 1}
+        onPress={() => setBranchTarget(item)}
+        onLongPress={() => setBranchTarget(item)}
+        trailing={<Icon as={MoreVertical} size={15} color={palette.mutedForeground} />}
+      />
+    ),
+    [branchCount, currentAhead, dates]
+  );
+
+  const renderTag = React.useCallback(
+    ({ item, index }: { item: TagRef; index: number }) => (
+      <TagRowItem
+        tag={item}
+        first={index === 0}
+        last={index === tagCount - 1}
+        onPress={() => setTagTarget(item)}
+      />
+    ),
+    [tagCount]
   );
 
   if (!scope.online) {
@@ -280,13 +327,13 @@ export default function RepoBranchesScreen() {
             <Text numberOfLines={1} className="text-muted-foreground flex-1 text-xs">
               on <Text className="text-foreground text-xs font-medium">{currentBranch}</Text>
             </Text>
-            {upstream.data && (upstream.data.ahead > 0 || upstream.data.behind > 0) ? (
+            {upstream && (upstream.ahead > 0 || upstream.behind > 0) ? (
               <View className="flex-row gap-1">
-                {upstream.data.ahead > 0 ? (
-                  <StatusPill label={`↑${upstream.data.ahead}`} tone="added" size="xs" mono />
+                {upstream.ahead > 0 ? (
+                  <StatusPill label={`↑${upstream.ahead}`} tone="added" size="xs" mono />
                 ) : null}
-                {upstream.data.behind > 0 ? (
-                  <StatusPill label={`↓${upstream.data.behind}`} tone="removed" size="xs" mono />
+                {upstream.behind > 0 ? (
+                  <StatusPill label={`↓${upstream.behind}`} tone="removed" size="xs" mono />
                 ) : null}
               </View>
             ) : null}
@@ -309,7 +356,9 @@ export default function RepoBranchesScreen() {
       ) : segment === 'tags' ? (
         <Animated.View key="tags" entering={FadeIn.duration(160)} className="flex-1">
           <FlatList
+            strictMode
             data={visibleTags}
+            windowSize={9}
             keyExtractor={(tag) => tag.name}
             contentContainerClassName="px-5 pb-24"
             showsVerticalScrollIndicator={false}
@@ -321,20 +370,15 @@ export default function RepoBranchesScreen() {
                 tintColor={palette.mutedForeground}
               />
             }
-            renderItem={({ item, index }) => (
-              <TagRowItem
-                tag={item}
-                first={index === 0}
-                last={index === visibleTags.length - 1}
-                onPress={() => setTagTarget(item)}
-              />
-            )}
+            renderItem={renderTag}
           />
         </Animated.View>
       ) : (
         <Animated.View key={segment} entering={FadeIn.duration(160)} className="flex-1">
           <FlatList
+            strictMode
             data={visibleBranches}
+            windowSize={9}
             keyExtractor={(branch) => `${branch.is_remote ? 'r' : 'l'}:${branch.name}`}
             contentContainerClassName="px-5 pb-24"
             showsVerticalScrollIndicator={false}
@@ -346,22 +390,7 @@ export default function RepoBranchesScreen() {
                 tintColor={palette.mutedForeground}
               />
             }
-            renderItem={({ item, index }) => (
-              <BranchRow
-                name={item.name}
-                current={item.is_current}
-                remote={item.is_remote}
-                tip={item.tip}
-                behind={item.behind ?? null}
-                ahead={item.is_current ? (upstream.data?.ahead ?? null) : null}
-                date={dates.get(`${item.is_remote ? 'r' : 'l'}:${item.name}`) ?? null}
-                first={index === 0}
-                last={index === visibleBranches.length - 1}
-                onPress={() => setBranchTarget(item)}
-                onLongPress={() => setBranchTarget(item)}
-                trailing={<Icon as={MoreVertical} size={15} color={palette.mutedForeground} />}
-              />
-            )}
+            renderItem={renderBranch}
           />
         </Animated.View>
       )}

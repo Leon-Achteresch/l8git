@@ -14,27 +14,21 @@ import type { PillTone } from '~/components/shared/status-pill';
 
 export type RemoteCiCheck = {
   name: string;
-  status: string;
-  conclusion: string | null;
-  html_url: string | null;
+  status?: string;
+  conclusion?: string | null;
+  html_url?: string | null;
   details_url?: string | null;
   ci_kind?: string | null;
-  key?: string | null;
-  head_sha?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
-  created_at?: string | null;
   updated_at?: string | null;
   description?: string | null;
   output_title?: string | null;
   output_summary?: string | null;
-  output_text?: string | null;
+  output_summary_tag?: string;
   app_name?: string | null;
-  app_slug?: string | null;
   check_suite_id?: string | null;
   check_run_id?: string | null;
-  external_id?: string | null;
-  annotations_count?: number | null;
   status_uuid?: string | null;
 };
 
@@ -46,42 +40,39 @@ export type RepoCommitChecks = {
 export type WorkflowRun = {
   id: number;
   name: string;
-  status: string;
-  conclusion: string | null;
-  workflow_id: number;
-  head_branch: string | null;
+  status?: string;
+  conclusion?: string | null;
+  head_branch?: string | null;
   head_sha: string;
   run_number: number;
   event: string;
   created_at: string;
   updated_at: string;
   html_url: string;
-  run_started_at: string | null;
-  actor_login: string | null;
-  actor_avatar: string | null;
-  display_title: string | null;
-  run_attempt: number | null;
-  workflow_path: string | null;
+  run_started_at?: string | null;
+  actor_login?: string | null;
+  display_title?: string | null;
+  run_attempt?: number | null;
+  workflow_path?: string | null;
 };
 
 export type WorkflowStep = {
   name: string;
-  status: string;
-  conclusion: string | null;
+  status?: string;
+  conclusion?: string | null;
   number: number;
-  started_at: string | null;
-  completed_at: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
 };
 
 export type WorkflowJob = {
   id: number;
-  run_id: number;
   name: string;
-  status: string;
-  conclusion: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-  html_url: string | null;
+  status?: string;
+  conclusion?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  html_url?: string | null;
   steps: WorkflowStep[];
 };
 
@@ -233,7 +224,7 @@ export function workflowFileName(workflowPath: string | null | undefined): strin
 }
 
 export function summarizeChecks(
-  checks: readonly { status: string; conclusion: string | null }[]
+  checks: readonly { status?: string; conclusion?: string | null }[]
 ): Record<CiState, number> {
   const totals: Record<CiState, number> = {
     success: 0,

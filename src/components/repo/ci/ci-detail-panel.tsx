@@ -18,10 +18,9 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CiWorkflowGraph } from "./ci-workflow-graph";
-import { CiYamlEditor } from "./ci-yaml-editor";
 import {
   WorkflowJob,
   WorkflowRun,
@@ -31,6 +30,10 @@ import {
   workflowFileName,
 } from "./ci-types";
 import { SpinIcon } from "@/components/motion/kit";
+
+const CiYamlEditor = lazy(() =>
+  import("./ci-yaml-editor").then((m) => ({ default: m.CiYamlEditor })),
+);
 
 type Tab = "pipeline" | "yaml";
 
@@ -257,8 +260,16 @@ export function CiDetailPanel({
             <CiWorkflowGraph jobs={jobs ?? []} />
           )
         ) : (
-          // YAML editor
-          <CiYamlEditor repoPath={path} initialFile={yamlFile} />
+          // YAML editor (lazy-loaded so Monaco stays out of /hub and CI pipeline views)
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <SpinIcon icon={Loader2} className="h-8 w-8 text-primary/40" />
+              </div>
+            }
+          >
+            <CiYamlEditor repoPath={path} initialFile={yamlFile} />
+          </Suspense>
         )}
       </div>
     </div>

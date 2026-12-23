@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState, type MouseEvent } from "react";
 
+import { roundedRectPath } from "@/components/dashboard/chart-paths";
 import { ChartTooltip, ChartTooltipRow } from "@/components/dashboard/chart-tooltip";
 import { useMeasure } from "@/hooks/use-measure";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,7 @@ const GAP = 3;
 const STEP = CELL + GAP;
 const LEFT_W = 30;
 const TOP_H = 18;
+const CELL_R = 2.5;
 
 const LEVEL_OPACITY = [0.07, 0.22, 0.42, 0.65, 0.92];
 
@@ -21,6 +23,47 @@ function level(count: number, max: number): number {
   if (count <= 0 || max <= 0) return 0;
   return Math.min(4, Math.max(1, Math.ceil((count / max) * 4)));
 }
+
+export function heatmapLevelPaths(weeks: (HeatmapDay | null)[][], max: number): string[] {
+  const paths = LEVEL_OPACITY.map(() => "");
+  for (const [wi, week] of weeks.entries()) {
+    for (const [di, d] of week.entries()) {
+      if (d === null) continue;
+      paths[level(d.count, max)] += roundedRectPath(
+        LEFT_W + wi * STEP,
+        TOP_H + di * STEP,
+        CELL,
+        CELL,
+        CELL_R,
+      );
+    }
+  }
+  return paths;
+}
+
+const HeatmapCells = memo(function HeatmapCells({
+  weeks,
+  max,
+  onHover,
+}: {
+  weeks: (HeatmapDay | null)[][];
+  max: number;
+  onHover: (cell: number | null) => void;
+}) {
+  const onPointer = (event: MouseEvent<SVGGElement>) => {
+    const svg = event.currentTarget.ownerSVGElement!.getBoundingClientRect();
+    const week = Math.floor((event.clientX - svg.left - LEFT_W) / STEP);
+    const dow = Math.floor((event.clientY - svg.top - TOP_H) / STEP);
+    onHover(week * 7 + dow);
+  };
+  return (
+    <g onMouseEnter={onPointer} onMouseMove={onPointer} onMouseLeave={() => onHover(null)}>
+      {heatmapLevelPaths(weeks, max).map((d, i) =>
+        d ? <path key={i} d={d} className="fill-foreground" fillOpacity={LEVEL_OPACITY[i]} /> : null,
+      )}
+    </g>
+  );
+});
 
 export function CalendarHeatmap({
   days,
@@ -34,7 +77,7 @@ export function CalendarHeatmap({
   className?: string;
 }) {
   const [ref, { width }] = useMeasure<HTMLDivElement>();
-  const [hover, setHover] = useState<{ week: number; dow: number } | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
 
   const weeks = useMemo(() => {
     if (days.length === 0) return [];
@@ -57,8 +100,8 @@ export function CalendarHeatmap({
   }, [days]);
 
   const weeksFit = Math.max(1, Math.floor((width - LEFT_W) / STEP));
-  const visible = weeks.slice(-weeksFit);
-  const max = Math.max(...days.map((d) => d.count), 0);
+  const visible = useMemo(() => weeks.slice(-weeksFit), [weeks, weeksFit]);
+  const max = useMemo(() => Math.max(...days.map((d) => d.count), 0), [days]);
 
   const monthFmt = useMemo(
     () => new Intl.DateTimeFormat(locale, { month: "short" }),
@@ -105,8 +148,11 @@ export function CalendarHeatmap({
   }, [visible, monthFmt]);
 
   const gridH = TOP_H + 7 * STEP;
-  const hoveredDay =
-    hover !== null ? (visible[hover.week]?.[hover.dow] ?? null) : null;
+  const hoverWeek = hover !== null ? Math.floor(hover / 7) : 0;
+  const hoverDow = hover !== null ? hover % 7 : 0;
+  const hoverX = LEFT_W + hoverWeek * STEP;
+  const hoverY = TOP_H + hoverDow * STEP;
+  const hoveredDay = hover !== null ? (visible[hoverWeek]?.[hoverDow] ?? null) : null;
 
   return (
     <div ref={ref} className={cn("relative w-full select-none", className)} style={{ height: gridH }}>
@@ -133,34 +179,24 @@ export function CalendarHeatmap({
               {w.label}
             </text>
           ))}
-          {visible.map((week, wi) =>
-            week.map((d, di) =>
-              d === null ? null : (
-                <rect
-                  key={d.date}
-                  x={LEFT_W + wi * STEP}
-                  y={TOP_H + di * STEP}
-                  width={CELL}
-                  height={CELL}
-                  rx={2.5}
-                  className={cn(
-                    "fill-foreground",
-                    hover?.week === wi && hover?.dow === di && "stroke-foreground/60",
-                  )}
-                  fillOpacity={LEVEL_OPACITY[level(d.count, max)]}
-                  onMouseEnter={() => setHover({ week: wi, dow: di })}
-                  onMouseLeave={() => setHover(null)}
-                />
-              ),
-            ),
-          )}
+          <HeatmapCells weeks={visible} max={max} onHover={setHover} />
+          {hoveredDay ? (
+            <rect
+              x={hoverX}
+              y={hoverY}
+              width={CELL}
+              height={CELL}
+              rx={CELL_R}
+              className="pointer-events-none fill-none stroke-foreground/60"
+            />
+          ) : null}
         </svg>
       ) : null}
 
-      {hoveredDay && hover ? (
+      {hoveredDay ? (
         <ChartTooltip
-          x={LEFT_W + hover.week * STEP + CELL / 2}
-          y={TOP_H + hover.dow * STEP - 8}
+          x={hoverX + CELL / 2}
+          y={hoverY - 8}
           containerWidth={width}
         >
           <div className="mb-1 text-[0.6875rem] font-medium">

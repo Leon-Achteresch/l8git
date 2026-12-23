@@ -1,7 +1,7 @@
 import "@/lib/monaco-setup";
 import { DiffEditor, Editor } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   type ConflictBlock,
@@ -15,7 +15,9 @@ import { resolveTheme, getStoredTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Save } from "lucide-react";
 import { applyConflictSuggestion } from "@/lib/ai/conflict-suggest";
+import { useDiffModels } from "@/lib/use-diff-models";
 import { useMergeDecorations } from "./use-merge-decorations";
+import { isTyping, useResultEditor } from "./use-result-editor";
 import { useConflictAi } from "./use-conflict-ai";
 import { ConflictAiPreview, ConflictAiToolbar } from "./conflict-ai-panel";
 
@@ -108,14 +110,13 @@ export function MergeEditor2Way({
   const { t } = useTranslation();
   const sideLabels = conflictSideLabels(t, rebaseState);
   const theme = useMonacoTheme();
-  const [resultText, setResultText] = useState(versions.current);
+  const diffModels = useDiffModels();
+  const { text: resultText, setText: setResultText, editor, monaco, onChange, onMount } = useResultEditor(versions.current);
   const [activeBlockIdx, setActiveBlockIdx] = useState(0);
-  const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
-  const [editorInstance, setEditorInstance] = useState<Monaco.editor.IStandaloneCodeEditor | null>(null);
-  const [monacoApi, setMonacoApi] = useState<typeof Monaco | null>(null);
   const initialScrollDone = useRef(false);
+  const blocks = useMemo(() => parseConflictBlocks(resultText), [resultText]);
 
-  useMergeDecorations(editorInstance, monacoApi, resultText, activeBlockIdx);
+  useMergeDecorations(editor, monaco, blocks, activeBlockIdx);
 
   const ai = useConflictAi({
     filePath,
@@ -124,12 +125,6 @@ export function MergeEditor2Way({
     baseFile: versions.base,
   });
 
-  useEffect(() => {
-    setResultText(versions.current);
-    setActiveBlockIdx(0);
-  }, [versions.current]);
-
-  const blocks = parseConflictBlocks(resultText);
   const hasConflicts = hasUnresolvedConflicts(resultText);
   const activeBlock: ConflictBlock | undefined = blocks[activeBlockIdx];
 
@@ -139,7 +134,7 @@ export function MergeEditor2Way({
     setResultText(resolved);
     const newBlocks = parseConflictBlocks(resolved);
     setActiveBlockIdx((i) => Math.min(i, Math.max(0, newBlocks.length - 1)));
-    editorRef.current?.revealLineInCenter(activeBlock.startLine + 1);
+    editor?.revealLineInCenter(activeBlock.startLine + 1);
   }
 
   function acceptAll(choice: "ours" | "theirs") {
@@ -158,20 +153,20 @@ export function MergeEditor2Way({
     ai.dismiss(block);
     const newBlocks = parseConflictBlocks(next);
     setActiveBlockIdx((i) => Math.min(i, Math.max(0, newBlocks.length - 1)));
-    editorRef.current?.revealLineInCenter(block.startLine + 1);
+    editor?.revealLineInCenter(block.startLine + 1);
   }
 
   const scrollToBlock = useCallback((block: ConflictBlock | undefined) => {
     if (!block) return;
-    editorRef.current?.revealLineInCenter(block.startLine + 1);
-    editorRef.current?.setPosition({ lineNumber: block.startLine + 1, column: 1 });
-  }, []);
+    editor?.revealLineInCenter(block.startLine + 1);
+    editor?.setPosition({ lineNumber: block.startLine + 1, column: 1 });
+  }, [editor]);
 
   useEffect(() => {
-    if (!editorInstance || initialScrollDone.current || blocks.length === 0) return;
+    if (!editor || initialScrollDone.current || blocks.length === 0) return;
     initialScrollDone.current = true;
     scrollToBlock(blocks[0]);
-  }, [editorInstance, blocks, scrollToBlock]);
+  }, [editor, blocks, scrollToBlock]);
 
   function prevBlock() {
     const idx = Math.max(0, activeBlockIdx - 1);
@@ -188,8 +183,7 @@ export function MergeEditor2Way({
   useEffect(() => {
     if (!hasConflicts) return;
     function onKey(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (isTyping(e)) return;
       if (e.key === "ArrowLeft") { e.preventDefault(); prevBlock(); }
       else if (e.key === "ArrowRight") { e.preventDefault(); nextBlock(); }
       else if (e.key === "1") accept("ours");
@@ -198,7 +192,7 @@ export function MergeEditor2Way({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hasConflicts, activeBlockIdx, resultText]);
+  }, [hasConflicts, activeBlockIdx, resultText, editor]);
 
   const conflictBadge = t("mergeEditor.conflictsBadge", { count: blocks.length });
 
@@ -229,6 +223,7 @@ export function MergeEditor2Way({
               modified={versions.theirs}
               theme={theme}
               options={DIFF_OPTIONS}
+              {...diffModels}
             />
           </div>
         </div>
@@ -332,15 +327,11 @@ export function MergeEditor2Way({
         <div className="min-h-0 flex-1">
           <Editor
             language={language}
-            value={resultText}
+            defaultValue={versions.current}
             theme={theme}
             options={RESULT_OPTIONS}
-            onChange={(val) => setResultText(val ?? "")}
-            onMount={(editor, monaco) => {
-              editorRef.current = editor;
-              setEditorInstance(editor);
-              setMonacoApi(monaco);
-            }}
+            onChange={onChange}
+            onMount={onMount}
           />
         </div>
       </div>

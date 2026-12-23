@@ -14,7 +14,7 @@ import type {
   PullRequestDetail,
   ReviewEvent,
 } from '~/components/repo/pr/pr-types';
-import { hostQueryKey } from '~/lib/query';
+import { hostQueryKey, loadTagged, taggedData } from '~/lib/query';
 
 export const PR_DOMAIN = 'pr';
 
@@ -35,7 +35,7 @@ export function usePrList(scope: RepoScope) {
     queryKey: hostQueryKey(hostId, repoPath, PR_DOMAIN, 'list'),
     enabled,
     staleTime: 30_000,
-    queryFn: () => invoke<PullRequest[]>('pr_list', { path: repoPath }),
+    queryFn: () => invoke<PullRequest[]>('pr_list', { path: repoPath, view: 'compact' }),
   });
 }
 
@@ -53,7 +53,8 @@ export function usePrConversation(scope: RepoScope, number: number) {
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, PR_DOMAIN, number, 'conversation'),
     enabled: enabled && Number.isFinite(number) && number > 0,
-    queryFn: () => invoke<PrConversation>('pr_conversation', { path: repoPath, number }),
+    queryFn: () =>
+      invoke<PrConversation>('pr_conversation', { path: repoPath, number, view: 'compact' }),
   });
 }
 
@@ -64,12 +65,14 @@ export function usePrChecks(scope: RepoScope, number: number) {
     enabled: enabled && Number.isFinite(number) && number > 0,
     staleTime: 15_000,
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((check) =>
+      (query.state.data?.data ?? []).some((check) =>
         isCiActive(ciState(check.status, check.conclusion))
       )
         ? 15_000
         : false,
-    queryFn: () => invoke<RemoteCiCheck[]>('pr_checks', { path: repoPath, number }),
+    queryFn: (context) =>
+      loadTagged<RemoteCiCheck[]>(invoke, context, 'pr_checks', { path: repoPath, number }),
+    select: taggedData<RemoteCiCheck[]>,
   });
 }
 

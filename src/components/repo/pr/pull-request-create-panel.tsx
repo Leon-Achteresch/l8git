@@ -3,6 +3,7 @@ import { PrCreateAssist } from "@/components/repo/github/pr-create-assist";
 import { accountScope, useGithubWorkspace } from "@/lib/github-expansion/store";
 import { useGithubTarget } from "@/lib/github-ui/target";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ChunkedList } from "@/components/ui/chunked-list";
 import { ListRow } from "@/components/ui/list-row";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -235,6 +236,8 @@ function BranchDropdown({
   );
 }
 
+const BRANCH_ROW_REM = 1.75;
+
 function BranchSection({
   title,
   branches,
@@ -253,37 +256,46 @@ function BranchSection({
       <div className="px-2 pt-1 pb-0.5 text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground/70">
         {title}
       </div>
-      {branches.map((b) => {
-        const active = value === b.name;
-        return (
-          <ListRow
-            key={`${title}-${b.name}`}
-            size="sm"
-            role="option"
-            aria-selected={active}
-            active={active}
-            onClick={() => onPick(b.name)}
-            className="font-mono"
-          >
-            <span
-              className={cn(
-                "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border",
-                active
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-input bg-background",
-              )}
+      <ChunkedList
+        as="div"
+        className=""
+        rowsClassName=""
+        gap="0px"
+        rowRem={BRANCH_ROW_REM}
+        items={branches}
+        getKey={(b) => b.name}
+        renderItem={(b) => {
+          const active = value === b.name;
+          return (
+            <ListRow
+              key={b.name}
+              size="sm"
+              role="option"
+              aria-selected={active}
+              active={active}
+              onClick={() => onPick(b.name)}
+              className="font-mono"
             >
-              {active ? <Check className="h-2.5 w-2.5" /> : null}
-            </span>
-            <span className="min-w-0 flex-1 truncate">{b.name}</span>
-            {b.is_current ? (
-              <span className="shrink-0 rounded bg-primary/15 px-1 text-[0.5625rem] font-semibold uppercase tracking-wider text-primary">
-                {t("pr.branchCurrentBadge")}
+              <span
+                className={cn(
+                  "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border",
+                  active
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-input bg-background",
+                )}
+              >
+                {active ? <Check className="h-2.5 w-2.5" /> : null}
               </span>
-            ) : null}
-          </ListRow>
-        );
-      })}
+              <span className="min-w-0 flex-1 truncate">{b.name}</span>
+              {b.is_current ? (
+                <span className="shrink-0 rounded bg-primary/15 px-1 text-[0.5625rem] font-semibold uppercase tracking-wider text-primary">
+                  {t("pr.branchCurrentBadge")}
+                </span>
+              ) : null}
+            </ListRow>
+          );
+        }}
+      />
     </div>
   );
 }
@@ -293,6 +305,7 @@ export function PullRequestCreateTrigger({ onOpen }: { onOpen: () => void }) {
   return (
     <m.button
       layoutId={SHELL_LAYOUT_ID}
+      layoutDependency={false}
       transition={SHELL_TRANSITION}
       type="button"
       onClick={onOpen}
@@ -300,6 +313,7 @@ export function PullRequestCreateTrigger({ onOpen }: { onOpen: () => void }) {
     >
       <m.span
         layout="position"
+        layoutDependency={false}
         className="inline-flex items-center gap-1"
       >
         <Plus className="h-3.5 w-3.5" />

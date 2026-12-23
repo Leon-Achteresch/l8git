@@ -16,7 +16,7 @@ import { Text } from '~/components/ui/text';
 import { fonts } from '~/lib/theme';
 import { cn } from '~/lib/utils';
 
-import type { ToolRunStatus } from './item-utils';
+import { outputBlocks, type ToolRunStatus } from './item-utils';
 
 const STATUS_ICON: Record<Exclude<ToolRunStatus, 'running'>, LucideIcon> = {
   success: Check,
@@ -117,19 +117,37 @@ export function ToolCard({
   );
 }
 
+const OutputText = React.memo(function OutputText({
+  text,
+  tone,
+}: {
+  text: string;
+  tone: 'default' | 'error';
+}) {
+  return (
+    <Text
+      style={{ fontFamily: fonts.mono, fontSize: 11, lineHeight: 16 }}
+      className={tone === 'error' ? 'text-destructive/90' : 'text-foreground/80'}>
+      {text}
+    </Text>
+  );
+});
+
 export function ToolOutput({
   text,
   tone = 'default',
+  maxChars,
   maxLines = 400,
 }: {
   text: string;
   tone?: 'default' | 'error';
+  maxChars: number;
   maxLines?: number;
 }) {
-  const lines = React.useMemo(() => {
-    const all = text.split('\n');
-    return all.length > maxLines ? all.slice(-maxLines) : all;
-  }, [maxLines, text]);
+  const { blocks, clipped } = React.useMemo(
+    () => outputBlocks(text, maxChars, maxLines),
+    [maxChars, maxLines, text]
+  );
 
   if (!text.trim()) {
     return (
@@ -144,14 +162,9 @@ export function ToolOutput({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{ minWidth: '100%', paddingHorizontal: 16, paddingVertical: 10 }}>
       <View>
-        {lines.map((line, index) => (
-          <Text
-            key={index}
-            numberOfLines={1}
-            style={{ fontFamily: fonts.mono, fontSize: 11, lineHeight: 16 }}
-            className={tone === 'error' ? 'text-destructive/90' : 'text-foreground/80'}>
-            {line || ' '}
-          </Text>
+        {clipped ? <OutputText text="… earlier output hidden …" tone={tone} /> : null}
+        {blocks.map((block) => (
+          <OutputText key={block.key} text={block.text} tone={tone} />
         ))}
       </View>
     </ScrollView>

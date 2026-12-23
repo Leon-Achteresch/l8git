@@ -138,56 +138,81 @@ impl ResolvedFetchTarget {
     }
 }
 
-fn workspace_remotes(repo: &PathBuf) -> Result<Vec<String>, String> {
-    let output = String::from_utf8(run_git_command_bytes(git_command(), repo, &["remote"])?)
-        .map_err(|_| "Git returned remote names that are not valid UTF-8".to_string())?;
-    Ok(output.lines().map(str::to_owned).collect())
+type ListedRemote<'a> = (String, Option<&'a [u8]>);
+
+fn listed_remotes(listing: &[u8]) -> Result<Vec<ListedRemote<'_>>, String> {
+    let mut remotes: Vec<ListedRemote> = Vec::new();
+    for line in listing.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        let mut columns = line.splitn(2, |byte| *byte == b'\t');
+        let name = std::str::from_utf8(columns.next().unwrap_or_default())
+            .map_err(|_| "Git returned remote names that are not valid UTF-8".to_string())?;
+        if remotes.last().is_some_and(|(previous, _)| previous == name) {
+            continue;
+        }
+        let target = columns.next().unwrap_or_default();
+        let url = target.strip_suffix(b" (fetch)").or_else(|| {
+            let end = memchr::memmem::find(target, b" (fetch) [")?;
+            (memchr::memmem::rfind(target, b" (fetch) [") == Some(end)).then(|| &target[..end])
+        });
+        remotes.push((name.to_owned(), url));
+    }
+    Ok(remotes)
 }
 
 // The workspace contract is for an explicit named remote with one configured
 // URL and configured refspecs. Git resolves insteadOf and excludes pushurl.
-fn workspace_fetch_target(repo: &PathBuf, remotes: &[String]) -> Option<ResolvedFetchTarget> {
-    let [remote] = remotes else { return None };
+fn workspace_fetch_target(repo: &PathBuf) -> Result<(Vec<String>, Option<ResolvedFetchTarget>), String> {
+    let (listing, configured) = std::thread::scope(|scope| {
+        let configured = scope.spawn(|| {
+            let keys = r"^remote\..*\.(url|fetch)$";
+            run_git_command_bytes(git_command(), repo, &["config", "--null", "--get-regexp", keys]).ok()
+        });
+        (run_git_command_bytes(git_command(), repo, &["remote", "-v"]), configured.join())
+    });
+    let listing = listing?;
+    let remotes = listed_remotes(&listing)?;
+    let target = match (remotes.as_slice(), configured.ok().flatten()) {
+        ([(remote, Some(url))], Some(configured)) => resolved_fetch_target(repo, remote, url, &configured),
+        _ => None,
+    };
+    Ok((remotes.into_iter().map(|(name, _)| name).collect(), target))
+}
+
+fn resolved_fetch_target(repo: &Path, remote: &str, url: &[u8], configured: &[u8]) -> Option<ResolvedFetchTarget> {
     if remote.is_empty() || remote == "." || remote.starts_with('-') || remote.trim() != remote {
         return None;
     }
-    let config = |field: &str| {
-        let key = format!("remote.{remote}.{field}");
-        run_git_command_bytes(
-            git_command(),
-            repo,
-            &["config", "--null", "--get-all", "--", &key],
-        )
-        .ok()
-    };
-    let configured = config("url")?;
-    let configured = configured.strip_suffix(b"\0")?;
-    if configured.is_empty() || configured.contains(&0) {
+    let prefix = format!("remote.{remote}.");
+    if configured.split(|byte| *byte == 0).any(|entry| !entry.is_empty() && !entry.starts_with(prefix.as_bytes())) {
         return None;
     }
-    let urls = run_git_command_bytes(
-        git_command(),
-        repo,
-        &["remote", "get-url", "--all", "--", remote],
-    )
-    .ok()?;
-    let url = std::str::from_utf8(urls.strip_suffix(b"\n")?).ok()?;
+    let values = |field: &str| {
+        let key = format!("remote.{remote}.{field}");
+        configured
+            .split(|byte| *byte == 0)
+            .filter_map(|entry| match entry.iter().position(|byte| *byte == b'\n') {
+                Some(end) => (&entry[..end] == key.as_bytes()).then(|| &entry[end + 1..]),
+                None => (entry == key.as_bytes()).then_some(&[][..]),
+            })
+            .collect::<Vec<_>>()
+    };
+    let plain = |url: &[u8]| !url.is_empty() && !url.iter().any(u8::is_ascii_control);
+    if !matches!(values("url").as_slice(), [configured] if plain(configured)) {
+        return None;
+    }
+    let url = std::str::from_utf8(url).ok()?;
     if url.is_empty() || url.trim() != url || url.chars().any(char::is_control) {
         return None;
     }
-    let refspecs = config("fetch")?;
-    if refspecs
-        .strip_suffix(b"\0")?
-        .split(|byte| *byte == 0)
-        .any(|value| value.is_empty())
-    {
+    let refspecs = values("fetch");
+    if refspecs.is_empty() || refspecs.iter().any(|value| value.is_empty()) {
         return None;
     }
     Some(ResolvedFetchTarget {
-        remote: remote.clone(),
+        remote: remote.to_owned(),
         checkout: repo.canonicalize().ok()?,
         url: url.to_owned(),
-        refspecs,
+        refspecs: refspecs.iter().flat_map(|value| [*value, b"\0"]).flatten().copied().collect(),
     })
 }
 
@@ -223,8 +248,7 @@ pub async fn repo_fetch_scope(path: String) -> Result<FetchScope, String> {
             .into_os_string()
             .into_string()
             .map_err(|_| "Git common directory is not valid UTF-8".to_string())?;
-        let remotes = workspace_remotes(&repo)?;
-        let target = workspace_fetch_target(&repo, &remotes);
+        let (remotes, target) = workspace_fetch_target(&repo)?;
         let supported_target = target.as_ref().is_some_and(|target| supported_workspace_target(&target.url));
         Ok(FetchScope {
             common_dir,
@@ -510,4 +534,58 @@ pub async fn git_clone(url: String, dest: String, op_id: Option<String>) -> Resu
         run_remote_op("clone", d, None, args, op_id, None)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_targets_match_the_separate_git_queries() {
+        let sandbox = git_dirs::tests::Sandbox::new();
+        let repo = sandbox.main();
+        assert!(sandbox.init(&[]));
+        let target = || workspace_fetch_target(&repo).unwrap();
+        let git = |args: &[&str]| sandbox.git(&repo, args);
+        assert!(matches!(target(), (names, None) if names.is_empty()));
+
+        git(&["remote", "add", "Up.Stream", "short:team/repo (fetch)"]);
+        git(&["remote", "set-url", "--push", "Up.Stream", "https://push.example/repo"]);
+        git(&["config", "url.https://example.com/.insteadOf", "short:"]);
+        git(&["config", "--add", "remote.Up.Stream.fetch", "+refs/notes/*:refs/notes/*"]);
+        for filter in [None, Some("blob:none")] {
+            if let Some(filter) = filter {
+                git(&["config", "remote.Up.Stream.partialclonefilter", filter]);
+            }
+            let (names, found) = target();
+            let found = found.unwrap();
+            assert_eq!(names, ["Up.Stream"]);
+            assert_eq!(found.remote, "Up.Stream");
+            assert_eq!(found.url, git(&["remote", "get-url", "Up.Stream"]));
+            assert_eq!(found.url, "https://example.com/team/repo (fetch)");
+            let refspecs =
+                run_git_command_bytes(git_command(), &repo, &["config", "--null", "--get-all", "remote.Up.Stream.fetch"]);
+            assert_eq!(found.refspecs, refspecs.unwrap());
+        }
+
+        git(&["config", "--add", "remote.Up.Stream.url", "second"]);
+        assert!(target().1.is_none());
+        git(&["config", "--replace-all", "remote.Up.Stream.url", "/one (fetch)\nUp.Stream\t/two"]);
+        assert!(target().1.is_none());
+        git(&["config", "--replace-all", "remote.Up.Stream.url", "/one"]);
+        assert_eq!(target().1.unwrap().url, "/one");
+        git(&["config", "remote.Up.Stream.partialclonefilter", "a] (fetch) [b"]);
+        assert!(target().1.is_none());
+        git(&["config", "--unset", "remote.Up.Stream.partialclonefilter"]);
+        git(&["config", "--add", "remote.Up.Stream.fetch", ""]);
+        assert!(target().1.is_none());
+        git(&["config", "--unset-all", "remote.Up.Stream.fetch"]);
+        assert!(target().1.is_none());
+        git(&["config", "remote.bare.fetch", "+refs/heads/*:refs/remotes/bare/*"]);
+        let (names, found) = target();
+        assert_eq!(names.join("\n"), git(&["remote"]));
+        assert!(found.is_none());
+        git(&["remote", "remove", "Up.Stream"]);
+        assert!(matches!(target(), (names, None) if names == ["bare"]));
+    }
 }

@@ -4,20 +4,48 @@ import { AnimatePresence, m } from "motion/react"
 import { ChevronDown } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { Rotate, easeOutSoft, useDataStateOpen } from "@/components/motion/kit"
+import { Rotate, easeOutSoft } from "@/components/motion/kit"
 
+type AccordionProps = React.ComponentProps<typeof AccordionPrimitive.Root>
+
+const AccordionOpenSetContext = React.createContext<ReadonlySet<string> | null>(null)
 const AccordionItemOpenContext = React.createContext(false)
+const EMPTY_OPEN_SET: ReadonlySet<string> = new Set()
+
+function toOpenSet(openKey: string): ReadonlySet<string> {
+  return openKey ? new Set(openKey.split("\0")) : EMPTY_OPEN_SET
+}
 
 function Accordion({
   className,
   ...props
-}: React.ComponentProps<typeof AccordionPrimitive.Root>) {
+}: AccordionProps) {
+  const isControlled = props.value !== undefined
+  const [uncontrolledValue, setUncontrolledValue] = React.useState<string | string[] | undefined>(
+    () => props.defaultValue,
+  )
+  const currentValue = isControlled ? props.value : uncontrolledValue
+  const openKey = Array.isArray(currentValue) ? currentValue.join("\0") : (currentValue ?? "")
+  const openSet = React.useMemo(() => toOpenSet(openKey), [openKey])
+  const onValueChange = props.onValueChange as ((value: string | string[]) => void) | undefined
+
+  const handleValueChange = React.useCallback(
+    (next: string | string[]) => {
+      if (!isControlled) setUncontrolledValue(next)
+      onValueChange?.(next)
+    },
+    [isControlled, onValueChange],
+  )
+
   return (
-    <AccordionPrimitive.Root
-      data-slot="accordion"
-      className={cn("w-full", className)}
-      {...props}
-    />
+    <AccordionOpenSetContext.Provider value={openSet}>
+      <AccordionPrimitive.Root
+        data-slot="accordion"
+        className={cn("w-full", className)}
+        {...props}
+        onValueChange={handleValueChange as never}
+      />
+    </AccordionOpenSetContext.Provider>
   )
 }
 
@@ -25,12 +53,11 @@ function AccordionItem({
   className,
   ...props
 }: React.ComponentProps<typeof AccordionPrimitive.Item>) {
-  const ref = React.useRef<HTMLDivElement>(null)
-  const open = useDataStateOpen(ref)
+  const openSet = React.useContext(AccordionOpenSetContext)
+  const open = openSet ? openSet.has(props.value) : false
   return (
     <AccordionItemOpenContext.Provider value={open}>
       <AccordionPrimitive.Item
-        ref={ref}
         data-slot="accordion-item"
         className={cn(className)}
         {...props}
@@ -64,6 +91,19 @@ function AccordionTrigger({
   )
 }
 
+function AccordionBody({ style: _radixSize, ...props }: React.ComponentProps<typeof m.div>) {
+  return (
+    <m.div
+      {...props}
+      style={{ overflow: "hidden" }}
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: "auto", opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={easeOutSoft}
+    />
+  )
+}
+
 function AccordionContent({
   className,
   children,
@@ -80,16 +120,9 @@ function AccordionContent({
           asChild
           {...props}
         >
-          <m.div
-            className={cn("text-sm", className)}
-            style={{ overflow: "hidden" }}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={easeOutSoft}
-          >
+          <AccordionBody className={cn("text-sm", className)}>
             <div className="pt-0 pb-4">{children}</div>
-          </m.div>
+          </AccordionBody>
         </AccordionPrimitive.Content>
       ) : null}
     </AnimatePresence>

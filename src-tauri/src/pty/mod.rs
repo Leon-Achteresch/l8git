@@ -5,7 +5,6 @@ mod session;
 pub(crate) mod shell_init;
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -101,16 +100,21 @@ pub(crate) fn pty_write_inner(state: &PtyState, id: u32, data: String) -> Result
             log::warn!("pty_write: unknown id={id}");
             "no session".to_string()
         })?;
-    let result = session
-        .writer
-        .lock()
-        .unwrap()
-        .write_all(data.as_bytes())
-        .map_err(|e| {
-            log::debug!("pty_write id={id} failed: {e}");
-            e.to_string()
-        });
-    result
+    session.writer.push(data.into_bytes()).map_err(|error| {
+        log::debug!("pty_write id={id} failed: {error}");
+        error
+    })
+}
+
+#[tauri::command]
+pub fn pty_ack(state: tauri::State<PtyState>, id: u32, bytes: usize) {
+    pty_ack_inner(&state, id, bytes);
+}
+
+pub(crate) fn pty_ack_inner(state: &PtyState, id: u32, bytes: usize) {
+    if let Some(session) = state.sessions.read().unwrap().get(&id) {
+        session.outbox.ack(bytes);
+    }
 }
 
 #[tauri::command]

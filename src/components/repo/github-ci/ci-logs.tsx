@@ -3,19 +3,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toastError } from "@/lib/error-toast";
-import { downloadGithubFile } from "@/lib/github-expansion/api";
 import type { CiJob } from "@/lib/github-expansion/ci";
-import { errorLines, parseLog, searchLog, snippet } from "@/lib/github-ci-ui/logs";
+import { errorLines, parseLog, searchLog, snippet, type LogLine } from "@/lib/github-ci-ui/logs";
 import type { GithubTarget } from "@/lib/github-ui/target";
 import { cn } from "@/lib/utils";
 import { ChevronDown, ChevronUp, Copy, Download, FileArchive, Loader2, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ErrorNote, ExtLink, formatBytes, Muted, saveBytes, StatusIcon, textBase64, type RunX } from "./ci-shared";
+import { ErrorNote, ExtLink, formatBytes, Muted, saveBytes, saveGithubFile, StatusIcon, textBase64, type RunX } from "./ci-shared";
 import type { LogCache } from "./github-ci-extensions";
 
 const WINDOW = 1000;
+const BLOCK_LINES = 50;
+const LINE_REM = 1.15;
 
 export function JobPicker({ jobs, job, onJob, id }: { jobs: CiJob[] | null; job: CiJob | null; onJob: (id: number) => void; id: string }) {
   const { t } = useTranslation();
@@ -38,8 +41,8 @@ export function CiLogs({ target, run, jobs, job, onJob, cache }: { target: Githu
   async function saveRunZip() {
     setZipBusy(true);
     try {
-      const d = await downloadGithubFile(target.account, target.fullName, "run_logs", run.id);
-      if (await saveBytes(d.file_name || `run-${run.id}-logs.zip`, d.base64, d.content_type)) toast.success(t("ghci.saved", { size: formatBytes(d.size) }));
+      const size = await saveGithubFile(target, "run_logs", run.id, `run-${run.id}-logs.zip`);
+      if (size !== null) toast.success(t("ghci.saved", { size: formatBytes(size) }));
     } catch (e) {
       toastError(String(e));
     } finally {
@@ -80,6 +83,20 @@ function LogError({ error }: { error: unknown }) {
   return <ErrorNote error={error} />;
 }
 
+const LogRow = memo(function LogRow({ line, index, stamps, hit, focused, selected, onPick, t }: {
+  line: LogLine; index: number; stamps: boolean; hit: boolean; focused: boolean; selected: boolean; onPick: (index: number, extend: boolean) => void; t: TFunction;
+}) {
+  return (
+    <div data-line={index}
+      className={cn("flex whitespace-pre", line.error === "marker" && "bg-git-removed/10 text-git-removed", line.error === "heuristic" && "text-git-removed/90", hit && "bg-primary/10", selected && "bg-primary/20", focused && "outline outline-1 outline-primary", line.group === "start" && "font-semibold")}>
+      <button type="button" className="w-12 shrink-0 select-none pr-2 text-right text-muted-foreground hover:text-foreground" aria-label={t("ghci.logs.selectLine", { n: line.n })}
+        onClick={(e) => onPick(index, e.shiftKey)}>{line.n}</button>
+      {stamps && line.stamp && <span className="pr-2 text-muted-foreground">{line.stamp}</span>}
+      <span className="pr-2">{line.text}</span>
+    </div>
+  );
+});
+
 function LogViewer({ text, job, fetchedAt }: { text: string; job: CiJob; fetchedAt: number }) {
   const { t } = useTranslation();
   const lines = useMemo(() => parseLog(text), [text]);
@@ -93,6 +110,32 @@ function LogViewer({ text, job, fetchedAt }: { text: string; job: CiJob; fetched
   const hitSet = useMemo(() => new Set(hits), [hits]);
   const box = useRef<HTMLDivElement>(null);
 
+  const [reached, setReached] = useState<ReadonlySet<number>>(new Set());
+  const reveal = useCallback(() => {
+    const root = box.current;
+    if (!root) return;
+    const view = root.getBoundingClientRect();
+    const near = [...root.querySelectorAll<HTMLElement>("[data-pending-block]")].filter((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.bottom > view.top - view.height && rect.top < view.bottom + view.height;
+    });
+    if (near.length) setReached((prev) => new Set([...prev, ...near.map((el) => Number(el.dataset.pendingBlock))]));
+  }, []);
+  useLayoutEffect(reveal, [start, reveal]);
+  useEffect(() => {
+    const revealForSelection = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest("input, textarea")) return;
+      const pending = [...(box.current?.querySelectorAll<HTMLElement>("[data-pending-block]") ?? [])];
+      if (pending.length) flushSync(() => setReached((prev) => new Set([...prev, ...pending.map((el) => Number(el.dataset.pendingBlock))])));
+    };
+    document.addEventListener("selectstart", revealForSelection);
+    return () => document.removeEventListener("selectstart", revealForSelection);
+  }, []);
+  const pick = useCallback((i: number, extend: boolean) => {
+    setFocus(i);
+    setSel((prev) => (extend && prev ? [prev[0], i] : [i, i]));
+  }, []);
+
   function jump(i: number) {
     setFocus(i);
     if (i < start || i >= start + WINDOW) setStart(Math.max(0, i - 200));
@@ -100,7 +143,8 @@ function LogViewer({ text, job, fetchedAt }: { text: string; job: CiJob; fetched
   useEffect(() => {
     if (focus === null) return;
     box.current?.querySelector(`[data-line="${focus}"]`)?.scrollIntoView({ block: "center" });
-  }, [focus, start]);
+    reveal();
+  }, [focus, start, reveal]);
 
   function step(list: number[], dir: 1 | -1) {
     if (!list.length) return;
@@ -118,6 +162,8 @@ function LogViewer({ text, job, fetchedAt }: { text: string; job: CiJob; fetched
 
   const end = Math.min(lines.length, start + WINDOW);
   const selLo = sel ? Math.min(...sel) : -1, selHi = sel ? Math.max(...sel) : -2;
+  const widest = useMemo(() => lines.slice(start, end).reduce((a, b) => (b.text.length > a.text.length ? b : a), lines[start]), [lines, start, end]);
+  const blocks = Array.from({ length: Math.ceil(end / BLOCK_LINES) - Math.floor(start / BLOCK_LINES) }, (_, k) => Math.floor(start / BLOCK_LINES) + k);
 
   return (
     <div className="space-y-1.5">
@@ -150,16 +196,24 @@ function LogViewer({ text, job, fetchedAt }: { text: string; job: CiJob; fetched
         <Button size="sm" variant="ghost" className="h-6 text-[0.6875rem]" disabled={start === 0} onClick={() => setStart(Math.max(0, start - WINDOW))}>{t("ghci.logs.earlier")}</Button>
         <Button size="sm" variant="ghost" className="h-6 text-[0.6875rem]" disabled={end >= lines.length} onClick={() => setStart(start + WINDOW)}>{t("ghci.logs.later")}</Button>
       </div>
-      <div ref={box} className="max-h-[28rem] overflow-auto rounded-md border border-border/60 bg-muted/30 py-1 font-mono text-[0.6875rem] leading-[1.15rem]" role="log" aria-label={t("ghci.logs.title", { job: job.name })}>
-        {lines.slice(start, end).map((l, k) => {
-          const i = start + k;
+      <div ref={box} onScroll={reveal} className="max-h-[28rem] overflow-auto rounded-md border border-border/60 bg-muted/30 py-1 font-mono text-[0.6875rem] leading-[1.15rem]" role="log" aria-live="off" aria-label={t("ghci.logs.title", { job: job.name })}>
+        {widest && (
+          <div aria-hidden className={cn("invisible flex h-0 whitespace-pre", widest.group === "start" && "font-semibold")}>
+            <span className="w-12 shrink-0" />
+            {stamps && widest.stamp && <span className="pr-2">{widest.stamp}</span>}
+            <span className="pr-2">{widest.text}</span>
+          </div>
+        )}
+        {blocks.map((block) => {
+          const from = Math.max(start, block * BLOCK_LINES), to = Math.min(end, (block + 1) * BLOCK_LINES);
+          const pending = reached.has(block) ? undefined : block;
+          const mounted = pending === undefined || block === blocks[blocks.length - 1] || (focus !== null && focus >= from && focus < to);
           return (
-            <div key={i} data-line={i}
-              className={cn("flex whitespace-pre", l.error === "marker" && "bg-git-removed/10 text-git-removed", l.error === "heuristic" && "text-git-removed/90", hitSet.has(i) && "bg-primary/10", i >= selLo && i <= selHi && "bg-primary/20", i === focus && "outline outline-1 outline-primary", l.group === "start" && "font-semibold")}>
-              <button type="button" className="w-12 shrink-0 select-none pr-2 text-right text-muted-foreground hover:text-foreground" aria-label={t("ghci.logs.selectLine", { n: l.n })}
-                onClick={(e) => { setFocus(i); setSel(e.shiftKey && sel ? [sel[0], i] : [i, i]); }}>{l.n}</button>
-              {stamps && l.stamp && <span className="pr-2 text-muted-foreground">{l.stamp}</span>}
-              <span className="pr-2">{l.text}</span>
+            <div key={block} data-pending-block={pending} style={mounted ? undefined : { height: `${(to - from) * LINE_REM}rem` }}>
+              {mounted && lines.slice(from, to).map((line, k) => {
+                const i = from + k;
+                return <LogRow key={i} line={line} index={i} stamps={stamps} hit={hitSet.has(i)} focused={i === focus} selected={i >= selLo && i <= selHi} onPick={pick} t={t} />;
+              })}
             </div>
           );
         })}

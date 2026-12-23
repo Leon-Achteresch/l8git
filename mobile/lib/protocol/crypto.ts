@@ -94,8 +94,8 @@ export interface EphemeralKeyPair {
 }
 
 export function generateEphemeralKeyPair(): EphemeralKeyPair {
-  const pair = x25519.keygen();
-  return { secretKey: pair.secretKey, publicKey: pair.publicKey };
+  const secretKey = x25519.utils.randomSecretKey();
+  return { secretKey, publicKey: x25519.scalarMult(secretKey, x25519.GuBytes) };
 }
 
 export function randomHelloNonce(): Uint8Array {

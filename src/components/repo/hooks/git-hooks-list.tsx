@@ -8,7 +8,7 @@ import {
 import { useRepoStore } from "@/lib/repo-store";
 import { RefreshCw, Webhook } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { GitHooksCard } from "./git-hooks-card";
 import { SpinIcon } from "@/components/motion/kit";
@@ -67,7 +67,7 @@ const HOOK_CATEGORY_DEFS: {
   },
 ];
 
-export function GitHooksList({
+export const GitHooksList = memo(function GitHooksList({
   path,
   selectedHookName,
   onSelectHook,
@@ -164,4 +164,4 @@ export function GitHooksList({
       </ScrollArea>
     </div>
   );
-}
+});

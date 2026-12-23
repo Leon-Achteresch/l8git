@@ -244,7 +244,7 @@ fn rerere_fixture_files(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 #[test]
 fn rerere_status_does_not_initialize_workbench_or_git_metadata() {
     let fixture = Fixture::new();
-    let git_dir = common_dir(&fixture.root).unwrap();
+    let git_dir = repo_common_dir(&fixture.root).unwrap();
     fs::remove_dir_all(git_dir.join("l8git-expansion")).unwrap();
     assert!(!git_dir.join("rr-cache").exists());
     for enabled in [None, Some(true), Some(false)] {
@@ -406,6 +406,26 @@ fn sparse_checkout_changes_only_clean_pinned_worktree() {
     assert!(fixture.root.join("docs/guide.txt").exists());
     fixture.write("f.txt", "local change\n");
     assert!(sparse_change(&fixture.root, Some(vec!["src".into()]), &head, true).is_err());
+}
+
+#[test]
+fn sparse_checkout_checks_every_selected_directory_at_head() {
+    let fixture = Fixture::new();
+    for file in ["src/deep/code.txt", "docs/guide.txt", "gr\u{fc}n/a b/leaf.txt", "[x]/y.txt"] {
+        fixture.write(file, "content\n");
+    }
+    let head = fixture.commit("directories");
+    let set = |directories: &[&str]| {
+        sparse_change(&fixture.root, Some(directories.iter().map(|name| name.to_string()).collect()), &head, true)
+    };
+    for unknown in ["missing", "src/deep/code.txt", "src/dee", "[xy]"] {
+        assert!(set(&["docs", unknown]).unwrap_err().ends_with(&format!("Not a directory at HEAD: {unknown}")));
+        assert!(fixture.root.join("src/deep/code.txt").exists());
+    }
+    set(&["src/deep", "gr\u{fc}n/a b"]).unwrap();
+    assert!(fixture.root.join("src/deep/code.txt").exists());
+    assert!(fixture.root.join("gr\u{fc}n/a b/leaf.txt").exists());
+    assert!(!fixture.root.join("docs/guide.txt").exists());
 }
 
 fn branches(fixture: &Fixture, conflict: bool) -> (String, String, String) {
@@ -994,4 +1014,161 @@ async fn evidence_run_rejects_stale_content_or_missing_confirmation_before_execu
         "dirty B\n"
     );
     worktree.close().unwrap();
+}
+
+#[test]
+fn ignore_revisions_resolve_in_one_batch_and_keep_single_lookup_errors() {
+    let fixture = Fixture::new();
+    let first = pinned(&fixture.root, "HEAD").unwrap();
+    fixture.write("f.txt", "one\n two\nthree\n");
+    let second = fixture.commit("format line");
+    git(&fixture.root, &["tag", "-a", "-m", "annotated", "v1", &first]).unwrap();
+    let revisions = ["v1", &second[..12], "HEAD~1"];
+    let expected = vec![first.clone(), second.clone(), first];
+    assert_eq!(pinned_batch(&fixture.root, &revisions), Some(expected.clone()));
+    assert_eq!(pinned_all(&fixture.root, &revisions).unwrap(), expected);
+    for bad in ["missing-ref", "--all", "HEAD:f.txt", "a b"] {
+        assert_eq!(pinned_batch(&fixture.root, &["HEAD", bad]), None);
+        assert_eq!(
+            pinned_all(&fixture.root, &["HEAD", bad]).unwrap_err(),
+            pinned(&fixture.root, bad).unwrap_err()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_inspection_never_runs_configured_filters() {
+    let fixture = Fixture::new();
+    fixture.write(".gitattributes", "f.txt filter=external merge=external\n");
+    let base = fixture.commit("filtered file");
+    fixture.write("f.txt", "one\nchanged\nthree\n");
+    let head = fixture.commit("change filtered file");
+    let marker = fixture.root.join("must-not-exist");
+    let command = format!("touch '{}'; cat", marker.display());
+    for key in ["filter.external.clean", "filter.external.smudge", "merge.external.driver"] {
+        run_git(&fixture.root, &["config", key, &command]).unwrap();
+    }
+    fixture.write("f.txt", "one\nchanged again\nthree\n");
+    let heads = [base.clone(), head.clone(), "main".to_string()];
+    let radar = overlap(&fixture.root, &base, &heads).unwrap();
+    assert_eq!(radar["branches"][0]["files"], json!([]));
+    assert_eq!(radar["branches"][1]["revision"], head);
+    assert_eq!(radar["branches"][2]["revision"], "main");
+    assert_eq!(radar["branches"][2]["files"], json!(["f.txt"]));
+    let worktrees = worktree_overlap(&fixture.root, &base).unwrap();
+    assert_eq!(worktrees["worktrees"][0]["pendingFiles"], json!(["f.txt"]));
+    let status = housekeeping(&fixture.root).unwrap();
+    assert_eq!(status["worktrees"][0]["head"], head);
+    historical_bytes(&fixture.root, &head, "f.txt").unwrap().unwrap();
+    capture(&fixture.root, "filtered".into(), &head).unwrap();
+    assert!(!marker.exists());
+    let missing = [base.clone(), "missing-b".into(), "missing-a".into()];
+    assert_eq!(
+        overlap(&fixture.root, &base, &missing).unwrap_err(),
+        pinned(&fixture.root, "missing-b").unwrap_err()
+    );
+}
+
+#[test]
+fn snapshot_list_reads_summaries_without_contents() {
+    let fixture = Fixture::new();
+    let head = pinned(&fixture.root, "HEAD").unwrap();
+    fixture.write("new.bin", &"x".repeat(100_000));
+    let label = r#"work,"contents":{},"files":[]"#;
+    let captured = capture(&fixture.root, label.into(), &head).unwrap();
+    let listed = list_snapshots(&fixture.root).unwrap();
+    assert_eq!(listed["snapshots"], json!([captured]));
+    let path = record_path(&fixture.root, "snapshots", captured["id"].as_str().unwrap()).unwrap();
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    fs::write(&path, record.to_string()).unwrap();
+    assert_eq!(list_snapshots(&fixture.root).unwrap(), listed);
+    record.as_object_mut().unwrap().remove("contents");
+    fs::write(&path, record.to_string()).unwrap();
+    assert!(list_snapshots(&fixture.root).unwrap_err().contains("contents"));
+}
+
+#[test]
+fn rehearsals_without_files_match_a_full_checkout() {
+    let fixture = Fixture::new();
+    fixture.write(".gitattributes", "*.log merge=union\n");
+    fixture.write("deep/dir/.gitattributes", "*.txt merge=union\nours.md merge=binary\n");
+    for file in ["deep/dir/list.txt", "deep/dir/ours.md", "deep/plain.txt", "deep/run.log", "top.txt"] {
+        fixture.write(file, "1\n2\n3\n4\n5\n");
+    }
+    let base = fixture.commit("base");
+    let side = |name: &str, edits: &[(&str, &str)]| {
+        git(&fixture.root, &["checkout", "-q", "-B", name, &base]).unwrap();
+        for (file, text) in edits {
+            fixture.write(file, text);
+        }
+        fixture.commit(name)
+    };
+    let end = |line: &str| format!("1\n2\n3\n4\n{line}\n");
+    let left = side("left", &[("deep/dir/list.txt", &end("left")), ("deep/run.log", &end("left")), ("deep/new/a.txt", "a\n")]);
+    let right = side("right", &[("deep/dir/list.txt", &end("right")), ("deep/run.log", &end("right")), ("top.txt", "0\n1\n2\n3\n4\n5\n")]);
+    let plain = side("plain", &[("deep/plain.txt", &end("plain")), ("deep/dir/ours.md", &end("plain"))]);
+    let clash = side("clash", &[("deep/plain.txt", &end("clash")), ("deep/dir/ours.md", "0\n1\n2\n3\n4\n5\n")]);
+    git(&fixture.root, &["checkout", "-q", "-B", "moved", &base]).unwrap();
+    git(&fixture.root, &["mv", "deep/plain.txt", "moved.txt"]).unwrap();
+    let moved = fixture.commit("moved");
+    git(&fixture.root, &["checkout", "-q", "main"]).unwrap();
+
+    let command = CommandSpec { program: "git".into(), args: vec!["--version".into()], timeout_seconds: 30 };
+    let step = |kind: &str, commit: &String| PlanStep { kind: kind.into(), commit: commit.clone() };
+    for (steps, succeeds) in [
+        (vec![step("merge", &left), step("merge", &right), step("revert", &left)], true),
+        (vec![step("cherry_pick", &left), step("cherry_pick", &right), step("merge", &plain)], true),
+        (vec![step("merge", &moved), step("cherry_pick", &plain)], true),
+        (vec![step("merge", &plain), step("merge", &clash)], false),
+        (vec![step("merge", &left), step("merge", &left)], true),
+    ] {
+        let mut results = [None, Some(&command)].map(|command| {
+            let mut result = rehearse(&fixture.root, &base, &steps, command).unwrap();
+            let head = result["resultHead"].as_str().unwrap().to_string();
+            result["resultHead"] = json!(git(&fixture.root, &["rev-parse", &format!("{head}^{{tree}}")]).unwrap());
+            result["run"] = Value::Null;
+            for step in result["steps"].as_array_mut().unwrap() {
+                let output = step["output"].as_str().unwrap().replace(&head, "");
+                step["output"] = json!(output);
+            }
+            result
+        });
+        assert_eq!(results[0]["conflicts"].as_array().unwrap().is_empty(), succeeds, "{}", results[0]);
+        let [sparse, full] = &mut results;
+        assert_eq!(sparse, full);
+    }
+}
+
+#[test]
+fn housekeeping_preserves_bare_main_repo_head() {
+    let fixture = Fixture::new();
+    let head = pinned(&fixture.root, "HEAD").unwrap();
+    let scratch = std::env::temp_dir().join(format!("l8git-bare-housekeeping-{}", unique_id()));
+    fs::create_dir(&scratch).unwrap();
+    let bare = scratch.join("repo.git");
+    let wt = scratch.join("wt");
+    run_git(
+        &scratch,
+        &[
+            "clone",
+            "--bare",
+            fixture.root.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    run_git(
+        &bare,
+        &["worktree", "add", wt.to_str().unwrap(), "main"],
+    )
+    .unwrap();
+    let details = housekeeping(&wt).unwrap();
+    let worktrees = details["worktrees"].as_array().unwrap();
+    let main_entry = worktrees
+        .iter()
+        .find(|item| item["isMain"] == json!(true))
+        .unwrap();
+    assert_eq!(main_entry["head"], json!(head));
+    let _ = fs::remove_dir_all(&scratch);
 }

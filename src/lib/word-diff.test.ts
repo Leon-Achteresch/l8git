@@ -80,6 +80,13 @@ describe("diffWords", () => {
     expect(diffWords("x", ",".repeat(1_000_000))).toBeNull();
   });
 
+  it("enforces the token budget when exactly 400 ASCII tokens are shared", () => {
+    const shared = Array.from({ length: 200 }, (_, i) => `t${i}`).join(" ") + " "; // 400 ASCII tokens
+    const extraOld = Array.from({ length: 100 }, (_, i) => `a${i}`).join(" ");
+    const extraNew = Array.from({ length: 100 }, (_, i) => `b${i}`).join(" ");
+    expect(diffWords(shared + extraOld, shared + extraNew)).toBeNull();
+  });
+
   it("detects whitespace-only changes", () => {
     const result = diffWords("a = 1", "a  =  1")!;
     expect(joined(result.del)).toBe("a = 1");

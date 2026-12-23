@@ -11,7 +11,6 @@ import type { Highlighter } from "shiki";
 
 import {
   AGENT_CODE_DARK_THEME,
-  AGENT_CODE_LANGS,
   AGENT_CODE_LIGHT_THEME,
   type AgentCodeLanguage,
   type AgentCodeTokenLines,
@@ -31,10 +30,12 @@ let highlighter: Promise<Highlighter> | null = null;
 
 function getHighlighter(): Promise<Highlighter> {
   if (!highlighter) {
+    // Load TextMate grammars strictly on first use instead of preloading all
+    // bundled languages into worker RAM on the very first code block.
     highlighter = import("shiki").then(({ createHighlighter }) =>
       createHighlighter({
         themes: [AGENT_CODE_LIGHT_THEME, AGENT_CODE_DARK_THEME],
-        langs: [...AGENT_CODE_LANGS],
+        langs: [],
       }),
     );
   }

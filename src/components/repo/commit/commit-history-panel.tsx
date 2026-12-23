@@ -24,7 +24,7 @@ import { toastError } from '@/lib/error-toast';
 import { normalizeGitOid } from '@/lib/graph';
 import type { Branch, Commit } from '@/lib/repo-store';
 import { useRepoStore } from '@/lib/repo-store';
-import { readRepoViewState, saveRepoViewState } from '@/lib/repo-view-state';
+import { hasRepoViewState, readRepoViewState, saveRepoViewState } from '@/lib/repo-view-state';
 import { useHistoryHotkeys } from '@/lib/use-history-hotkeys';
 import { useUiStore } from '@/lib/ui-store';
 import { writeLocalStorageDebounced } from '@/lib/utils';
@@ -37,6 +37,7 @@ import { BisectStatusBanner } from '../bisect/bisect-status-banner';
 import { AmStatusBanner } from './am-status-banner';
 import { CherryPickStatusBanner } from './cherry-pick-status-banner';
 import { loadablePanel } from '@/components/ui/loadable-panel';
+import { MountLater } from '@/components/ui/mount-later';
 import { PanelLoading } from '@/components/ui/panel-loading';
 import { CommitList } from './commit-list';
 import { MergeStatusBanner } from '../merge/merge-status-banner';
@@ -72,6 +73,7 @@ export function CommitHistoryPanel({
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
   const selectedBranchNames =
     useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_SET;
+  const [listSteps] = useState(() => (hasRepoViewState(path) ? 1 : 0));
   const [savedSelection] = useState(() => readRepoViewState(path).historySelection);
   const [selectedHash, setSelectedHash] = useState<string | null>(savedSelection?.selectedHash ?? null);
   const [selectedHashes, setSelectedHashes] =
@@ -86,7 +88,7 @@ export function CommitHistoryPanel({
   const sidebarTab = useUiStore(s => s.sidebarTab);
   const activePath = useRepoStore(s => s.activePath);
 
-  const bisect = useRepoStore(s => s.bisect[path]);
+  const bisectActive = useRepoStore(s => !!s.bisect[path]?.active);
   const bisectStart = useRepoStore(s => s.bisectStart);
   const reloadBisect = useRepoStore(s => s.reloadBisect);
   const bisectPending = useUiStore(s => s.bisectPending[path]);
@@ -100,11 +102,11 @@ export function CommitHistoryPanel({
   // Auto-start bisect when both pending bad + good are set
   useEffect(() => {
     if (!bisectPending?.bad || !bisectPending?.good) return;
-    if (bisect?.active) return;
+    if (bisectActive) return;
     const { bad, good } = bisectPending;
     clearBisectPending(path);
     void bisectStart(path, bad, good);
-  }, [bisectPending?.bad, bisectPending?.good, bisect?.active, path, bisectStart, clearBisectPending]);
+  }, [bisectPending?.bad, bisectPending?.good, bisectActive, path, bisectStart, clearBisectPending]);
   const requestCommitHistoryFocus = useUiStore(
     s => s.requestCommitHistoryFocus,
   );
@@ -444,10 +446,11 @@ export function CommitHistoryPanel({
       <RebaseStatusBanner path={path} />
       <StackGraphLegend path={path} />
       {/* Keep the list and its scroll viewport mounted as details come and go. */}
+      <div className="relative min-h-0 flex-1">
       <ResizablePanelGroup
         orientation={stackInspect ? 'vertical' : 'horizontal'}
         id={stackInspect ? 'history-split-v' : 'history-split'}
-        className='min-h-0 flex-1'
+        className='absolute inset-0'
         defaultLayout={stackInspect ? undefined : defaultLayout}
         onLayoutChanged={layout => {
           if (stackInspect || !('inspect' in layout)) return;
@@ -461,7 +464,7 @@ export function CommitHistoryPanel({
           maxSize={selectedHash ? '78%' : '100%'}
           className='min-h-0 flex flex-col'
         >
-          {list}
+          <MountLater steps={listSteps}>{list}</MountLater>
         </ResizablePanel>
         {selectedHash && (
           <>
@@ -485,6 +488,7 @@ export function CommitHistoryPanel({
           </>
         )}
       </ResizablePanelGroup>
+      </div>
       {rebaseBase ? (
         <RebaseInteractiveEditor
           open

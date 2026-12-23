@@ -1,4 +1,5 @@
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// Filter before pagination so a branch never depends on the loaded all-refs window.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -59,7 +60,7 @@ fn parse_follow_log(raw: &str) -> Result<Vec<HistoryEntry>, String> {
 
 /// `--follow` cannot skip, so each page re-reads all earlier rows. Windows are cached per repo path
 /// and log arguments, valid while refs, Git configuration and history boundaries are unchanged.
-struct FollowWindow { state: String, max_count: usize, entries: Vec<HistoryEntry> }
+struct FollowWindow { state: HistoryState, max_count: usize, entries: Vec<HistoryEntry>, used: std::time::Instant }
 
 // shortcut: pages beyond the bounded window use uncached reads; use a streaming cursor if deeper paging is common.
 const FOLLOW_CACHE_SLOTS: usize = 8;
@@ -71,15 +72,31 @@ fn follow_cache() -> &'static std::sync::Mutex<Vec<(String, FollowWindow)>> {
     CACHE.get_or_init(Default::default)
 }
 
-fn follow_state(repo: &PathBuf) -> Option<String> {
-    let refs = run_git(repo, &["show-ref", "--head"]).ok()?;
-    let config = run_git(repo, &["config", "--null", "--list"]).ok()?;
-    let mut state = format!("{refs}\0{config}");
-    let paths = run_git(repo, &["rev-parse", "--git-path", "shallow", "--git-path", "info/grafts"]).ok()?;
-    let mut paths = paths.lines();
-    for name in ["shallow", "info/grafts"] {
-        let path = PathBuf::from(paths.next()?);
-        let path = if path.is_absolute() { path } else { repo.join(path) };
+pub(super) fn release_history_cache(repo: &str) {
+    release_log_windows(repo);
+    if let Ok(mut cache) = follow_cache().lock() {
+        cache.retain(|(key, _)| key.split('\0').next() != Some(repo));
+    }
+}
+
+pub(crate) fn sweep_history_cache() -> bool {
+    let log_windows = sweep_log_windows();
+    let mut cache = follow_cache().lock().unwrap_or_else(|error| error.into_inner());
+    cache.retain(|(_, window)| window.used.elapsed() < crate::cache_sweep::UNUSED_FOR);
+    log_windows || !cache.is_empty()
+}
+
+pub(super) type HistoryState = [u8; 32];
+
+pub(super) fn history_state(repo: &PathBuf) -> Option<HistoryState> {
+    let (refs, config) = std::thread::scope(|scope| {
+        let config = scope.spawn(|| run_git(repo, &["config", "--null", "--list"]));
+        (run_git(repo, &["show-ref", "--head"]), config.join())
+    });
+    let mut state = format!("{}\0{}", refs.ok()?, config.ok()?.ok()?);
+    let common = repo_common_dir(repo).ok()?;
+    let grafts = std::env::var_os("GIT_GRAFT_FILE").map_or_else(|| common.join("info/grafts"), |path| repo.join(path));
+    for (name, path) in [("shallow", common.join("shallow")), ("info/grafts", grafts), ("mailmap", repo.join(".mailmap"))] {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) => Some((metadata.len(), metadata.modified().ok()?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -87,7 +104,21 @@ fn follow_state(repo: &PathBuf) -> Option<String> {
         };
         state.push_str(&format!("\0{name}:{metadata:?}"));
     }
-    paths.next().is_none().then_some(state)
+    let mut checkouts = vec![common.clone()];
+    match std::fs::read_dir(common.join("worktrees")) {
+        Ok(entries) => checkouts.extend(entries.map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>().ok()?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    checkouts.sort();
+    for path in checkouts.iter().flat_map(|checkout| [checkout.join("HEAD"), checkout.join("reftable/tables.list")]) {
+        match std::fs::read_to_string(&path) {
+            Ok(head) => state.push_str(&format!("\0{}:{head}", path.display())),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {}
+            Err(_) => return None,
+        }
+    }
+    Some(Sha256::digest(state).into())
 }
 
 #[cfg(test)]
@@ -101,10 +132,11 @@ fn is_date_only(value: &str) -> bool {
 fn follow_page(repo: &PathBuf, args: &[String], cacheable: bool, skip: usize, limit: usize) -> Result<Vec<HistoryEntry>, String> {
     let need = skip.saturating_add(limit);
     let key = format!("{}\0{}", repo.display(), args.join("\0"));
-    let state = if cacheable && need <= FOLLOW_CACHE_MAX_WINDOW { follow_state(repo) } else { None };
+    let state = if cacheable && need <= FOLLOW_CACHE_MAX_WINDOW { history_state(repo) } else { None };
     let mut window = need;
-    if let (Some(state), Ok(cache)) = (&state, follow_cache().lock()) {
-        if let Some((_, cached)) = cache.iter().find(|(k, w)| *k == key && w.state == *state) {
+    if let (Some(state), Ok(mut cache)) = (&state, follow_cache().lock()) {
+        if let Some((_, cached)) = cache.iter_mut().find(|(k, w)| *k == key && w.state == *state) {
+            cached.used = std::time::Instant::now();
             if cached.max_count >= need || cached.entries.len() < cached.max_count {
                 return Ok(cached.entries.iter().skip(skip).take(limit).cloned().collect());
             }
@@ -119,11 +151,13 @@ fn follow_page(repo: &PathBuf, args: &[String], cacheable: bool, skip: usize, li
     let entries = parse_follow_log(&raw)?;
     let page = entries.iter().skip(skip).take(limit).cloned().collect();
     // A ref/config change during log must not publish rows under the pre-read state.
-    let state = state.filter(|state| follow_state(repo).as_ref() == Some(state));
+    let state = state.filter(|state| history_state(repo).as_ref() == Some(state));
     if let (Some(state), true, Ok(mut cache)) = (state, raw.len() <= FOLLOW_CACHE_MAX_BYTES, follow_cache().lock()) {
         cache.retain(|(k, _)| *k != key);
         if cache.len() >= FOLLOW_CACHE_SLOTS { cache.remove(0); }
-        cache.push((key, FollowWindow { state, max_count: window, entries }));
+        cache.push((key, FollowWindow { state, max_count: window, entries, used: std::time::Instant::now() }));
+        drop(cache);
+        crate::cache_sweep::schedule();
     }
     Ok(page)
 }
@@ -137,7 +171,6 @@ pub async fn repo_history_page(path: String, filter: HistoryFilter, skip: usize,
         let mut args = vec!["log".to_string(), "-z".into(), "--date-order".into()];
         // `--skip` drops commits before `--follow` sees them, losing renames and file commits:
         // `follow_page` fetches through the page and skips in Rust instead.
-        if !follow { args.extend([format!("--max-count={limit}"), format!("--skip={skip}")]); }
         args.push(COMMIT_TEXT_ENCODING.into());
         args.extend(["--no-show-signature".into(), "--no-notes".into(), COMMIT_PRETTY_FORMAT.into()]);
         for (flag, value) in [("--author", &filter.author), ("--since", &filter.since), ("--until", &filter.until), ("--grep", &filter.query)] {
@@ -161,15 +194,27 @@ pub async fn repo_history_page(path: String, filter: HistoryFilter, skip: usize,
         if follow { args.extend(["--follow".into(), "--name-status".into()]); }
         args.push("--".into());
         if !filter.file.is_empty() { args.push(filter.file.clone()); }
+        let tag_repo = repo.clone();
+        let tags = std::thread::spawn(move || tags_by_target(&tag_repo));
+        // Relative dates ("2 weeks ago") move with the clock, so only absolute day bounds are cached.
+        let cacheable = [&filter.since, &filter.until].iter().all(|v| v.trim().is_empty() || is_date_only(v.trim()));
         let mut entries: Vec<HistoryEntry> = if follow {
-            // Relative dates ("2 weeks ago") move with the clock, so only absolute day bounds are cached.
-            let cacheable = [&filter.since, &filter.until].iter().all(|v| v.trim().is_empty() || is_date_only(v.trim()));
             follow_page(&repo, &args, cacheable, skip, limit)?
         } else {
-            let raw = run_git(&repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
-            parse_commit_log(&raw)?.into_iter().map(|commit| HistoryEntry { commit, path: None, previous_path: None }).collect()
+            let read = |skip: usize, count: usize| {
+                let mut full = args.clone();
+                full.splice(1..1, [format!("--max-count={count}"), format!("--skip={skip}")]);
+                run_git(&repo, &full.iter().map(String::as_str).collect::<Vec<_>>())
+            };
+            let commits = if cacheable && skip > 0 {
+                let selective = [&filter.author, &filter.query, &filter.file].iter().any(|v| !v.trim().is_empty());
+                log_page(&repo, &args.join("\0"), skip, limit, if selective { skip.min(READ_AHEAD) } else { READ_AHEAD }, read)?
+            } else {
+                parse_commit_log(&read(skip, limit)?)?
+            };
+            commits.into_iter().map(|commit| HistoryEntry { commit, path: None, previous_path: None }).collect()
         };
-        let tags = tags_by_target(&repo);
+        let tags = tags.join().map_err(|_| "tag thread panicked")?;
         for entry in &mut entries { apply_tags(std::slice::from_mut(&mut entry.commit), &tags); }
         Ok(entries)
     }).await
@@ -263,6 +308,8 @@ mod tests {
         assert_eq!(tagged[0].commit.tags, ["v1"]);
         assert_eq!(subjects(repo_history_page(path.clone(), file.clone(), 2, 2).await.unwrap()), ["new2", "new1"]);
         assert_eq!(fetches().len(), 5);
+        release_history_cache("another repo");
+        assert!(follow_cache().lock().unwrap().iter().any(|(key, _)| key.starts_with(&path)));
 
         // Another filter or branch is isolated: refs resolve to hashes inside the cache key.
         let grep = HistoryFilter { query: "new1".into(), ..file.clone() };
@@ -299,6 +346,24 @@ mod tests {
         assert!(deep.is_empty());
         assert_eq!(fetches().last(), Some(&(FOLLOW_CACHE_MAX_WINDOW + 2)));
         assert!(follow_cache().lock().unwrap().len() <= FOLLOW_CACHE_SLOTS);
+        release_history_cache(&path);
+        assert!(!follow_cache().lock().unwrap().iter().any(|(key, _)| key.split('\0').next() == Some(path.as_str())));
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[tokio::test]
+    async fn file_history_sees_commits_on_another_checkouts_detached_head() {
+        let sandbox = git_dirs::tests::Sandbox::new();
+        let (repo, linked) = (sandbox.main(), sandbox.0.join("linked"));
+        assert!(sandbox.init(&[]));
+        sandbox.commit(&repo, "base");
+        sandbox.git(&repo, &["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
+        let filter = HistoryFilter { file: "file".into(), ..Default::default() };
+        let history = || repo_history_page(repo.to_string_lossy().into(), filter.clone(), 0, 10);
+        assert_eq!(history().await.unwrap().len(), 1);
+        for (count, dir) in [(2, &linked), (3, &repo), (4, &linked)] {
+            sandbox.commit(dir, &count.to_string());
+            assert_eq!(history().await.unwrap().len(), count);
+        }
     }
 }

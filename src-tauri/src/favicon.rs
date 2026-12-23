@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 fn encode_image_data_url(bytes: &[u8], mime: &str) -> String {
@@ -188,7 +189,10 @@ const MAX_CUSTOM_ICON_BYTES: usize = 512_000;
 pub async fn read_image_data_url(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let p = PathBuf::from(&path);
-        let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&p)
+            .and_then(|file| file.take(MAX_CUSTOM_ICON_BYTES as u64 + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
         if bytes.is_empty() {
             return Err("empty file".into());
         }

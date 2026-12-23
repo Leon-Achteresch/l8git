@@ -185,10 +185,13 @@ export function AgentApprovalCard({
       }
       setStatus('submitting');
       setError(null);
+      const resolve = () => {
+        setStatus(outcome);
+        onResolved?.(outcome);
+      };
       try {
         await task();
-        setStatus(outcome === 'rejected' ? 'rejected' : outcome === 'answered' ? 'answered' : 'approved');
-        onResolved?.(outcome);
+        resolve();
       } catch (cause) {
         setStatus('pending');
         setError(errorText(cause));

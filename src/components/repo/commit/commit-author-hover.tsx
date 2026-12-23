@@ -4,7 +4,7 @@ import { useGravatarUrl } from "@/lib/gravatar";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import { m, type Variants } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CommitAvatar } from "./commit-avatar";
 import { parseGitDate, type CoAuthor } from "@/lib/commit-trailers";
@@ -14,12 +14,17 @@ export { parseCoAuthors, type CoAuthor } from "@/lib/commit-trailers";
 type Stats = { files: number; additions: number; deletions: number; committer: string | null; committedAt: string | null };
 type InspectPayload = { header: string; files: { additions: number; deletions: number }[] };
 
+const MAX_STATS_CACHE = 200;
 const statsCache = new Map<string, Promise<Stats>>();
 
 function loadStats(path: string, hash: string): Promise<Stats> {
   const key = `${path}\0${hash}`;
   let p = statsCache.get(key);
   if (!p) {
+    if (statsCache.size >= MAX_STATS_CACHE) {
+      const oldest = statsCache.keys().next().value;
+      if (oldest !== undefined) statsCache.delete(oldest);
+    }
     p = invoke<InspectPayload>("repo_commit_inspect", { path, commit: hash }).then((out) => {
       const field = (name: string) => out.header.match(new RegExp(`^${name}:\\s*(.+)$`, "m"))?.[1].trim() ?? null;
       return {
@@ -55,6 +60,21 @@ function Skeleton({ className }: { className?: string }) {
   return <span className={cn("inline-block h-3 animate-pulse rounded bg-muted align-middle", className)} />;
 }
 
+function CoAuthorAvatarBadge({ coAuthor, size }: { coAuthor: CoAuthor; size: "xs" | "md" }) {
+  const coUrl = useGravatarUrl(coAuthor.email ?? "");
+  return (
+    <span
+      className={cn(
+        "absolute -right-1 -bottom-1 overflow-hidden rounded-full ring-2 ring-card",
+        size === "xs" ? "size-2.5 [&_[data-slot=avatar]]:size-2.5 [&_[data-slot=avatar-fallback]]:text-[0.3rem]" : "size-4 [&_[data-slot=avatar]]:size-4 [&_[data-slot=avatar-fallback]]:text-[0.45rem]",
+      )}
+      title={coAuthor.name}
+    >
+      <CommitAvatar url={coUrl} name={coAuthor.name} size="xs" />
+    </span>
+  );
+}
+
 export function AuthorAvatarStack({
   url,
   fallbackUrl,
@@ -68,21 +88,10 @@ export function AuthorAvatarStack({
   coAuthor?: CoAuthor;
   size: "xs" | "md";
 }) {
-  const coUrl = useGravatarUrl(coAuthor?.email ?? "");
   return (
     <span className="relative inline-flex shrink-0">
       <CommitAvatar url={url} fallbackUrl={fallbackUrl} name={name} size={size} />
-      {coAuthor ? (
-        <span
-          className={cn(
-            "absolute -right-1 -bottom-1 overflow-hidden rounded-full ring-2 ring-card",
-            size === "xs" ? "size-2.5 [&_[data-slot=avatar]]:size-2.5 [&_[data-slot=avatar-fallback]]:text-[0.3rem]" : "size-4 [&_[data-slot=avatar]]:size-4 [&_[data-slot=avatar-fallback]]:text-[0.45rem]",
-          )}
-          title={coAuthor.name}
-        >
-          <CommitAvatar url={coUrl} name={coAuthor.name} size="xs" />
-        </span>
-      ) : null}
+      {coAuthor ? <CoAuthorAvatarBadge coAuthor={coAuthor} size={size} /> : null}
     </span>
   );
 }
@@ -169,12 +178,52 @@ function HoverBody({
   );
 }
 
+const HOVER_OPEN_DELAY_MS = 350;
+
 export function CommitAuthorHover({
   children,
   ...body
 }: Parameters<typeof HoverBody>[0] & { children: ReactNode }) {
+  // Defer mounting Radix HoverCard (Popper, portals, dismiss layers) until the
+  // user actually hovers/focuses this row, keeping virtualized scrolling cheap.
+  const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  }, []);
+
+  if (!mounted) {
+    const startTimer = () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        setMounted(true);
+        setOpen(true);
+      }, HOVER_OPEN_DELAY_MS);
+    };
+    const cancelTimer = () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    return (
+      <span
+        className="inline-flex min-w-0 items-center"
+        onPointerEnter={startTimer}
+        onPointerLeave={cancelTimer}
+        onFocus={startTimer}
+        onBlur={cancelTimer}
+      >
+        {children}
+      </span>
+    );
+  }
+
   return (
-    <HoverCard openDelay={350} closeDelay={120}>
+    <HoverCard open={open} onOpenChange={setOpen} openDelay={HOVER_OPEN_DELAY_MS} closeDelay={120}>
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
       <HoverCardContent
         side="top"

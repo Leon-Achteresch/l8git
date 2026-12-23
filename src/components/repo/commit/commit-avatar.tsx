@@ -1,21 +1,20 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { avatarSrc } from "@/lib/avatar-src";
 import { initials } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type Size = "xs" | "sm" | "md";
 
 const SIZE_CLASSES: Record<Size, string> = {
-  xs: "h-5 w-5",
-  sm: "h-6 w-6",
-  md: "h-8 w-8",
+  xs: "h-5 w-5 shrink-0",
+  sm: "h-6 w-6 shrink-0",
+  md: "h-8 w-8 shrink-0",
 };
 
 const FALLBACK_CLASSES: Record<Size, string> = {
-  xs: "text-[0.5625rem]",
-  sm: "text-[0.625rem]",
-  md: "text-xs",
+  xs: "bg-muted text-muted-foreground font-medium text-[0.5625rem]",
+  sm: "bg-muted text-muted-foreground font-medium text-[0.625rem]",
+  md: "bg-muted text-muted-foreground font-medium text-xs",
 };
 
 type Phase = "primary" | "fallback" | "off";
@@ -59,19 +58,24 @@ export function CommitAvatar({
         };
   const secondRaw = fallbackSlot.mode === "chain" ? fallbackSlot.src : undefined;
   const second = useMemo(() => avatarSrc(secondRaw, 64), [secondRaw]);
-  const [phase, setPhase] = useState<Phase>("primary");
+  const [phaseState, setPhaseState] = useState<{ first: string | undefined; phase: Phase }>({
+    first,
+    phase: "primary",
+  });
   const pendingSecondRef = useRef(false);
 
-  useEffect(() => {
-    setPhase("primary");
+  // Derive the active phase synchronously when `first` changes so pooled rows
+  // never perform an extra useEffect re-render on recycle.
+  const phase: Phase = phaseState.first === first ? phaseState.phase : "primary";
+  if (phaseState.first !== first) {
     pendingSecondRef.current = false;
-  }, [first]);
+  }
 
   useEffect(() => {
     if (!pendingSecondRef.current || !second) return;
     pendingSecondRef.current = false;
-    setPhase("fallback");
-  }, [second]);
+    setPhaseState({ first, phase: "fallback" });
+  }, [first, second]);
 
   // A URL known to fail is skipped as if its error had just fired. Checked once per
   // URL, so a re-render after the retry window doesn't swap a showing fallback back.
@@ -85,7 +89,7 @@ export function CommitAvatar({
         : undefined;
 
   return (
-    <Avatar className={cn(SIZE_CLASSES[size], "shrink-0")}>
+    <Avatar className={SIZE_CLASSES[size]}>
       {activeSrc ? (
         <AvatarImage
           key={activeSrc}
@@ -94,26 +98,22 @@ export function CommitAvatar({
           onLoadingStatusChange={(s) => {
             if (s !== "error") return;
             failedAt.set(activeSrc, Date.now());
-            setPhase((p) => {
+            setPhaseState((prev) => {
+              const p = prev.first === first ? prev.phase : "primary";
               if (p === "primary") {
-                if (second) return "fallback";
+                if (second) return { first, phase: "fallback" };
                 if (fallbackSlot.mode === "chain") {
                   pendingSecondRef.current = true;
                 }
-                return "off";
+                return { first, phase: "off" };
               }
-              if (p === "fallback") return "off";
-              return p;
+              if (p === "fallback") return { first, phase: "off" };
+              return prev;
             });
           }}
         />
       ) : null}
-      <AvatarFallback
-        className={cn(
-          "bg-muted text-muted-foreground font-medium",
-          FALLBACK_CLASSES[size],
-        )}
-      >
+      <AvatarFallback className={FALLBACK_CLASSES[size]}>
         {initials(name)}
       </AvatarFallback>
     </Avatar>

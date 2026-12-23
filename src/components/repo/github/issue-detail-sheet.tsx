@@ -18,7 +18,7 @@ import { issueErrorMessage } from "@/lib/hub/issue-errors";
 import { hubRepoPath } from "@/lib/hub/store";
 import type { HubAccount } from "@/lib/hub/types";
 import { ChevronDown, ExternalLink, Loader2, Milestone, Tag, Users, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, startTransition, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { TemplateInsertMenu } from "./comment-templates";
@@ -51,16 +51,17 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
   const [issue, setIssue] = useState<GithubIssue | null>(null);
   const [comments, setComments] = useState<GithubComment[]>([]);
   const [commentPage, setCommentPage] = useState({ page: 0, hasMore: false });
-  const [editing, setEditing] = useState<{ title: string; body: string } | null>(null);
-  const [reply, setReply] = useState("");
+  const [editing, setEditing] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const [i, c] = await Promise.all([getIssue(a, repo, number), listComments(a, repo, number, 1)]);
       setIssue(i);
-      setComments(c.items);
-      setCommentPage({ page: 1, hasMore: c.hasMore });
+      startTransition(() => {
+        setComments(c.items);
+        setCommentPage({ page: 1, hasMore: c.hasMore });
+      });
     } catch (e) {
       toastError(issueErrorMessage(e));
     }
@@ -108,7 +109,7 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
         ) : (
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap items-center gap-1">
-              <Button variant="ghost" size="sm" className={chip} onClick={() => setEditing({ title: issue.title, body: issue.body ?? "" })}>{t("ghx.edit")}</Button>
+              <Button variant="ghost" size="sm" className={chip} onClick={() => setEditing((n) => n + 1)}>{t("ghx.edit")}</Button>
               {open ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -150,14 +151,14 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
             </div>
 
             {editing ? (
-              <div className="space-y-1.5">
-                <Input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} aria-label={t("ghx.title")} />
-                <MentionTextarea path={path} value={editing.body} onChange={(body) => setEditing({ ...editing, body })} rows={10} className="font-mono text-xs" />
-                <div className="flex gap-1.5">
-                  <Button size="sm" disabled={!editing.title.trim() || busy === "edit"} onClick={() => void run("edit", () => updateIssue(a, repo, number, { title: editing.title.trim(), body: editing.body })).then((ok) => ok && setEditing(null))}>{t("common.save")}</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>{t("common.cancel")}</Button>
-                </div>
-              </div>
+              <IssueEditForm
+                key={editing}
+                path={path}
+                issue={issue}
+                busy={busy === "edit"}
+                onSave={(patch) => void run("edit", () => updateIssue(a, repo, number, patch)).then((ok) => ok && setEditing(0))}
+                onCancel={() => setEditing(0)}
+              />
             ) : issue.body ? (
               <GhMarkdown text={issue.body} />
             ) : (
@@ -179,24 +180,52 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
                 ))}
               </ul>
               {commentPage.hasMore && (
-                <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => void listComments(a, repo, number, commentPage.page + 1).then((r) => {
-                  setComments((p) => [...p, ...r.items]);
+                <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => void listComments(a, repo, number, commentPage.page + 1).then((r) => startTransition(() => {
+                  setComments((p) => [...p, ...r.items.filter((c) => !p.some((o) => o.id === c.id))]);
                   setCommentPage({ page: r.page, hasMore: r.hasMore });
-                }, (e) => toastError(String(e)))}>{t("ghx.loadMore")}</Button>
+                }), (e) => toastError(String(e)))}>{t("ghx.loadMore")}</Button>
               )}
-              <MentionTextarea path={path} value={reply} onChange={setReply} rows={4} placeholder={t("issue.commentPlaceholder")} className="text-xs" />
-              <div className="flex items-center gap-1.5">
-                <TemplateInsertMenu current={reply} onInsert={(tpl) => setReply((p) => (p.trim() ? `${p}\n\n${tpl}` : tpl))} />
-                <span className="flex-1" />
-                <Button size="sm" disabled={!reply.trim() || busy === "comment"} onClick={() => void run("comment", () => addComment(a, repo, number, reply)).then((ok) => ok && setReply(""))}>
-                  {t("issue.comment")}
-                </Button>
-              </div>
+              <CommentComposer path={path} busy={busy === "comment"} onSend={(body) => run("comment", () => addComment(a, repo, number, body))} />
             </Block>
           </div>
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function IssueEditForm({ path, issue, busy, onSave, onCancel }: {
+  path: string; issue: GithubIssue; busy: boolean; onSave: (patch: { title: string; body: string }) => void; onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const [title, setTitle] = useState(issue.title);
+  const [body, setBody] = useState(issue.body ?? "");
+  return (
+    <div className="space-y-1.5">
+      <Input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("ghx.title")} />
+      <MentionTextarea path={path} value={body} onChange={setBody} rows={10} className="font-mono text-xs" />
+      <div className="flex gap-1.5">
+        <Button size="sm" disabled={!title.trim() || busy} onClick={() => onSave({ title: title.trim(), body })}>{t("common.save")}</Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>{t("common.cancel")}</Button>
+      </div>
+    </div>
+  );
+}
+
+function CommentComposer({ path, busy, onSend }: { path: string; busy: boolean; onSend: (body: string) => Promise<boolean> }) {
+  const { t } = useTranslation();
+  const [reply, setReply] = useState("");
+  return (
+    <>
+      <MentionTextarea path={path} value={reply} onChange={setReply} rows={4} placeholder={t("issue.commentPlaceholder")} className="text-xs" />
+      <div className="flex items-center gap-1.5">
+        <TemplateInsertMenu current={reply} onInsert={(tpl) => setReply((p) => (p.trim() ? `${p}\n\n${tpl}` : tpl))} />
+        <span className="flex-1" />
+        <Button size="sm" disabled={!reply.trim() || busy} onClick={() => void onSend(reply).then((ok) => ok && setReply(""))}>
+          {t("issue.comment")}
+        </Button>
+      </div>
+    </>
   );
 }
 

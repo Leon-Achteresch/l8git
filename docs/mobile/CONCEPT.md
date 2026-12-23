@@ -50,7 +50,7 @@ Transport: WebSocket, binary messages. Every WS binary message is one encrypted 
 4. All subsequent messages are binary: `ciphertext = ChaCha20-Poly1305(key, nonce, plaintextJson)` where nonce = 12 bytes little-endian message counter (separate counters per direction, starting at 0). The wire format is `nonce(12) || ciphertext`.
 5. The client's first encrypted frame must be `{"type":"auth","tag":"<base64 HMAC-SHA256(psk, "l8git-auth-v1" || clientEph || serverEph || nonce)>"}`. Server verifies (constant-time) and replies `{"type":"ready","host":{"name":...,"version":...,"platform":...}}`, else closes.
 
-Rust: `x25519-dalek`, `chacha20poly1305`, `hkdf`, `hmac`, `sha2`, `subtle`, `rand`. TypeScript: `@noble/curves`, `@noble/ciphers`, `@noble/hashes` (pure JS, RN-safe).
+Rust: `x25519-dalek`, `ring`, `hkdf`, `hmac`, `sha2`, `subtle`, `rand`. TypeScript: `@noble/curves`, `@noble/ciphers`, `@noble/hashes` (pure JS, RN-safe).
 
 ### Frames (inside encryption)
 

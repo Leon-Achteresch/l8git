@@ -46,6 +46,7 @@ import {
 } from '~/lib/repo/queries';
 import { useRemoteOpRunner } from '~/lib/repo/remote-ops';
 import { useRepoRoute } from '~/lib/repo/route';
+import { stableRow } from '~/lib/stable-row';
 import { palette } from '~/lib/theme';
 import {
   buildSections,
@@ -57,6 +58,14 @@ import {
 const DIFF_ROUTE = '/repos/diff' as const;
 const STAGED_ROUTE = '/repos/staged' as const;
 
+type FileRow = {
+  type: 'file';
+  key: string;
+  item: ChangeItem;
+  first: boolean;
+  last: boolean;
+};
+
 type Row =
   | {
       type: 'header';
@@ -66,7 +75,9 @@ type Row =
       sector: ChangeSector;
       paths: string[];
     }
-  | { type: 'file'; key: string; item: ChangeItem; first: boolean; last: boolean };
+  | FileRow;
+
+const fileRows = new WeakMap<ChangeItem, FileRow>();
 
 function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) {
   if (Platform.OS !== 'web') {
@@ -82,9 +93,10 @@ export default function RepoStatusScreen() {
   const online = runtime.status === 'online';
 
   const status = useRepoStatus(hostId, repoPath, online);
-  const stage = useStageFiles(hostId, repoPath);
-  const unstage = useUnstageFiles(hostId, repoPath);
-  const discard = useDiscardFiles(hostId, repoPath);
+  const { refetch: refetchStatus } = status;
+  const { mutate: stageFiles } = useStageFiles(hostId, repoPath);
+  const { mutate: unstageFiles } = useUnstageFiles(hostId, repoPath);
+  const { mutate: discardFiles } = useDiscardFiles(hostId, repoPath);
   const commit = useCommitChanges(hostId, repoPath);
   const remote = useRemoteOpRunner(hostId, repoPath);
   const head = useHeadCommit(hostId, repoPath, online);
@@ -115,9 +127,9 @@ export default function RepoStatusScreen() {
         return;
       }
       haptic();
-      stage.mutate(files);
+      stageFiles(files);
     },
-    [stage]
+    [stageFiles]
   );
 
   const runUnstage = React.useCallback(
@@ -126,9 +138,9 @@ export default function RepoStatusScreen() {
         return;
       }
       haptic();
-      unstage.mutate(files);
+      unstageFiles(files);
     },
-    [unstage]
+    [unstageFiles]
   );
 
   const confirmDiscard = React.useCallback(
@@ -150,13 +162,13 @@ export default function RepoStatusScreen() {
               if (Platform.OS !== 'web') {
                 void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
               }
-              discard.mutate({ files, worktreeOnly });
+              discardFiles({ files, worktreeOnly });
             },
           },
         ]
       );
     },
-    [discard]
+    [discardFiles]
   );
 
   const openDiff = React.useCallback(
@@ -256,13 +268,15 @@ export default function RepoStatusScreen() {
         paths: items.map((item) => item.path),
       });
       items.forEach((item, index) => {
-        out.push({
-          type: 'file',
-          key: item.key,
-          item,
-          first: index === 0,
-          last: index === items.length - 1,
-        });
+        out.push(
+          stableRow(fileRows, item, {
+            type: 'file',
+            key: item.key,
+            item,
+            first: index === 0,
+            last: index === items.length - 1,
+          })
+        );
       });
     };
     push('Conflicts', 'conflict', sections.conflicts);
@@ -412,7 +426,7 @@ export default function RepoStatusScreen() {
               variant="outline"
               size="sm"
               className="self-start"
-              onPress={() => void status.refetch()}>
+              onPress={() => void refetchStatus()}>
               <Icon as={RotateCw} size={13} className="text-foreground" />
               <Text className="text-xs">Retry</Text>
             </Button>
@@ -428,6 +442,7 @@ export default function RepoStatusScreen() {
         </Animated.View>
       ) : (
         <FlatList
+          strictMode
           data={rows}
           keyExtractor={(row) => row.key}
           renderItem={renderItem}
@@ -440,7 +455,7 @@ export default function RepoStatusScreen() {
           refreshControl={
             <RefreshControl
               refreshing={status.isRefetching}
-              onRefresh={() => void status.refetch()}
+              onRefresh={() => void refetchStatus()}
               tintColor={palette.mutedForeground}
             />
           }

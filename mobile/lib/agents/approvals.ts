@@ -1,11 +1,11 @@
 import * as React from 'react';
 
-import { overviewRepoName, type ProviderOverviewInput } from '@desktop/lib/agents/overview';
-import type {
-  AgentConversation,
-  AgentPendingRequest,
-  AgentThreadSummary,
-} from '@desktop/lib/agents/types';
+import {
+  createOverviewConversationSelector,
+  overviewRepoName,
+  type ProviderOverviewInput,
+} from '@desktop/lib/agents/overview';
+import type { AgentPendingRequest, AgentThreadSummary } from '@desktop/lib/agents/types';
 
 import { useHostMeta } from '~/lib/connections';
 
@@ -38,7 +38,7 @@ export interface StaleApprovalHost {
 }
 
 const EMPTY_THREADS: Record<string, AgentThreadSummary[]> = {};
-const EMPTY_CONVERSATIONS: Record<string, AgentConversation> = {};
+const EMPTY_CONVERSATIONS: ProviderOverviewInput['conversations'] = {};
 const EMPTY_REQUESTS: Record<string, AgentPendingRequest[]> = {};
 const EMPTY_APPROVALS: PendingApproval[] = [];
 
@@ -55,6 +55,10 @@ export function collectApprovals(
   input: ProviderOverviewInput,
   context: ApprovalContext
 ): PendingApproval[] {
+  if (countRequests(input) === 0) {
+    return [];
+  }
+
   const summaries = new Map<string, { path: string; title: string }>();
   for (const [path, threads] of Object.entries(input.threadsByPath)) {
     for (const thread of threads) {
@@ -88,24 +92,28 @@ export function collectApprovals(
   return approvals;
 }
 
+export function countRequests(input: Pick<ProviderOverviewInput, 'requestsByThread'>): number {
+  let total = 0;
+  for (const requests of Object.values(input.requestsByThread)) {
+    total += requests?.length ?? 0;
+  }
+  return total;
+}
+
 export function countSnapshotApprovals(providers: {
   [key: string]: ProviderOverviewInput | undefined;
 }): number {
   let total = 0;
   for (const input of Object.values(providers)) {
-    if (!input) {
-      continue;
-    }
-    for (const requests of Object.values(input.requestsByThread)) {
-      total += requests?.length ?? 0;
-    }
+    total += input ? countRequests(input) : 0;
   }
   return total;
 }
 
 function useProviderInput(provider: NativeAgentProvider): ProviderOverviewInput {
   const threadsByPath = useChatStore(provider, (state) => state.threadsByPath, EMPTY_THREADS);
-  const conversations = useChatStore(provider, (state) => state.conversations, EMPTY_CONVERSATIONS);
+  const selectConversations = React.useMemo(() => createOverviewConversationSelector(), [provider]);
+  const conversations = useChatStore(provider, selectConversations, EMPTY_CONVERSATIONS);
   const requestsByThread = useChatStore(
     provider,
     (state) => state.requestsByThread,
@@ -146,7 +154,12 @@ export function usePendingApprovals(): PendingApproval[] {
 }
 
 export function usePendingApprovalCount(): number {
-  return usePendingApprovals().length;
+  const hostId = useAgentBinding((state) => state.hostId);
+  const codex = useChatStore('codex', countRequests, 0);
+  const claude = useChatStore('claude', countRequests, 0);
+  const cursor = useChatStore('cursor', countRequests, 0);
+  const opencode = useChatStore('opencode', countRequests, 0);
+  return hostId ? codex + claude + cursor + opencode : 0;
 }
 
 export function useStaleApprovalHosts(): StaleApprovalHost[] {

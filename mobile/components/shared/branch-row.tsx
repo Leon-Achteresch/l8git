@@ -2,9 +2,10 @@ import { ArrowDown, ArrowUp, Check, Cloud, GitBranch } from 'lucide-react-native
 import * as React from 'react';
 import { View } from 'react-native';
 
-import { middleTruncate, relativeTime, shortHash } from '~/components/shared/format';
+import { middleTruncate, shortHash } from '~/components/shared/format';
 import { PressableRow } from '~/components/shared/pressable-row';
 import { StatusPill } from '~/components/shared/status-pill';
+import { useRelativeTime } from '~/components/shared/use-relative-time';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { palette } from '~/lib/theme';
@@ -19,7 +20,7 @@ export type BranchRowProps = {
   ahead?: number | null;
   behind?: number | null;
   tip?: string | null;
-  date?: string | null;
+  date?: string | number | null;
   subject?: string | null;
   selected?: boolean;
   first?: boolean;
@@ -49,7 +50,7 @@ export function BranchRow({
   onPress,
   onLongPress,
 }: BranchRowProps) {
-  const meta = [subject, relativeTime(date)].filter(Boolean).join(' · ');
+  const meta = [subject, useRelativeTime(date)].filter(Boolean).join(' · ');
 
   return (
     <PressableRow

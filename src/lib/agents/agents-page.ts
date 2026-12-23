@@ -1,6 +1,6 @@
 import { compactAge } from "@/lib/agents/compact-age";
 import { groupOf, type GroupKey } from "@/lib/agents/thread-grouping";
-import { flattenTurnRows, toolResultLabel } from "@/lib/agents/transcript-rows";
+import { toolResultLabel } from "@/lib/agents/transcript-rows";
 import type { NativeAgentProvider } from "@/lib/agents/provider-store";
 import type {
   AgentConversation,
@@ -11,6 +11,10 @@ import type {
   AgentTokenUsage,
   AgentTurn,
 } from "@/lib/agents/types";
+
+type RowConversation = Pick<AgentConversation, "activeTurnId"> & {
+  turns: readonly { status: string }[];
+};
 
 export type ThreadRowStatus = "done" | "running" | "idle" | "review" | "failed";
 
@@ -36,7 +40,7 @@ const GROUP_LABEL: Record<GroupKey, string> = {
 
 export function threadRowStatus(
   thread: AgentThreadSummary,
-  conversation: AgentConversation | undefined,
+  conversation: RowConversation | undefined,
   requests: AgentPendingRequest[] | undefined,
 ): ThreadRowStatus {
   if (requests?.length) return "review";
@@ -50,7 +54,7 @@ export function threadRowStatus(
 
 export function threadRows(
   threadsByPath: Record<string, AgentThreadSummary[]>,
-  conversations: Record<string, AgentConversation>,
+  conversations: Record<string, RowConversation>,
   requestsByThread: Record<string, AgentPendingRequest[]>,
   options: { paths?: string[]; locale?: string; now?: number; provider?: NativeAgentProvider } = {},
 ): ThreadRow[] {
@@ -121,63 +125,75 @@ function toolDetail(item: AgentItem): string {
 
 const HIDDEN_ITEM_TYPES = new Set(["usage", "session", "turn"]);
 
-export function transcriptEntries(turns: AgentTurn[]): TranscriptEntry[] {
-  const entries: TranscriptEntry[] = [];
-  for (const row of flattenTurnRows(turns)) {
-    if (row.kind === "error") {
-      entries.push({ kind: "error", key: row.key, text: row.error });
-      continue;
-    }
-    const { item, key, turn } = row;
-    if (HIDDEN_ITEM_TYPES.has(item.type)) continue;
-    if (item.type === "userMessage") {
-      entries.push({ kind: "user", key, text: textOfContent(item.content) });
-      continue;
-    }
-    if (item.type === "agentMessage") {
-      const text = typeof item.text === "string" ? item.text : textOfContent(item.content);
-      if (text) entries.push({ kind: "agent", key, text });
-      continue;
-    }
-    if (item.type === "reasoning") {
-      const text = [textOfContent(item.summary), textOfContent(item.content)].filter(Boolean).join("\n");
-      entries.push({
-        kind: "reasoning",
-        key,
-        text,
-        redacted: item.redacted === true,
-        completed: turn.status !== "inProgress" || item.__completed === true,
-      });
-      continue;
-    }
-    if (item.type === "plan" && Array.isArray(item.plan)) {
-      entries.push({
-        kind: "plan",
-        key,
-        steps: item.plan.filter((step): step is Record<string, unknown> => !!step && typeof step === "object").map((step, index) => ({
-          id: `${key}:${index}`,
-          label: String(step.step ?? ""),
-          status: String(step.status ?? "pending"),
-        })),
-      });
-      continue;
-    }
-    if (item.type === "planProposal") {
-      entries.push({ kind: "agent", key, text: String(item.plan ?? "") });
-      continue;
-    }
-    if (item.type === "error") {
-      entries.push({ kind: "error", key, text: String(item.message ?? item.text ?? "") });
-      continue;
-    }
-    const labelled = toolResultLabel(item);
-    entries.push({
-      kind: "tool",
+function itemEntry(turn: AgentTurn, item: AgentItem, key: string): TranscriptEntry | null {
+  if (HIDDEN_ITEM_TYPES.has(item.type)) return null;
+  if (item.type === "userMessage") return { kind: "user", key, text: textOfContent(item.content) };
+  if (item.type === "agentMessage") {
+    const text = typeof item.text === "string" ? item.text : textOfContent(item.content);
+    return text ? { kind: "agent", key, text } : null;
+  }
+  if (item.type === "reasoning") {
+    return {
+      kind: "reasoning",
       key,
-      label: labelled?.label ?? toolFallbackLabel(item),
-      detail: labelled?.detail || toolDetail(item),
-      running: item.status === "inProgress",
-    });
+      text: [textOfContent(item.summary), textOfContent(item.content)].filter(Boolean).join("\n"),
+      redacted: item.redacted === true,
+      completed: turn.status !== "inProgress" || item.__completed === true,
+    };
+  }
+  if (item.type === "plan" && Array.isArray(item.plan)) {
+    return {
+      kind: "plan",
+      key,
+      steps: item.plan.filter((step): step is Record<string, unknown> => !!step && typeof step === "object").map((step, index) => ({
+        id: `${key}:${index}`,
+        label: String(step.step ?? ""),
+        status: String(step.status ?? "pending"),
+      })),
+    };
+  }
+  if (item.type === "planProposal") return { kind: "agent", key, text: String(item.plan ?? "") };
+  if (item.type === "error") return { kind: "error", key, text: String(item.message ?? item.text ?? "") };
+  const labelled = toolResultLabel(item);
+  return {
+    kind: "tool",
+    key,
+    label: labelled?.label ?? toolFallbackLabel(item),
+    detail: labelled?.detail || toolDetail(item),
+    running: item.status === "inProgress",
+  };
+}
+
+interface CachedEntry {
+  key: string;
+  status: AgentTurn["status"];
+  entry: TranscriptEntry | null;
+}
+
+const entryByItem = new WeakMap<AgentItem, CachedEntry>();
+const errorByTurn = new WeakMap<AgentTurn, TranscriptEntry>();
+
+function cachedItemEntry(turn: AgentTurn, item: AgentItem): TranscriptEntry | null {
+  const key = `${turn.id}:${item.id}`;
+  const cached = entryByItem.get(item);
+  if (cached && cached.key === key && cached.status === turn.status) return cached.entry;
+  const entry = itemEntry(turn, item, key);
+  entryByItem.set(item, { key, status: turn.status, entry });
+  return entry;
+}
+
+export function transcriptEntries(turns: readonly AgentTurn[]): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      const entry = cachedItemEntry(turn, item);
+      if (entry) entries.push(entry);
+    }
+    if (turn.status === "failed" && turn.error) {
+      const entry = errorByTurn.get(turn) ?? { kind: "error", key: `${turn.id}:error`, text: turn.error };
+      errorByTurn.set(turn, entry);
+      entries.push(entry);
+    }
   }
   return entries;
 }

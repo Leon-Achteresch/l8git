@@ -7,6 +7,18 @@ import { cn } from "@/lib/utils";
 
 export type AgentStatusTone = "working" | "ready" | "error" | "idle" | "waiting";
 
+export function agentStatusChipClass(tone: AgentStatusTone, className?: string): string {
+  return cn(
+    "inline-flex h-[1.375rem] max-w-full items-center gap-1 rounded-full px-2 text-[0.625rem] font-medium tracking-[-0.01em] whitespace-nowrap",
+    tone === "working" && "bg-[color-mix(in_oklab,var(--git-modified)_16%,transparent)] text-[var(--git-modified)]",
+    tone === "ready" && "bg-[color-mix(in_oklab,var(--git-added)_14%,transparent)] text-[var(--git-added)]",
+    tone === "error" && "bg-[color-mix(in_oklab,var(--destructive)_14%,transparent)] text-destructive",
+    tone === "waiting" && "bg-[color-mix(in_oklab,var(--git-branch)_16%,transparent)] text-[var(--git-branch)]",
+    tone === "idle" && "bg-[var(--ag-hover)] text-[var(--ag-text-2)]",
+    className,
+  );
+}
+
 export function AgentStatusChip({
   tone,
   children,
@@ -21,15 +33,7 @@ export function AgentStatusChip({
   return (
     <m.span
       data-tone={tone}
-      className={cn(
-        "inline-flex h-[1.375rem] max-w-full items-center gap-1 rounded-full px-2 text-[0.625rem] font-medium tracking-[-0.01em] whitespace-nowrap",
-        tone === "working" && "bg-[color-mix(in_oklab,var(--git-modified)_16%,transparent)] text-[var(--git-modified)]",
-        tone === "ready" && "bg-[color-mix(in_oklab,var(--git-added)_14%,transparent)] text-[var(--git-added)]",
-        tone === "error" && "bg-[color-mix(in_oklab,var(--destructive)_14%,transparent)] text-destructive",
-        tone === "waiting" && "bg-[color-mix(in_oklab,var(--git-branch)_16%,transparent)] text-[var(--git-branch)]",
-        tone === "idle" && "bg-[var(--ag-hover)] text-[var(--ag-text-2)]",
-        className,
-      )}
+      className={agentStatusChipClass(tone, className)}
       initial={reduce ? false : { opacity: 0, scale: 0.92, y: 4 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={reduce ? { duration: 0 } : SPRING_SWAP}

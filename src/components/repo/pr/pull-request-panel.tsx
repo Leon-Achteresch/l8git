@@ -9,9 +9,15 @@ import {
 import { useRepoStore, type Branch } from "@/lib/repo-store";
 import { useUiStore } from "@/lib/ui-store";
 import { writeLocalStorageDebounced } from "@/lib/utils";
-import { useCallback, useEffect, useState, useRef } from "react";
-import { PullRequestInspectDetail } from "./pull-request-inspect-detail";
+import { lazy, Suspense, useCallback, useEffect, useState, useRef } from "react";
+import { PanelLoading } from "@/components/ui/panel-loading";
 import { PullRequestList } from "./pull-request-list";
+
+const PullRequestInspectDetail = lazy(() =>
+  import("./pull-request-inspect-detail").then((m) => ({
+    default: m.PullRequestInspectDetail,
+  })),
+);
 
 const layoutStorageKey = "l8git.pr-split.layout.v1";
 const EMPTY_BRANCHES: Branch[] = [];
@@ -150,12 +156,14 @@ export function PullRequestPanel({ path }: { path: string }) {
             minSize="35%"
             className="flex min-h-0 flex-col"
           >
-            <PullRequestInspectDetail
-              path={path}
-              number={selectedNumber}
-              onClose={() => setSelectedNumber(null)}
-              onMutated={() => loadPRs(path, true)}
-            />
+            <Suspense fallback={<PanelLoading />}>
+              <PullRequestInspectDetail
+                path={path}
+                number={selectedNumber}
+                onClose={() => setSelectedNumber(null)}
+                onMutated={() => loadPRs(path, true)}
+              />
+            </Suspense>
           </ResizablePanel>
         </ResizablePanelGroup>
       ) : (

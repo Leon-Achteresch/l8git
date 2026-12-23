@@ -2,17 +2,36 @@ export type Commit = {
   hash: string;
   short_hash: string;
   author: string;
-  email: string;
   date: string;
   subject: string;
-  body: string;
-  parents: string[];
+  merge: boolean;
   tags: string[];
   author_avatar?: string | null;
 };
 
-export type CommitSearchHit = {
-  commit: Commit;
+type CommitRow = [
+  hash: string,
+  shortLength: number,
+  author: string,
+  date: string,
+  subject: string,
+  merge: boolean,
+  tags: string[],
+];
+
+export type CommitReply = CommitRow | (Omit<Commit, 'merge'> & { parents: string[] });
+
+export function expandCommit(reply: CommitReply): Commit {
+  if (Array.isArray(reply)) {
+    const [hash, shortLength, author, date, subject, merge, tags] = reply;
+    return { hash, short_hash: hash.slice(0, shortLength), author, date, subject, merge, tags };
+  }
+  const { hash, short_hash, author, date, subject, parents, tags, author_avatar } = reply;
+  return { hash, short_hash, author, date, subject, merge: parents.length > 1, tags, author_avatar };
+}
+
+export type CommitSearchHit<C = Commit> = {
+  commit: C;
   matched_paths: string[];
 };
 
@@ -22,6 +41,7 @@ export type Branch = {
   is_remote: boolean;
   tip: string;
   behind?: number | null;
+  committed_at?: number | null;
 };
 
 export type TagKind = 'lightweight' | 'annotated' | 'signed';
@@ -34,23 +54,52 @@ export type TagRef = {
   tagger: string | null;
 };
 
-export type RepoInfo = {
-  path: string;
+export type UpstreamSyncCounts = {
+  ahead: number;
+  behind: number;
+};
+
+export type RepoRefs = {
   branch: string;
-  commits: Commit[];
   branches: Branch[];
   tags: TagRef[];
+  upstream_sync?: UpstreamSyncCounts;
 };
+
+type BranchRow = [
+  name: string,
+  flags: number,
+  tip: string,
+  behind: number | null,
+  seconds: number | null,
+];
+
+export type RepoRefsReply = RepoRefs & { branch_rows?: BranchRow[] };
+
+export function expandRefs(reply: RepoRefsReply): RepoRefs {
+  const { branch, branches, tags, upstream_sync, branch_rows } = reply;
+  if (!branch_rows) {
+    return { branch, branches, tags };
+  }
+  return {
+    branch,
+    branches: branch_rows.map(([name, flags, tip, behind, seconds]) => ({
+      name,
+      is_current: (flags & 1) !== 0,
+      is_remote: (flags & 2) !== 0,
+      tip,
+      behind,
+      committed_at: seconds === null ? null : seconds * 1000,
+    })),
+    tags,
+    upstream_sync,
+  };
+}
 
 export type BranchActivity = {
   name: string;
   is_remote: boolean;
   last_commit_at: string;
-};
-
-export type UpstreamSyncCounts = {
-  ahead: number;
-  behind: number;
 };
 
 export type StashEntry = {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useState, type CSSProperties } from "react";
+import { lazy, startTransition, Suspense, useCallback, useState, type CSSProperties } from "react";
 import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useHotkeys } from "@tanstack/react-hotkeys";
@@ -19,9 +19,13 @@ export function AppHeaderSearch({ variant = "pill" }: { variant?: "pill" | "wide
   const used = useEverTrue(open);
   const bindings = useHotkeyBindings();
   const show = useCallback((mode: PaletteMode, flowId: string | null = null) => {
-    setRequest(previous => ({ mode, flowId, nonce: previous.nonce + 1 }));
-    setOpen(true);
-  }, []);
+    const update = () => {
+      setRequest(previous => ({ mode, flowId, nonce: previous.nonce + 1 }));
+      setOpen(true);
+    };
+    if (used) update();
+    else startTransition(update);
+  }, [used]);
   const toggle = (mode: PaletteMode) => () => {
     if (open && request.mode === mode) setOpen(false);
     else show(mode);
@@ -83,6 +87,6 @@ export function AppHeaderSearch({ variant = "pill" }: { variant?: "pill" | "wide
         )}
       </Button>
 
-    {used && <Suspense fallback={null}><AppCommandPalette open={open} setOpen={setOpen} request={request} /></Suspense>}
+    <Suspense fallback={null}>{used && <AppCommandPalette open={open} setOpen={setOpen} request={request} />}</Suspense>
   </>;
 }

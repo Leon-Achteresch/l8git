@@ -1,6 +1,8 @@
 use crate::coded;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
+#[cfg(feature = "headless")]
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -8,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use crate::agent_transport::redact;
@@ -119,7 +122,7 @@ pub struct ClaudeSessionSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSessionTranscript {
     summary: ClaudeSessionSummary,
-    entries: Vec<Value>,
+    entries: Vec<Box<RawValue>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -401,9 +404,93 @@ fn text_from_content(content: &Value) -> Option<String> {
 
 const TRANSCRIPT_RESULT_KEYS: [&str; 6] =
     ["structuredPatch", "usage", "interrupted", "stdout", "stderr", "returnCode"];
+#[cfg(feature = "headless")]
+const COMPACT_RESULT_KEYS: [&str; 4] = ["structuredPatch", "usage", "interrupted", "returnCode"];
 const TRANSCRIPT_ENTRY_KEYS: [&str; 6] =
     ["type", "message", "toolUseResult", "uuid", "promptId", "timestamp"];
 const TRANSCRIPT_MESSAGE_KEYS: [&str; 2] = ["id", "content"];
+
+#[derive(serde::Deserialize)]
+struct FieldName<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
+
+struct PickFields<F>(F);
+
+impl<'de, F: Fn(&str) -> bool> serde::de::Visitor<'de> for PickFields<F> {
+    type Value = Vec<(String, &'de RawValue)>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut fields = Vec::new();
+        while let Some(FieldName(name)) = map.next_key()? {
+            if self.0(&name) {
+                fields.push((name.into_owned(), map.next_value()?));
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        Ok(fields)
+    }
+}
+
+fn pick_fields(
+    raw: &str,
+    keep: impl Fn(&str) -> bool,
+) -> serde_json::Result<Vec<(String, &RawValue)>> {
+    let mut deserializer = serde_json::Deserializer::from_str(raw);
+    let fields = serde::Deserializer::deserialize_map(&mut deserializer, PickFields(keep))?;
+    deserializer.end()?;
+    Ok(fields)
+}
+
+fn has_surrogate_escape(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    memchr::memmem::find_iter(bytes, b"\\u").any(|at| matches!(bytes.get(at + 2), Some(b'd' | b'D')))
+}
+
+fn pick_entry(
+    line: &str,
+    keys: &[&str],
+    nested: &[(&str, &[&str])],
+    accept: impl Fn(&[(String, &RawValue)]) -> bool,
+) -> serde_json::Result<Option<Value>> {
+    let fields = pick_fields(line, |name| keys.contains(&name))?;
+    if !accept(&fields) {
+        return Ok(None);
+    }
+    if has_surrogate_escape(line) {
+        return serde_json::from_str(line).map(Some);
+    }
+    fields
+        .into_iter()
+        .map(|(name, raw)| {
+            let inner = nested.iter().find(|(parent, _)| *parent == name && raw.get().starts_with('{'));
+            let value = match inner {
+                Some((_, keys)) => pick_fields(raw.get(), |name| keys.contains(&name))?
+                    .into_iter()
+                    .map(|(name, raw)| Ok((name, serde_json::from_str::<Value>(raw.get())?)))
+                    .collect::<serde_json::Result<Value>>()?,
+                None => serde_json::from_str::<Value>(raw.get())?,
+            };
+            Ok((name, value))
+        })
+        .collect::<serde_json::Result<Value>>()
+        .map(Some)
+}
+
+fn transcript_entry(line: &str, result_keys: &[&str]) -> Option<Box<RawValue>> {
+    let is_message = |fields: &[(String, &RawValue)]| {
+        fields
+            .iter()
+            .rfind(|(name, _)| name == "type")
+            .is_some_and(|(_, kind)| matches!(kind.get(), r#""user""# | r#""assistant""#))
+    };
+    let nested = [("toolUseResult", result_keys)];
+    let entry = pick_entry(line, &TRANSCRIPT_ENTRY_KEYS, &nested, is_message).ok()??;
+    serde_json::value::to_raw_value(&sanitize_entry(entry)).ok()
+}
 
 fn drop_inline_data(block: &mut Value) {
     if let Some(source) = block.get_mut("source").and_then(Value::as_object_mut) {
@@ -449,6 +536,11 @@ fn sanitize_entry(mut entry: Value) -> Value {
 
 const SUMMARY_EDGE_BYTES: usize = 512 * 1024;
 const PREVIEW_CHARS: usize = 500;
+const SUMMARY_WORKERS: usize = 4;
+const SUMMARY_ENTRY_KEYS: [&str; 9] = [
+    "cwd", "type", "aiTitle", "customTitle", "title", "userType", "message", "permissionMode", "toolUseResult",
+];
+const SUMMARY_MARKERS: [&str; 4] = ["\"assistant\"", "\"permissionMode\"", "\"structuredPatch\"", "-title\""];
 
 #[derive(Default)]
 struct SummaryFields {
@@ -529,27 +621,39 @@ fn update_summary_fields(entry: &Value, fields: &mut SummaryFields) {
     }
 }
 
+fn can_change_summary(line: &[u8], fields: &SummaryFields) -> bool {
+    fields.cwd.is_none()
+        || fields.preview.is_none()
+        || SUMMARY_MARKERS.iter().any(|marker| memchr::memmem::find(line, marker.as_bytes()).is_some())
+}
+
 fn scan_summary_bytes(
     bytes: &[u8],
     skip_first_partial: bool,
     skip_last_partial: bool,
     fields: &mut SummaryFields,
 ) {
-    let line_count = bytes.split(|byte| *byte == b'\n').count();
-    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        if (skip_first_partial && index == 0)
-            || (skip_last_partial && index + 1 == line_count && !bytes.ends_with(b"\n"))
-            || line.is_empty()
-        {
+    let mut start = 0;
+    while start < bytes.len() {
+        let end = memchr::memchr(b'\n', &bytes[start..]).map(|length| start + length);
+        let line = &bytes[start..end.unwrap_or(bytes.len())];
+        let partial = (skip_first_partial && start == 0) || (skip_last_partial && end.is_none());
+        start = end.map_or(bytes.len(), |end| end + 1);
+        if partial || line.is_empty() || !can_change_summary(line, fields) {
             continue;
         }
-        if let Ok(entry) = serde_json::from_slice::<Value>(line) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let message_keys: &[&str] = if fields.preview.is_none() { &["model", "content"] } else { &["model"] };
+        let nested = [("message", message_keys), ("toolUseResult", &["structuredPatch"])];
+        if let Ok(Some(entry)) = pick_entry(line, &SUMMARY_ENTRY_KEYS, &nested, |_| true) {
             update_summary_fields(&entry, fields);
         }
     }
 }
 
-fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeSessionSummary> {
+fn summarize_file(file_path: &Path, buffer: &mut Vec<u8>) -> Option<ClaudeSessionSummary> {
     let id = file_path.file_stem()?.to_str()?.to_string();
     if !valid_session_id(&id) {
         return None;
@@ -560,32 +664,24 @@ fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeS
     let mut fields = SummaryFields::default();
 
     if file_len <= SUMMARY_EDGE_BYTES * 2 {
-        let mut contents = Vec::with_capacity(file_len);
-        file.read_to_end(&mut contents).ok()?;
-        scan_summary_bytes(&contents, false, false, &mut fields);
+        buffer.clear();
+        buffer.reserve(file_len + 1);
+        file.read_to_end(buffer).ok()?;
+        scan_summary_bytes(buffer, false, false, &mut fields);
     } else {
-        let mut head = Vec::with_capacity(SUMMARY_EDGE_BYTES);
-        std::io::Read::by_ref(&mut file)
-            .take(SUMMARY_EDGE_BYTES as u64)
-            .read_to_end(&mut head)
-            .ok()?;
-        scan_summary_bytes(&head, false, true, &mut fields);
+        buffer.resize(SUMMARY_EDGE_BYTES, 0);
+        file.read_exact(buffer).ok()?;
+        scan_summary_bytes(buffer, false, true, &mut fields);
 
-        let cwd = fields.cwd.as_deref()?;
-        if !accepted_paths.iter().any(|path| path == cwd) {
-            return None;
-        }
+        fields.cwd.as_deref()?;
 
         file.seek(SeekFrom::End(-(SUMMARY_EDGE_BYTES as i64))).ok()?;
-        let mut tail = Vec::with_capacity(SUMMARY_EDGE_BYTES);
-        file.read_to_end(&mut tail).ok()?;
-        scan_summary_bytes(&tail, true, false, &mut fields);
+        buffer.clear();
+        file.read_to_end(buffer).ok()?;
+        scan_summary_bytes(buffer, true, false, &mut fields);
     }
 
     let cwd = fields.cwd?;
-    if !accepted_paths.iter().any(|path| path == &cwd) {
-        return None;
-    }
     let created_at = unix_seconds(metadata.created());
     let updated_at = unix_seconds(metadata.modified());
     let preview = fields.preview.unwrap_or_default();
@@ -607,32 +703,14 @@ fn summarize_file(file_path: &Path, accepted_paths: &[String]) -> Option<ClaudeS
 }
 
 fn read_session_cwd(file_path: &Path) -> Option<String> {
-    let file = File::open(file_path).ok()?;
-    let mut head = Vec::with_capacity(SUMMARY_EDGE_BYTES);
-    file.take(SUMMARY_EDGE_BYTES as u64)
-        .read_to_end(&mut head)
-        .ok()?;
-    for line in head.split(|byte| *byte == b'\n') {
-        let Ok(entry) = serde_json::from_slice::<Value>(line) else {
-            continue;
-        };
-        if let Some(cwd) = entry.get("cwd").and_then(Value::as_str) {
+    let mut reader = BufReader::new(File::open(file_path).ok()?);
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line).ok()? > 0 {
+        let entry = std::str::from_utf8(&line).ok().and_then(|line| pick_entry(line, &["cwd"], &[], |_| true).ok()?);
+        if let Some(cwd) = entry.as_ref().and_then(|entry| entry.get("cwd")).and_then(Value::as_str) {
             return Some(cwd.to_string());
         }
-    }
-
-    // Extremely large first records are unusual, but retaining a slow fallback
-    // keeps old/hand-edited Claude histories discoverable.
-    for line in BufReader::new(File::open(file_path).ok()?)
-        .lines()
-        .map_while(Result::ok)
-    {
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if let Some(cwd) = entry.get("cwd").and_then(Value::as_str) {
-            return Some(cwd.to_string());
-        }
+        line.clear();
     }
     None
 }
@@ -666,6 +744,7 @@ fn cached_summary(
     modified: u64,
     size: u64,
     accepted_paths: &[String],
+    buffer: &mut Vec<u8>,
 ) -> Option<ClaudeSessionSummary> {
     let hit = SUMMARY_CACHE.lock().ok().and_then(|cache| {
         cache
@@ -673,17 +752,17 @@ fn cached_summary(
             .filter(|(at, len, _)| (*at, *len) == (modified, size))
             .map(|(_, _, summary)| summary.clone())
     });
-    if let Some(hit) = hit {
-        return hit;
-    }
-    let summary = summarize_file(path, accepted_paths);
-    if let Ok(mut cache) = SUMMARY_CACHE.lock() {
-        if cache.len() > 4_000 {
-            cache.clear();
+    let summary = hit.unwrap_or_else(|| {
+        let summary = summarize_file(path, buffer);
+        if let Ok(mut cache) = SUMMARY_CACHE.lock() {
+            if cache.len() > 4_000 {
+                cache.clear();
+            }
+            cache.insert(path.to_path_buf(), (modified, size, summary.clone()));
         }
-        cache.insert(path.to_path_buf(), (modified, size, summary.clone()));
-    }
-    summary
+        summary
+    })?;
+    accepted_paths.contains(&summary.path).then_some(summary)
 }
 
 #[tauri::command]
@@ -704,12 +783,10 @@ pub async fn claude_list_sessions(
         for directory in directories {
             for file in fs::read_dir(&directory).into_iter().flatten().flatten() {
                 let path = file.path();
-                if path.extension().and_then(|value| value.to_str()) != Some("jsonl")
-                    || !is_regular_file(&path)
-                {
+                if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
                     continue;
                 }
-                let Ok(metadata) = fs::metadata(&path) else {
+                let Some(metadata) = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file) else {
                     continue;
                 };
                 candidates.push((unix_seconds(metadata.modified()), metadata.len(), path));
@@ -720,7 +797,8 @@ pub async fn claude_list_sessions(
 
         let workers = std::thread::available_parallelism()
             .map(|value| value.get())
-            .unwrap_or(4)
+            .unwrap_or(SUMMARY_WORKERS)
+            .min(SUMMARY_WORKERS)
             .min(candidates.len().max(1));
         let paths = &paths;
         let mut sessions: Vec<ClaudeSessionSummary> = std::thread::scope(|scope| {
@@ -728,10 +806,11 @@ pub async fn claude_list_sessions(
                 .chunks(candidates.len().div_ceil(workers).max(1))
                 .map(|chunk| {
                     scope.spawn(move || {
+                        let mut buffer = Vec::new();
                         chunk
                             .iter()
                             .filter_map(|(modified, size, path)| {
-                                cached_summary(path, *modified, *size, paths)
+                                cached_summary(path, *modified, *size, paths, &mut buffer)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -749,6 +828,32 @@ pub async fn claude_list_sessions(
     .map_err(|error| error.to_string())?
 }
 
+fn session_summary(
+    path: String,
+    session_id: &str,
+    config_dir: Option<&str>,
+) -> Result<(PathBuf, ClaudeSessionSummary), String> {
+    let file_path = session_file(session_id, &path, config_dir)?;
+    let metadata = fs::metadata(&file_path).map_err(|error| error.to_string())?;
+    let summary = cached_summary(
+        &file_path,
+        unix_seconds(metadata.modified()),
+        metadata.len(),
+        &[path],
+        &mut Vec::new(),
+    )
+    .ok_or_else(|| coded!(AgentConversationReadFailed, agent = "Claude"))?;
+    Ok((file_path, summary))
+}
+
+fn read_lines(mut reader: impl BufRead, mut each: impl FnMut(&str)) {
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|length| length > 0) {
+        each(&line);
+        line.clear();
+    }
+}
+
 #[tauri::command]
 pub async fn claude_read_session(
     path: String,
@@ -756,29 +861,75 @@ pub async fn claude_read_session(
     config_dir: Option<String>,
 ) -> Result<ClaudeSessionTranscript, String> {
     tokio::task::spawn_blocking(move || {
-        let file_path = session_file(&session_id, &path, config_dir.as_deref())?;
-        let metadata = fs::metadata(&file_path).map_err(|error| error.to_string())?;
-        let summary = cached_summary(
-            &file_path,
-            unix_seconds(metadata.modified()),
-            metadata.len(),
-            &[path],
-        )
-        .ok_or_else(|| coded!(AgentConversationReadFailed, agent = "Claude"))?;
+        let (file_path, summary) = session_summary(path, &session_id, config_dir.as_deref())?;
         let file = File::open(file_path).map_err(|error| error.to_string())?;
-        let entries = BufReader::new(file)
-            .lines()
-            .map_while(Result::ok)
-            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
-            .filter(|entry| {
-                matches!(
-                    entry.get("type").and_then(Value::as_str),
-                    Some("user") | Some("assistant")
-                )
-            })
-            .map(sanitize_entry)
-            .collect();
+        let mut entries = Vec::new();
+        read_lines(BufReader::new(file), |line| {
+            entries.extend(transcript_entry(line, &TRANSCRIPT_RESULT_KEYS))
+        });
         Ok(ClaudeSessionTranscript { summary, entries })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(feature = "headless")]
+#[derive(Serialize)]
+pub(crate) struct ClaudeTranscriptTail {
+    tag: String,
+    tail: bool,
+    summary: ClaudeSessionSummary,
+    entries: Vec<Box<RawValue>>,
+}
+
+#[cfg(feature = "headless")]
+fn skip_known(reader: &mut impl BufRead, known: &str) -> Option<(u64, DefaultHasher)> {
+    let length = known.split_once('-')?.0.parse().ok()?;
+    let mut hasher = DefaultHasher::new();
+    let mut prefix = reader.take(length);
+    loop {
+        let chunk = prefix.fill_buf().ok()?;
+        if chunk.is_empty() {
+            break;
+        }
+        let read = chunk.len();
+        hasher.write(chunk);
+        prefix.consume(read);
+    }
+    (transcript_tag(length, &hasher) == known).then_some((length, hasher))
+}
+
+#[cfg(feature = "headless")]
+fn transcript_tag(length: u64, hasher: &DefaultHasher) -> String {
+    format!("{length}-{:016x}", hasher.finish())
+}
+
+#[cfg(feature = "headless")]
+pub(crate) async fn claude_read_session_tail(
+    path: String,
+    session_id: String,
+    known: String,
+    config_dir: Option<String>,
+) -> Result<ClaudeTranscriptTail, String> {
+    tokio::task::spawn_blocking(move || {
+        let (file_path, summary) = session_summary(path, &session_id, config_dir.as_deref())?;
+        let mut reader = BufReader::new(File::open(file_path).map_err(|error| error.to_string())?);
+        let skipped = skip_known(&mut reader, &known);
+        let tail = skipped.is_some();
+        let (mut length, mut hasher) = skipped.unwrap_or_default();
+        if !tail {
+            reader.rewind().map_err(|error| error.to_string())?;
+        }
+        let mut entries = Vec::new();
+        let mut complete = true;
+        read_lines(reader, |line| {
+            entries.extend(transcript_entry(line, &COMPACT_RESULT_KEYS));
+            hasher.write(line.as_bytes());
+            length += line.len() as u64;
+            complete &= line.ends_with('\n');
+        });
+        let tag = if complete { transcript_tag(length, &hasher) } else { String::new() };
+        Ok(ClaudeTranscriptTail { tag, tail, summary, entries })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -849,9 +1000,9 @@ fn fork_jsonl_contents(
     up_to_message_uuid: &str,
     new_session_id: &str,
     parent_session_id: &str,
-) -> Result<String, String> {
+) -> Result<Vec<u8>, String> {
     let file = File::open(source).map_err(|error| error.to_string())?;
-    let mut lines_out: Vec<String> = Vec::new();
+    let mut contents = Vec::new();
     let mut found = false;
     for line in BufReader::new(file).lines().map_while(Result::ok) {
         if line.trim().is_empty() {
@@ -861,9 +1012,9 @@ fn fork_jsonl_contents(
         if let Some(object) = entry.as_object_mut() {
             object.insert("sessionId".into(), Value::String(new_session_id.to_string()));
         }
-        let uuid = entry.get("uuid").and_then(Value::as_str).map(str::to_string);
-        lines_out.push(serde_json::to_string(&entry).map_err(|error| error.to_string())?);
-        if uuid.as_deref() == Some(up_to_message_uuid) {
+        serde_json::to_writer(&mut contents, &entry).map_err(|error| error.to_string())?;
+        contents.push(b'\n');
+        if entry.get("uuid").and_then(Value::as_str) == Some(up_to_message_uuid) {
             found = true;
             break;
         }
@@ -877,9 +1028,8 @@ fn fork_jsonl_contents(
         "forkedAtMessageUuid": up_to_message_uuid,
         "sessionId": new_session_id,
     });
-    lines_out.push(serde_json::to_string(&parent_record).map_err(|error| error.to_string())?);
-    let mut contents = lines_out.join("\n");
-    contents.push('\n');
+    serde_json::to_writer(&mut contents, &parent_record).map_err(|error| error.to_string())?;
+    contents.push(b'\n');
     Ok(contents)
 }
 
@@ -898,7 +1048,7 @@ pub async fn claude_fork_session(
             .parent()
             .ok_or_else(|| coded!(ClaudeSessionPathInvalid))?
             .join(format!("{new_session_id}.jsonl"));
-        atomic_write(&target, contents.as_bytes())?;
+        atomic_write(&target, &contents)?;
         Ok(new_session_id)
     })
     .await
@@ -1727,15 +1877,48 @@ pub async fn claude_mcp_login(path: String, name: String) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "headless")]
+    use super::claude_read_session_tail;
     use super::{
-        atomic_write, claude_install_owner_info, claude_version_status_from_output, classify_install_owner,
+        atomic_write, claude_install_owner_info, claude_list_sessions, claude_read_session,
+        claude_version_status_from_output, classify_install_owner,
         fork_jsonl_contents, hooks_from_file, login_process_key, managed_path, merge_settings, parse_claude_version,
         project_dir_name, record_stderr, recent_stderr_snapshot, sanitize_entry, scan_skills, settings_scope_paths,
-        summarize_file, summary_preview, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
+        summarize_file, summary_preview, transcript_entry, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
+        TRANSCRIPT_RESULT_KEYS,
     };
     use serde_json::{json, Value};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn repos_sharing_a_project_directory_keep_their_own_sessions() {
+        let suffix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let config = std::env::temp_dir().join(format!("l8git-claude-shared-{suffix}"));
+        let (dotted, dashed) = ("/work/app.web", "/work/app-web");
+        let directory = config.join("projects").join(project_dir_name(dotted));
+        assert_eq!(project_dir_name(dotted), project_dir_name(dashed));
+        fs::create_dir_all(&directory).unwrap();
+        for (id, cwd, padding) in [("one", dotted, 0), ("two", dashed, 0), ("big", dashed, SUMMARY_EDGE_BYTES * 2)] {
+            let line = json!({ "type": "user", "cwd": cwd, "message": { "content": format!("ask {id}") } });
+            let filler = json!({ "type": "system", "padding": "x".repeat(padding) });
+            fs::write(directory.join(format!("{id}.jsonl")), format!("{line}\n{filler}\n")).unwrap();
+        }
+        let config_dir = Some(config.to_str().unwrap().to_string());
+        for _ in 0..2 {
+            for (repo, expected) in [(dotted, vec!["one"]), (dashed, vec!["big", "two"])] {
+                let sessions = claude_list_sessions(vec![repo.into()], config_dir.clone()).await.unwrap();
+                let mut ids = sessions.iter().map(|session| session.id.as_str()).collect::<Vec<_>>();
+                ids.sort_unstable();
+                assert_eq!(ids, expected, "{repo}");
+                assert!(sessions.iter().all(|session| session.path == repo));
+            }
+        }
+        assert!(claude_read_session(dashed.into(), "one".into(), config_dir.clone()).await.is_err());
+        let transcript = claude_read_session(dashed.into(), "two".into(), config_dir).await.unwrap();
+        assert_eq!(transcript.summary.path, dashed);
+        fs::remove_dir_all(config).unwrap();
+    }
 
     #[test]
     fn atomic_write_replaces_contents_without_leaving_a_temp_file() {
@@ -1906,13 +2089,13 @@ mod tests {
         )
         .unwrap();
 
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.preview, "Bitte aufräumen");
         assert_eq!(summary.title, "Bitte aufräumen");
 
         let long = "ä".repeat(PREVIEW_CHARS + 100);
         fs::write(&file, format!("{{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{{\"content\":\"{long}\"}}}}\n")).unwrap();
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.preview.chars().count(), PREVIEW_CHARS);
         assert_eq!(summary.title.chars().count(), 80);
         fs::remove_dir_all(&directory).ok();
@@ -1967,7 +2150,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.additions, 2);
         assert_eq!(summary.deletions, 1);
         fs::remove_dir_all(&directory).ok();
@@ -1987,15 +2170,18 @@ mod tests {
             concat!(
                 "{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{\"content\":\"Build it\"}}\n",
                 "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-test\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\",\"signature\":\"secret\"}]}}\n",
+                "{\"type\":\"user\",\"permissionMode\":\"plan\",\"message\":{\"content\":\"Next\"}}\n",
+                "{\"type\":\"system\",\"message\":{\"content\":\"Noise\"}}\n",
                 "{\"type\":\"custom-title\",\"customTitle\":\"Test chat\"}\n"
             ),
         )
         .unwrap();
 
-        let summary = summarize_file(&file, &["/repo".into()]).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.title, "Test chat");
         assert_eq!(summary.preview, "Build it");
         assert_eq!(summary.model.as_deref(), Some("claude-test"));
+        assert_eq!(summary.permission_mode.as_deref(), Some("plan"));
 
         let large_file = directory.join("87654321-4321-4321-4321-cba987654321.jsonl");
         let mut large_history = String::from(
@@ -2010,7 +2196,7 @@ mod tests {
             "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-tail\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}\n{\"type\":\"custom-title\",\"customTitle\":\"Large chat\"}\n",
         );
         fs::write(&large_file, large_history).unwrap();
-        let large_summary = summarize_file(&large_file, &["/repo".into()]).unwrap();
+        let large_summary = summarize_file(&large_file, &mut Vec::new()).unwrap();
         assert_eq!(large_summary.preview, "Large history");
         assert_eq!(large_summary.title, "Large chat");
         assert_eq!(large_summary.model.as_deref(), Some("claude-tail"));
@@ -2197,7 +2383,7 @@ mod tests {
         .unwrap();
 
         let contents = fork_jsonl_contents(&source, "b", "new-session-id", "old-session-id").unwrap();
-        let lines: Vec<&str> = contents.lines().collect();
+        let lines: Vec<&str> = std::str::from_utf8(&contents).unwrap().lines().collect();
         assert_eq!(lines.len(), 3);
         let first: Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(first["sessionId"], "new-session-id");
@@ -2216,5 +2402,90 @@ mod tests {
         );
 
         fs::remove_dir_all(&directory).ok();
+    }
+
+    #[cfg(feature = "headless")]
+    #[tokio::test]
+    async fn transcript_tails_continue_a_known_prefix_and_restart_otherwise() {
+        let suffix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("l8git-claude-tail-{suffix}"));
+        let project = directory.join("projects/-work-tail");
+        fs::create_dir_all(&project).unwrap();
+        let file = project.join("one.jsonl");
+        let first = concat!(
+            "{\"type\":\"user\",\"uuid\":\"a\",\"cwd\":\"/work/tail\",\"message\":{\"content\":\"Grüße\"}}\n",
+            "{\"type\":\"user\",\"uuid\":\"b\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"out\"}]},",
+            "\"toolUseResult\":{\"stdout\":\"out\",\"stderr\":\"\",\"interrupted\":false,\"returnCode\":0,\"structuredPatch\":[]}}\n",
+        );
+        let more = "{\"type\":\"assistant\",\"uuid\":\"c\",\"message\":{\"id\":\"m\",\"content\":[]}}\n";
+        let config = Some(directory.to_str().unwrap().to_string());
+        let read = async |known: &str| {
+            let tail = claude_read_session_tail("/work/tail".into(), "one".into(), known.into(), config.clone());
+            serde_json::to_value(tail.await.unwrap()).unwrap()
+        };
+
+        fs::write(&file, first).unwrap();
+        let full = claude_read_session("/work/tail".into(), "one".into(), config.clone()).await.unwrap();
+        let mut full = serde_json::to_value(full).unwrap();
+        let start = read("").await;
+        assert_eq!(start["tail"], false);
+        assert_eq!(start["summary"], full["summary"]);
+        let result = full["entries"][1]["toolUseResult"].as_object_mut().unwrap();
+        assert!(result.remove("stdout").is_some() && result.remove("stderr").is_some());
+        assert_eq!(start["entries"], full["entries"]);
+
+        let tag = start["tag"].as_str().unwrap();
+        let unchanged = read(tag).await;
+        assert_eq!((&unchanged["tag"], &unchanged["tail"], &unchanged["entries"]), (&start["tag"], &json!(true), &json!([])));
+
+        fs::write(&file, format!("{first}{more}")).unwrap();
+        let grown = read(tag).await;
+        assert_eq!(grown["tail"], true);
+        assert_eq!(grown["entries"], json!([{"type": "assistant", "uuid": "c", "message": {"id": "m", "content": []}}]));
+        let whole = read("").await;
+        assert_eq!(whole["tag"], grown["tag"]);
+        for other in ["12", "0-", "999999999-0000000000000000", "-", "x-y"] {
+            assert_eq!(read(other).await, whole);
+        }
+
+        fs::write(&file, format!("{}{more}", first.replace("out", "OUT"))).unwrap();
+        let rewritten = read(tag).await;
+        assert_eq!(rewritten["tail"], false);
+        assert_eq!(rewritten["entries"].as_array().unwrap().len(), 3);
+
+        fs::write(&file, format!("{first}{}", more.trim_end())).unwrap();
+        let unfinished = read(tag).await;
+        assert_eq!((&unfinished["tag"], unfinished["entries"].as_array().unwrap().len()), (&json!(""), 1));
+
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn picked_transcript_entries_match_the_fully_parsed_ones() {
+        let full = |line: &str| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .filter(|entry| matches!(entry["type"].as_str(), Some("user" | "assistant")))
+                .map(|entry| sanitize_entry(entry).to_string())
+        };
+        for line in [
+            r#"{"type":"user","uuid":"a","cwd":"/x","message":{"id":"m","role":"user","content":"Grüße \u00e4 😀"},"timestamp":"t"}"#,
+            r#"{"type":"assistant","message":{"id":"m","model":"x","content":[{"type":"thinking","thinking":"t","signature":"s"},{"type":"text","text":"a"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"text","text":"output"}]}]},"toolUseResult":{"stdout":"o","stderr":"","originalFile":"big","structuredPatch":[{"lines":["+a","-b"]}]}}"#,
+            r#"{"type":"user","message":{"content":"plain tool output"},"toolUseResult":"Error: text"}"#,
+            r#"{"type":"user","message":{"content":"x"},"toolUseResult":[{"type":"text","text":"structuredPatch"}]}"#,
+            r#"{"type":"user","message":null,"toolUseResult":null,"promptId":7}"#,
+            r#"{"type":"progress","type":"user","message":{"content":"last duplicate wins"}}"#,
+            r#"{"type":"user","message":{"content":"lone \ud83d surrogate"}}"#,
+            r#"{"type":"user","cwd":"lone \ud83d surrogate","message":{"content":"x"}}"#,
+            r#"{"type":"user","message":{"content":"cut o"#,
+            r#"{"type":"progress","message":{"content":"x"}}"#,
+            r#"["user"]"#,
+            "",
+        ] {
+            let line = line.replace("\\\\", "\\");
+            let picked = transcript_entry(&line, &TRANSCRIPT_RESULT_KEYS).map(|entry| entry.get().to_owned());
+            assert_eq!(picked, full(&line), "{line}");
+        }
     }
 }

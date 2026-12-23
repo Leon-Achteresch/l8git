@@ -1,8 +1,10 @@
+use super::agents::tagged_value;
+
 pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Option<Result<Vec<u8>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
@@ -33,7 +35,8 @@ pub async fn dispatch(
             limit: usize,
             hide_t3_checkpoints: Option<bool>,
             search_paths: Option<bool>,
-            scan_limit: Option<usize>
+            scan_limit: Option<usize>,
+            view: Option<String>
         ) => {
             crate::git::repo_search_commits(
                 path,
@@ -45,10 +48,11 @@ pub async fn dispatch(
                 scan_limit,
             )
             .await
+            .map(|hits| crate::git::search_view(hits, view))
         }
 
-        "open_repo" (path: String, hide_t3_checkpoints: Option<bool>) => {
-            crate::git::open_repo(path, hide_t3_checkpoints).await
+        "open_repo" (path: String, hide_t3_checkpoints: Option<bool>, view: Option<String>) => {
+            crate::git::open_repo_view(path, hide_t3_checkpoints, view).await
         }
 
         "git_init_repo" (path: String) => {
@@ -63,9 +67,10 @@ pub async fn dispatch(
             path: String,
             skip: usize,
             limit: usize,
-            hide_t3_checkpoints: Option<bool>
+            hide_t3_checkpoints: Option<bool>,
+            view: Option<String>
         ) => {
-            crate::git::repo_log_page(path, skip, limit, hide_t3_checkpoints).await
+            crate::git::repo_log_view(path, skip, limit, hide_t3_checkpoints, view).await
         }
 
         "branch_push_remote" (path: String) => {
@@ -294,8 +299,8 @@ pub async fn dispatch(
             crate::git::repo_status_paths(path).await
         }
 
-        "repo_full_status" (path: String) => {
-            crate::git::repo_full_status(path).await
+        "repo_full_status" (path: String, view: Option<String>) => {
+            crate::git::repo_status_view(path, view).await
         }
 
         "stage_files" (path: String, files: Vec<String>) => {
@@ -355,12 +360,23 @@ pub async fn dispatch(
             crate::git::commit_signature_status(path, hash).await
         }
 
-        "repo_staged_diff" (path: String) => {
-            crate::git::repo_staged_diff(path).await
+        "repo_staged_diff" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::git::repo_staged_diff(path)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
-        "repo_file_diff" (path: String, file: String, untracked: bool, include_fingerprint: Option<bool>) => {
-            crate::git::repo_file_diff(path, file, untracked, include_fingerprint).await
+        "repo_file_diff" (
+            path: String,
+            file: String,
+            untracked: bool,
+            include_fingerprint: Option<bool>,
+            view: Option<String>,
+            known: Option<String>
+        ) => {
+            crate::git::repo_file_diff(path, file, untracked, include_fingerprint)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
         "repo_untracked_file_preview" (path: String, file: String) => {
@@ -395,12 +411,23 @@ pub async fn dispatch(
             crate::git::git_apply_reviewed_hunks(path, file, action, patches, expected_fingerprint).await
         }
 
-        "repo_commit_inspect" (path: String, commit: String) => {
-            crate::git::repo_commit_inspect(path, commit).await
+        "repo_commit_inspect" (path: String, commit: String, view: Option<String>, known: Option<String>) => {
+            crate::git::repo_commit_inspect(path, commit)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
-        "repo_commit_file_diff" (path: String, commit: String, file: String, previous_file: Option<String>) => {
-            crate::git::repo_commit_file_diff(path, commit, file, previous_file).await
+        "repo_commit_file_diff" (
+            path: String,
+            commit: String,
+            file: String,
+            previous_file: Option<String>,
+            view: Option<String>,
+            known: Option<String>
+        ) => {
+            crate::git::repo_commit_file_diff(path, commit, file, previous_file)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
         "add_to_gitignore" (path: String, patterns: Vec<String>, literal_paths: Option<bool>) => {
@@ -411,8 +438,10 @@ pub async fn dispatch(
             crate::git::git_check_ignore(path, file).await
         }
 
-        "list_stashes" (path: String) => {
-            crate::git::list_stashes(path).await
+        "list_stashes" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::git::list_stashes(path)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
         "git_stash_push" (
@@ -436,20 +465,38 @@ pub async fn dispatch(
             crate::git::git_stash_drop(path, index, expected_hash).await
         }
 
-        "git_stash_show" (path: String, index: u32, expected_hash: Option<String>) => {
-            crate::git::git_stash_show(path, index, expected_hash).await
+        "git_stash_show" (
+            path: String,
+            index: u32,
+            expected_hash: Option<String>,
+            view: Option<String>,
+            known: Option<String>
+        ) => {
+            crate::git::git_stash_show(path, index, expected_hash)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
-        "git_stash_file_diff" (path: String, index: u32, file: String, expected_hash: Option<String>, previous_file: Option<String>) => {
-            crate::git::git_stash_file_diff(path, index, file, expected_hash, previous_file).await
+        "git_stash_file_diff" (
+            path: String,
+            index: u32,
+            file: String,
+            expected_hash: Option<String>,
+            previous_file: Option<String>,
+            view: Option<String>,
+            known: Option<String>
+        ) => {
+            crate::git::git_stash_file_diff(path, index, file, expected_hash, previous_file)
+                .await
+                .and_then(|reply| tagged_value(reply, &view, known))
         }
 
         "git_stash_branch" (path: String, index: u32, name: String, expected_hash: String) => {
             crate::git::git_stash_branch(path, index, name, expected_hash).await
         }
 
-        "repo_branch_activity" (path: String) => {
-            crate::git::repo_branch_activity(path).await
+        "repo_branch_activity" (path: String, view: Option<String>) => {
+            crate::git::branch_activity_view(path, view).await
         }
 
         "repo_blame" (path: String, file: String, commit: Option<String>) => {
@@ -620,8 +667,8 @@ pub async fn dispatch(
             crate::git::repo_activity_buckets(path, since_days, bucket, include_merges).await
         }
 
-        "repos_overview" (paths: Vec<String>) => {
-            crate::git::repos_overview(paths).await
+        "repos_overview" (paths: Vec<String>, view: Option<String>) => {
+            crate::git::repos_overview_view(paths, view).await
         }
 
         "repo_range_commits" (
@@ -633,5 +680,76 @@ pub async fn dispatch(
             crate::git::repo_range_commits(path, base, head, limit).await
         }
 
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::state::{ConnectionHandle, DispatchCtx, ServerState, OUTBOX_CAPACITY};
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn unchanged_diffs_commits_and_stashes_answer_with_their_tag_only() {
+        let repo = std::env::temp_dir().join(format!("l8gitd-dispatch-git-tag-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let identity = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let output = crate::cmd::git_command().arg("-C").arg(&repo).args(identity).args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        let write = |text: &str| std::fs::write(repo.join("a.txt"), text).unwrap();
+        git(&["init", "-q"]);
+        write("one\n");
+        git(&["add", "a.txt"]);
+        git(&["commit", "-qm", "first"]);
+        write("two\n");
+        git(&["stash", "push", "-qm", "parked"]);
+        write("three\n");
+        git(&["add", "a.txt"]);
+        write("four\n");
+
+        let (tx, _rx) = tokio::sync::mpsc::channel(OUTBOX_CAPACITY);
+        let state = ServerState::new("host".into(), [5u8; 32], vec![repo.clone()]);
+        let ctx = DispatchCtx::new(state, Arc::new(ConnectionHandle::new(1, tx)), 1, "test");
+        let call = async |cmd: &str, args: &Value, view: Value, known: Value| {
+            let mut args = args.clone();
+            args["path"] = json!(repo.to_string_lossy());
+            args["view"] = view;
+            args["known"] = known;
+            serde_json::from_slice::<Value>(&dispatch(cmd, args, &ctx).await.unwrap().unwrap()).unwrap()
+        };
+        let head = git(&["rev-parse", "HEAD"]);
+        let stash = git(&["rev-parse", "stash@{0}"]);
+        let calls = [
+            ("repo_staged_diff", json!({}), "+three"),
+            ("repo_file_diff", json!({"file": "a.txt", "untracked": false}), "+four"),
+            ("repo_commit_inspect", json!({"commit": head}), "first"),
+            ("repo_commit_file_diff", json!({"commit": head, "file": "a.txt"}), "+one"),
+            ("list_stashes", json!({}), "parked"),
+            ("git_stash_show", json!({"index": 0, "expectedHash": stash}), "a.txt"),
+            ("git_stash_file_diff", json!({"index": 0, "file": "a.txt", "expectedHash": stash}), "+two"),
+        ];
+        for (cmd, args, expected) in &calls {
+            let plain = call(cmd, args, json!(null), json!("ignored")).await;
+            assert!(plain.to_string().contains(expected), "{cmd}: {plain}");
+            assert_eq!(call(cmd, args, json!("other"), json!(null)).await, plain, "{cmd}");
+            let first = call(cmd, args, json!("compact"), json!("")).await;
+            assert_eq!(first["data"], plain, "{cmd}");
+            let same = call(cmd, args, json!("compact"), first["tag"].clone()).await;
+            assert_eq!(same, json!({ "tag": first["tag"] }), "{cmd}");
+        }
+
+        let (cmd, args, _) = &calls[0];
+        let before = call(cmd, args, json!("compact"), json!("")).await;
+        git(&["add", "a.txt"]);
+        let after = call(cmd, args, json!("compact"), before["tag"].clone()).await;
+        assert!(after["data"].as_str().unwrap().contains("+four"));
+        git(&["reset", "-q", "--hard"]);
+        let empty = call(cmd, args, json!("compact"), after["tag"].clone()).await;
+        assert_eq!(empty["data"], json!(""));
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 }

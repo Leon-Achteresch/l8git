@@ -16,10 +16,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { formatDate, formatRelative } from '@/lib/format';
 import { reflogActionTone, type ReflogEntry } from '@/lib/reflog-format';
+import { useRowT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { Copy, Eye, GitBranch, MoreHorizontal, RotateCcw } from 'lucide-react';
-import { m } from 'motion/react';
-import { useTranslation } from 'react-i18next';
 
 const TONE_VARIANT = {
   merge: 'info',
@@ -46,13 +45,13 @@ export function ReflogRow({
   onInspect: (entry: ReflogEntry) => void;
   onCreateBranch: (entry: ReflogEntry) => void;
 }) {
-  const { t } = useTranslation();
+  const t = useRowT();
   const variant = TONE_VARIANT[reflogActionTone(entry.action)];
 
   return (
     <ContextMenu deferMount>
       <ContextMenuTrigger asChild>
-        <m.div className='flex items-center gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-2 transition-colors hover:border-border hover:bg-card/70'>
+        <div className='flex items-center gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-2 transition-colors hover:border-border hover:bg-card/70'>
           <span className='hidden w-20 shrink-0 font-mono text-[0.6875rem] text-muted-foreground sm:inline'>
             {entry.selector}
           </span>
@@ -120,7 +119,7 @@ export function ReflogRow({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </m.div>
+        </div>
       </ContextMenuTrigger>
       <ContextMenuContent className='min-w-64'>
         <ContextMenuItem onSelect={() => onInspect(entry)}><Eye className='size-3.5' />{t('recovery.inspectCommit')}</ContextMenuItem>

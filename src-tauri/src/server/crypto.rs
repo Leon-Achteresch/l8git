@@ -1,14 +1,16 @@
+use std::mem::MaybeUninit;
+
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use base64::Engine as _;
-use chacha20poly1305::aead::{Aead, KeyInit};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use hkdf::Hkdf;
-use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngCore;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use x25519_dalek::{EphemeralSecret, PublicKey};
+use zeroize::Zeroizing;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const HANDSHAKE_CONTEXT: &[u8] = b"l8git-hs-v1";
@@ -18,6 +20,7 @@ pub const HKDF_INFO: &[u8] = b"l8git-remote-v1";
 pub const PSK_LEN: usize = 32;
 pub const HOST_ID_LEN: usize = 16;
 pub const HELLO_NONCE_LEN: usize = 16;
+const TAG_LEN: usize = 16;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -75,7 +78,7 @@ fn decode_key(value: &str, label: &str) -> Result<[u8; 32], String> {
 }
 
 fn tag(psk: &[u8; PSK_LEN], context: &[u8], client_eph: &[u8], server_eph: &[u8], nonce: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as HmacKeyInit>::new_from_slice(psk).expect("hmac accepts any key length");
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(psk).expect("hmac accepts any key length");
     mac.update(context);
     mac.update(client_eph);
     mac.update(server_eph);
@@ -99,25 +102,40 @@ fn nonce_bytes(counter: u64) -> [u8; 12] {
     out
 }
 
+struct Cipher(Zeroizing<MaybeUninit<LessSafeKey>>);
+
+impl Cipher {
+    fn new(key: &[u8]) -> Self {
+        let key = UnboundKey::new(&CHACHA20_POLY1305, key).expect("session keys are 32 bytes long");
+        Self(Zeroizing::new(MaybeUninit::new(LessSafeKey::new(key))))
+    }
+
+    fn key(&self) -> &LessSafeKey {
+        unsafe { self.0.assume_init_ref() }
+    }
+}
+
 pub struct Sealer {
-    cipher: ChaCha20Poly1305,
+    cipher: Cipher,
     counter: u64,
 }
 
 impl Sealer {
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
         let nonce = nonce_bytes(self.counter);
-        let ciphertext = self
+        let mut frame = Vec::with_capacity(nonce.len() + plaintext.len() + TAG_LEN);
+        frame.extend_from_slice(&nonce);
+        frame.extend_from_slice(plaintext);
+        let tag = self
             .cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext)
+            .key()
+            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut frame[nonce.len()..])
             .map_err(|_| "encryption failed".to_string())?;
+        frame.extend_from_slice(tag.as_ref());
         self.counter = self
             .counter
             .checked_add(1)
             .ok_or_else(|| "nonce counter exhausted".to_string())?;
-        let mut frame = Vec::with_capacity(nonce.len() + ciphertext.len());
-        frame.extend_from_slice(&nonce);
-        frame.extend_from_slice(&ciphertext);
         Ok(frame)
     }
 
@@ -128,31 +146,34 @@ impl Sealer {
 }
 
 pub struct Opener {
-    cipher: ChaCha20Poly1305,
+    cipher: Cipher,
     counter: u64,
 }
 
 impl Opener {
-    pub fn open(&mut self, frame: &[u8]) -> Result<Vec<u8>, String> {
-        if frame.len() < 12 + 16 {
+    pub fn open(&mut self, mut frame: Vec<u8>) -> Result<Vec<u8>, String> {
+        if frame.len() < 12 + TAG_LEN {
             return Err("frame too short".into());
         }
         let expected = nonce_bytes(self.counter);
         if frame[..12] != expected {
             return Err("unexpected frame counter".into());
         }
-        let plaintext = self
+        let length = self
             .cipher
-            .decrypt(Nonce::from_slice(&expected), &frame[12..])
-            .map_err(|_| "frame authentication failed".to_string())?;
+            .key()
+            .open_within(Nonce::assume_unique_for_key(expected), Aad::empty(), &mut frame, 12..)
+            .map_err(|_| "frame authentication failed".to_string())?
+            .len();
         self.counter = self
             .counter
             .checked_add(1)
             .ok_or_else(|| "nonce counter exhausted".to_string())?;
-        Ok(plaintext)
+        frame.truncate(length);
+        Ok(frame)
     }
 
-    pub fn open_json(&mut self, frame: &[u8]) -> Result<serde_json::Value, String> {
+    pub fn open_json(&mut self, frame: Vec<u8>) -> Result<serde_json::Value, String> {
         let raw = self.open(frame)?;
         serde_json::from_slice(&raw).map_err(|e| format!("frame is not valid JSON: {e}"))
     }
@@ -194,8 +215,7 @@ fn derive(
     let mut okm = [0u8; 64];
     hk.expand(HKDF_INFO, &mut okm)
         .expect("64 bytes is a valid hkdf output length");
-    let k_c2s = Key::from_slice(&okm[..32]);
-    let k_s2c = Key::from_slice(&okm[32..]);
+    let (k_c2s, k_s2c) = okm.split_at(32);
     let (send, recv) = if server_side {
         (k_s2c, k_c2s)
     } else {
@@ -203,11 +223,11 @@ fn derive(
     };
     Session {
         sealer: Sealer {
-            cipher: ChaCha20Poly1305::new(send),
+            cipher: Cipher::new(send),
             counter: 0,
         },
         opener: Opener {
-            cipher: ChaCha20Poly1305::new(recv),
+            cipher: Cipher::new(recv),
             counter: 0,
         },
         auth_tag: tag(psk, AUTH_CONTEXT, client_eph, server_eph, nonce),
@@ -335,11 +355,11 @@ mod tests {
             let up = serde_json::json!({"type":"req","id":i,"cmd":"repo_status","args":{}});
             let frame = client.sealer.seal_json(&up).unwrap();
             assert_eq!(frame[..8], i.to_le_bytes());
-            assert_eq!(server.opener.open_json(&frame).unwrap(), up);
+            assert_eq!(server.opener.open_json(frame).unwrap(), up);
 
             let down = serde_json::json!({"type":"res","id":i,"ok":true,"data":{"branch":"main"}});
             let frame = server.sealer.seal_json(&down).unwrap();
-            assert_eq!(client.opener.open_json(&frame).unwrap(), down);
+            assert_eq!(client.opener.open_json(frame).unwrap(), down);
         }
     }
 
@@ -352,13 +372,25 @@ mod tests {
     }
 
     #[test]
+    fn frames_keep_the_exact_bytes_of_the_wire_protocol() {
+        let plain = br#"{"type":"ping","t":1}"#;
+        let known = "0201000000000000000000001bd01940bda02411a9aa35d20dd53ea7257d002c35414055dd2eccf02d097650c22726d4d7";
+        let mut sealer = Sealer { cipher: Cipher::new(&[7; 32]), counter: 258 };
+        let mut opener = Opener { cipher: Cipher::new(&[7; 32]), counter: 258 };
+        let frame = sealer.seal(plain).unwrap();
+        assert_eq!(crate::hex(&frame), known);
+        assert_eq!(opener.open(frame).unwrap(), plain);
+        assert_eq!((sealer.counter, opener.counter), (259, 259));
+    }
+
+    #[test]
     fn tampered_and_truncated_frames_are_rejected() {
         let (mut client, mut server) = pair();
         let mut frame = client.sealer.seal(b"{\"type\":\"ping\",\"t\":1}").unwrap();
         let last = frame.len() - 1;
         frame[last] ^= 0x01;
-        assert!(server.opener.open(&frame).is_err());
-        assert!(server.opener.open(&[0u8; 4]).is_err());
+        assert!(server.opener.open(frame).is_err());
+        assert!(server.opener.open(vec![0u8; 4]).is_err());
     }
 
     #[test]
@@ -368,11 +400,11 @@ mod tests {
         let second = client.sealer.seal(b"{\"t\":1}").unwrap();
         let third = client.sealer.seal(b"{\"t\":2}").unwrap();
 
-        assert!(server.opener.open(&first).is_ok());
-        assert!(server.opener.open(&first).is_err());
-        assert!(server.opener.open(&third).is_err());
-        assert!(server.opener.open(&second).is_ok());
-        assert!(server.opener.open(&third).is_ok());
+        assert!(server.opener.open(first.clone()).is_ok());
+        assert!(server.opener.open(first).is_err());
+        assert!(server.opener.open(third.clone()).is_err());
+        assert!(server.opener.open(second).is_ok());
+        assert!(server.opener.open(third).is_ok());
     }
 
     #[test]

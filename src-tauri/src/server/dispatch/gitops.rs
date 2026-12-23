@@ -2,7 +2,7 @@ pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
     ctx: &crate::server::state::DispatchCtx,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Option<Result<Vec<u8>, String>> {
     let args: &serde_json::Value = args.borrow();
     crate::dispatch_table! { cmd, args, ctx;
 
@@ -224,8 +224,8 @@ mod tests {
             let out = super::dispatch(cmd, json!({}), &ctx).await;
             let result = out.unwrap_or_else(|| panic!("{cmd} nicht registriert"));
             assert_eq!(
-                result,
-                Err(crate::coded!(ServerMissingArgument, name = missing)),
+                result.err(),
+                Some(crate::coded!(ServerMissingArgument, name = missing)),
                 "{cmd}"
             );
         }
@@ -241,7 +241,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(out, Err(crate::coded!(ServerMissingArgument, name = "path")));
+        assert_eq!(out.err(), Some(crate::coded!(ServerMissingArgument, name = "path")));
 
         let out = super::dispatch(
             "branch_cleanup_candidates",
@@ -250,12 +250,12 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(out, Err(crate::coded!(ServerMissingArgument, name = "path")));
+        assert_eq!(out.err(), Some(crate::coded!(ServerMissingArgument, name = "path")));
 
         let out = super::dispatch("lfs_pointer_info", json!({ "filePath": "a.bin" }), &ctx)
             .await
             .unwrap();
-        assert_eq!(out, Err(crate::coded!(ServerMissingArgument, name = "path")));
+        assert_eq!(out.err(), Some(crate::coded!(ServerMissingArgument, name = "path")));
     }
 
     #[tokio::test]

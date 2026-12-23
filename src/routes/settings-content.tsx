@@ -35,11 +35,15 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StaggerCard } from "@/components/motion/stagger-card";
-import { AddGitAccount } from "@/components/repo/git-account/add-git-account";
+import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { GitAccountRow } from "@/components/repo/git-account/git-account-row";
+
+const AddGitAccount = deferredDialog(() =>
+  import("@/components/repo/git-account/add-git-account").then((m) => m.AddGitAccount),
+);
 import { AnimationsCard } from "@/components/settings/animations-card";
 import { BranchCleanupCard } from "@/components/settings/branch-cleanup-card";
 import { RemoteServerCard } from "@/components/settings/remote-server-card";
@@ -50,6 +54,7 @@ import { HotkeysSection } from "@/components/settings/hotkeys-section";
 import { JiraCard } from "@/components/settings/jira-card";
 import { InterfaceElementsCard } from "@/components/settings/interface-elements-card";
 import { NotificationsCard } from "@/components/settings/notifications-card";
+import { MountLater } from "@/components/ui/mount-later";
 import { SidebarCustomizeSection } from "@/components/settings/sidebar-customize-section";
 import { Button } from "@/components/ui/button";
 import {
@@ -93,6 +98,39 @@ interface NavItemDef {
 interface NavGroupDef {
   label: string;
   items: NavItemDef[];
+}
+
+function SettingsSearch({ onQuery }: { onQuery: (query: string) => void }) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const change = (value: string) => {
+    setQuery(value);
+    onQuery(value.trim().toLowerCase());
+  };
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        type="search"
+        aria-label={t("audit.settingsSearch")}
+        placeholder={t("audit.settingsSearch")}
+        value={query}
+        onChange={(e) => change(e.target.value)}
+        className="h-8 pl-8 pr-7 text-xs"
+      />
+      {query && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={() => change("")}
+          className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export function Settings() {
@@ -215,16 +253,6 @@ export function Settings() {
   useEffect(() => { setCommitTemplateDraft(messageTemplate); }, [messageTemplate]);
   useEffect(() => { setAiLanguageDraft(aiOutputLanguage); }, [aiOutputLanguage]);
   useEffect(() => { setAiApiKeyDraft(aiProviderApiKey); }, [aiProviderApiKey]);
-  useEffect(() => {
-    void import("@/lib/secure-storage").then(({ secureGet, AI_KEY_KEYRING_KEY }) =>
-      secureGet(AI_KEY_KEYRING_KEY).then((v) => {
-        if (v != null) {
-          setAiProviderApiKey(v);
-          setAiApiKeyDraft(v);
-        }
-      }).catch(() => {}),
-    );
-  }, [setAiProviderApiKey]);
   useEffect(() => { setAiModelDraft(aiProviderModel); }, [aiProviderModel]);
   useEffect(() => { setAiBaseUrlDraft(aiProviderBaseUrl); }, [aiProviderBaseUrl]);
 
@@ -256,7 +284,9 @@ export function Settings() {
 
   const mainRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
-  const [settingsQuery, setSettingsQuery] = useState("");
+  const queryRef = useRef("");
+  const sectionsMountedRef = useRef(false);
+  const [isSearching, setIsSearching] = useState(false);
   const locationHash = useRouterState({ select: (s) => s.location.hash });
   const [activeSection, setActiveSection] = useState(locationHash ? locationHash.replace(/^#/, "") : "sidebar");
 
@@ -301,8 +331,28 @@ export function Settings() {
     }
   }
 
-  const isSearching = settingsQuery.trim().length > 0;
-  const normalizedQuery = settingsQuery.trim().toLowerCase();
+  const aiKeyLoadedRef = useRef(false);
+  const aiApiKeyDraftRef = useRef(aiApiKeyDraft);
+  aiApiKeyDraftRef.current = aiApiKeyDraft;
+  useEffect(() => {
+    if (aiKeyLoadedRef.current || (!isSearching && activeSection !== "ai")) return;
+    aiKeyLoadedRef.current = true;
+    const startDraft = aiApiKeyDraftRef.current;
+    const startStored = useCommitPrefs.getState().aiProviderApiKey;
+    void import("@/lib/secure-storage").then(({ secureGet, AI_KEY_KEYRING_KEY }) =>
+      secureGet(AI_KEY_KEYRING_KEY).then((v) => {
+        if (v == null) return;
+        if (
+          aiApiKeyDraftRef.current !== startDraft ||
+          useCommitPrefs.getState().aiProviderApiKey !== startStored
+        ) {
+          return;
+        }
+        setAiProviderApiKey(v);
+        setAiApiKeyDraft(v);
+      }).catch(() => {}),
+    );
+  }, [activeSection, isSearching, setAiProviderApiKey]);
 
   const allSectionsMeta = useMemo(() => [
     { id: "sidebar", title: t("settings.sidebarSectionTitle"), subtitle: t("settings.sidebarSectionSubtitle"), icon: PanelLeft },
@@ -323,21 +373,30 @@ export function Settings() {
 
   const [matchedSectionIds, setMatchedSectionIds] = useState<string[] | null>(null);
 
-  useEffect(() => {
-    if (!isSearching) {
-      setMatchedSectionIds(null);
-      return;
-    }
-    setMatchedSectionIds(
-      allSectionsMeta
-        .filter((meta) => {
-          const el = sectionRefs.current[meta.id];
-          const text = `${el?.textContent ?? ""} ${meta.title} ${meta.subtitle}`;
-          return text.toLowerCase().includes(normalizedQuery);
-        })
-        .map((meta) => meta.id),
-    );
-  }, [allSectionsMeta, isSearching, normalizedQuery]);
+  const matchSections = useCallback(() => {
+    const next = allSectionsMeta
+      .filter((meta) => {
+        const el = sectionRefs.current[meta.id];
+        const text = `${el?.textContent ?? ""} ${meta.title} ${meta.subtitle}`;
+        return text.toLowerCase().includes(queryRef.current);
+      })
+      .map((meta) => meta.id);
+    setMatchedSectionIds((prev) => (prev?.join() === next.join() ? prev : next));
+  }, [allSectionsMeta]);
+
+  useLayoutEffect(() => {
+    sectionsMountedRef.current = isSearching;
+    if (isSearching) matchSections();
+    else setMatchedSectionIds(null);
+  }, [isSearching, matchSections]);
+
+  const handleQuery = useCallback((query: string) => {
+    queryRef.current = query;
+    startTransition(() => {
+      setIsSearching(query !== "");
+      if (query && sectionsMountedRef.current) matchSections();
+    });
+  }, [matchSections]);
 
   function renderHeader(Icon: React.ElementType, title: string, subtitle: string) {
     return (
@@ -385,28 +444,7 @@ export function Settings() {
         </div>
 
         <div className="px-3 pb-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="search"
-              aria-label={t("audit.settingsSearch")}
-              placeholder={t("audit.settingsSearch")}
-              value={settingsQuery}
-              onChange={(e) => setSettingsQuery(e.target.value)}
-              className="h-8 pl-8 pr-7 text-xs"
-            />
-            {settingsQuery && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => setSettingsQuery("")}
-                className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </Button>
-            )}
-          </div>
+          <SettingsSearch onQuery={handleQuery} />
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2 pb-6">
@@ -460,6 +498,7 @@ export function Settings() {
         ref={mainRef}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
+        <MountLater>
         <div className="mx-auto max-w-3xl space-y-6 px-6 py-6">
           {isSearching && matchedSectionIds?.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-muted/20 p-8 text-center">
@@ -472,7 +511,9 @@ export function Settings() {
               {renderHeader(PanelLeft, t("settings.sidebarSectionTitle"), t("settings.sidebarSectionSubtitle"))}
               <ShellLayoutCard />
               <LayoutPrefsCard />
-              <SidebarCustomizeSection />
+              <MountLater steps={isSearching ? 0 : 1}>
+                <SidebarCustomizeSection />
+              </MountLater>
             </section>
           )}
 
@@ -1283,6 +1324,7 @@ export function Settings() {
             </section>
           )}
         </div>
+        </MountLater>
       </main>
 
       <AddGitAccount

@@ -3,7 +3,6 @@ import { mapConcurrent } from "./async-cache";
 import { readPullRequests } from "./provider-reads";
 import { providerRetryAt, withProviderRead } from './provider-rate-limit';
 import { translateKnownError } from './error-toast';
-import { trackPullRequests, trackWorkflowRuns } from "./notifications";
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 
@@ -73,29 +72,43 @@ async function loadRepo(
   let error: InboxRepoError | null = null;
   try {
     prs = await readPullRequests(path);
-    trackPullRequests(path, prs);
+    void import("./notifications").then((m) => m.trackPullRequests(path, prs)).catch(() => {});
   } catch (e) {
     error = errorFor(e);
     if (error.retryAt) return { input: null, error };
   }
 
-  let defaultBranch: string | null = null;
-  try {
-    defaultBranch = await withProviderRead(path, () => invoke<string | null>("pr_default_branch", { path }));
-  } catch (e) {
-    defaultBranch = null;
-    if (providerRetryAt(e)) return { input: { path, repoName, viewerLogin, prs, runs: [], defaultBranch }, error: errorFor(e) };
-  }
+  const [branchResult, runsResult] = await Promise.all([
+    withProviderRead(path, () => invoke<string | null>("pr_default_branch", { path })).then(
+      (value) => ({ ok: true as const, value }),
+      (err) => ({ ok: false as const, err }),
+    ),
+    caps.can_workflows
+      ? withProviderRead(path, () => invoke<InboxWorkflowRun[]>("list_workflow_runs", { path })).then(
+          (value) => ({ ok: true as const, value }),
+          (err) => ({ ok: false as const, err }),
+        )
+      : Promise.resolve({ ok: true as const, value: [] as InboxWorkflowRun[] }),
+  ]);
 
   let runs: InboxWorkflowRun[] = [];
-  if (caps.can_workflows) {
-    try {
-      runs = await withProviderRead(path, () => invoke<InboxWorkflowRun[]>("list_workflow_runs", { path }));
-      trackWorkflowRuns(path, runs);
-    } catch (e) {
-      error ??= errorFor(e);
-      runs = [];
+  if (runsResult.ok) {
+    runs = runsResult.value;
+    if (caps.can_workflows) {
+      void import("./notifications").then((m) => m.trackWorkflowRuns(path, runs)).catch(() => {});
     }
+  }
+
+  if (!branchResult.ok && providerRetryAt(branchResult.err)) {
+    return {
+      input: { path, repoName, viewerLogin, prs, runs, defaultBranch: null },
+      error: errorFor(branchResult.err),
+    };
+  }
+  const defaultBranch = branchResult.ok ? branchResult.value : null;
+
+  if (!runsResult.ok) {
+    error ??= errorFor(runsResult.err);
   }
 
   if (error && prs.length === 0 && runs.length === 0) {
