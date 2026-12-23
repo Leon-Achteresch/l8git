@@ -15,7 +15,7 @@ import { Button } from '~/components/ui/button';
 import { Glass } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
-import type { NativeAgentProvider } from '~/lib/agents/stores';
+import { useChatStore, type NativeAgentProvider } from '~/lib/agents/stores';
 
 import type {
   AgentConversation,
@@ -66,14 +66,14 @@ function TurnErrorRow({ message }: { message: string }) {
 
 export function AgentTranscript({
   provider,
-  conversation,
+  threadId,
   requests,
   scrollSignal,
   header,
   contentBottomInset = 12,
 }: {
   provider: NativeAgentProvider;
-  conversation: AgentConversation | undefined;
+  threadId: string | null;
   requests: readonly AgentPendingRequest[];
   scrollSignal: number;
   header?: React.ReactNode;
@@ -82,7 +82,11 @@ export function AgentTranscript({
   const listRef = React.useRef<FlatList<TranscriptRow>>(null);
   const [visibleTurns, setVisibleTurns] = React.useState(INITIAL_VISIBLE_TURNS);
   const [awayFromBottom, setAwayFromBottom] = React.useState(false);
-  const threadId = conversation?.threadId ?? null;
+  const conversation = useChatStore<AgentConversation | undefined>(
+    provider,
+    (state) => (threadId ? state.conversations[threadId] : undefined),
+    undefined
+  );
 
   React.useEffect(() => {
     setVisibleTurns(INITIAL_VISIBLE_TURNS);
