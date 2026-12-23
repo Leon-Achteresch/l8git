@@ -49,6 +49,7 @@ function PrList({ q }: { q: HubQuery<HubPr[]> }) {
 export function HomeView({ account, sidebar }: { account: HubAccount; sidebar: HubQuery<HubSidebar> }) {
   const { t, i18n } = useTranslation();
   const nav = useHubNav();
+  const openRepo = useCallback((fullName: string) => nav("repo", fullName), [nav]);
   const contributions = useHubQuery(account, "contributions", (ad, a) => ad.contributions(a));
   const reviews = useHubQuery(account, "pulls:review", (ad, a) => ad.pulls(a, "review"));
   const mine = useHubQuery(account, "pulls:authored", (ad, a) => ad.pulls(a, "authored"));
@@ -116,7 +117,7 @@ export function HomeView({ account, sidebar }: { account: HubAccount; sidebar: H
           {sidebar.data ? (
             <div className="grid divide-border/40 md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40">
               {sidebar.data.repos.slice(0, 8).map((r) => (
-                <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
+                <RepoRow key={r.fullName} repo={r} onOpen={openRepo} />
               ))}
             </div>
           ) : sidebar.error ? (
@@ -184,6 +185,7 @@ export function PullsView({ account, initial }: { account: HubAccount; initial: 
 export function ReposView({ account, starred }: { account: HubAccount; starred?: boolean }) {
   const { t } = useTranslation();
   const nav = useHubNav();
+  const openRepo = useCallback((fullName: string) => nav("repo", fullName), [nav]);
   const refresh = useHubStore((s) => s.refresh);
   const [filter, setFilter] = useState("");
   const [creating, setCreating] = useState(false);
@@ -202,11 +204,11 @@ export function ReposView({ account, starred }: { account: HubAccount; starred?:
     (pair: HubRepo[]) => (
       <div key={pair[0].fullName} className="grid md:grid-cols-2 [&>*]:border-b [&>*]:border-border/40 md:[&>*:nth-child(odd)]:border-r">
         {pair.map((r) => (
-          <RepoRow key={r.fullName} repo={r} onOpen={() => nav("repo", r.fullName)} />
+          <RepoRow key={r.fullName} repo={r} onOpen={openRepo} />
         ))}
       </div>
     ),
-    [nav],
+    [openRepo],
   );
   return (
     <div>
