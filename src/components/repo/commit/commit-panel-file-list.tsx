@@ -1,5 +1,6 @@
 import { useVirtualPoolSlots } from "@/lib/virtual-pool";
 import { readRepoScroll, readRepoViewState, saveRepoViewState } from "@/lib/repo-view-state";
+import { rememberedViewport } from "@/lib/remembered-viewport";
 import { useRememberedRepoScroll } from "@/lib/use-remembered-repo-scroll";
 import {
   ContextMenu,
@@ -52,6 +53,8 @@ import { ChevronDown as ChevronDownData, ChevronRight as ChevronRightData } from
 import { MorphIcon } from "@/components/ui/morph-icon";
 
 type SectionId = "conflicts" | "staged" | "unstaged";
+
+const filesViewport = rememberedViewport();
 
 type ListItem =
   | { type: "header"; id: SectionId; label: string; count: number; conflict?: boolean }
@@ -545,6 +548,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   }, [listItems]);
 
   const virtualizer = useVirtualizer({
+    ...filesViewport,
     count: listItems.length,
     initialOffset: () => readRepoScroll(activePath, "filesScroll", scrollContext),
     getScrollElement: () => scrollerRef.current,
