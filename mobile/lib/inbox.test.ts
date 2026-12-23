@@ -4,6 +4,8 @@ import {
   buildInboxSections,
   checkStateForRun,
   inboxBadgeCount,
+  inboxSectionsForRepo,
+  mergeInboxSections,
   resolveDefaultBranch,
   type InboxPullRequest,
   type InboxRepoInput,
@@ -58,6 +60,41 @@ function repo(overrides: Partial<InboxRepoInput> & { hostId: string }): InboxRep
 }
 
 describe('inbox aggregation', () => {
+  it('merges per-repo sections into the same result as one combined build', () => {
+    const repos = ['a', 'b'].map((hostId, index) =>
+      repo({
+        hostId,
+        viewerLogin: 'me',
+        prs: [
+          pr({ number: 1, author: 'me', updated_at: '2026-01-05T00:00:00Z' }),
+          pr({ number: 2, author: 'me', updated_at: `2026-01-0${6 + index}T00:00:00Z` }),
+          pr({ number: 3, author: 'me', updated_at: 'invalid' }),
+          pr({ number: 4, reviewers: [{ login: 'Me', avatar: null }] }),
+        ],
+        runs: [run({ id: index + 1, conclusion: 'failure' })],
+      })
+    );
+    const merged = mergeInboxSections(
+      repos.map(({ viewerLogin, ...base }) => inboxSectionsForRepo(base, viewerLogin))
+    );
+    expect(merged).toEqual(buildInboxSections(repos));
+    expect(merged.myPrs.map((item) => item.key)).toEqual([
+      'b:/repos/b#2',
+      'a:/repos/a#2',
+      'a:/repos/a#1',
+      'b:/repos/b#1',
+      'a:/repos/a#3',
+      'b:/repos/b#3',
+    ]);
+  });
+
+  it('reuses the sections of an unchanged repo until the viewer changes', () => {
+    const { viewerLogin: _, ...base } = repo({ hostId: 'a', prs: [pr({ number: 1, author: 'me' })] });
+    const mine = inboxSectionsForRepo(base, 'me');
+    expect(inboxSectionsForRepo(base, 'me')).toBe(mine);
+    expect(inboxSectionsForRepo(base, 'other').myPrs).toEqual([]);
+  });
+
   it('splits my pull requests from the review queue per viewer login', () => {
     const sections = buildInboxSections([
       repo({

@@ -65,9 +65,7 @@ export const AgentThreadRow = React.memo(function AgentThreadRow({
           />
         ) : null}
 
-        <View style={{ opacity: entry.stale ? 0.55 : 1 }}>
-          <ProviderMark provider={entry.provider} size={42} />
-        </View>
+        <ProviderMark provider={entry.provider} size={42} dimmed={entry.stale} />
 
         <View className="min-w-0 flex-1 gap-1">
           <View className="flex-row items-start gap-2">

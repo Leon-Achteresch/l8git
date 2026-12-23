@@ -1,16 +1,28 @@
 import * as Haptics from 'expo-haptics';
 import * as React from 'react';
-import { Platform, Pressable, View, type ViewStyle } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import {
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 
+import { palette } from '~/lib/theme';
 import { cn } from '~/lib/utils';
 
-const PRESS_IN = { duration: 90 } as const;
-const PRESS_OUT = { duration: 180 } as const;
+const PRESS_IN_MS = 90;
+const PRESS_OUT_MS = 180;
+const PRESS_EASING = Easing.inOut(Easing.quad);
+const PRESS_SCALE = { inputRange: [0, 1], outputRange: [1, 0.988] };
+
+const styles = StyleSheet.create({
+  clip: { overflow: 'hidden' },
+  highlight: { backgroundColor: palette.accent },
+});
 
 export type PressableRowProps = {
   children: React.ReactNode;
@@ -41,16 +53,19 @@ export function PressableRow({
   className,
   style,
 }: PressableRowProps) {
-  const pressed = useSharedValue(0);
+  const [pressed] = React.useState(() => new Animated.Value(0));
+  const scale = React.useMemo(() => pressed.interpolate(PRESS_SCALE), [pressed]);
+  const reducedMotion = useReducedMotion();
   const interactive = Boolean(onPress || onLongPress) && !disabled;
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - pressed.value * 0.012 }],
-  }));
-
-  const highlightStyle = useAnimatedStyle(() => ({
-    opacity: pressed.value,
-  }));
+  const animatePress = (toValue: number, duration: number) => {
+    Animated.timing(pressed, {
+      toValue,
+      duration: reducedMotion ? 0 : duration,
+      easing: PRESS_EASING,
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+  };
 
   const handleLongPress = React.useCallback(() => {
     if (!onLongPress) {
@@ -63,7 +78,7 @@ export function PressableRow({
   }, [haptic, onLongPress]);
 
   return (
-    <Animated.View style={[animatedStyle, style]} className={cn(!flat && 'overflow-hidden')}>
+    <Animated.View style={[!flat && styles.clip, { transform: [{ scale }] }, style]}>
       <Pressable
         accessibilityRole={interactive ? 'button' : undefined}
         accessibilityLabel={accessibilityLabel}
@@ -71,12 +86,8 @@ export function PressableRow({
         onPress={onPress}
         onLongPress={onLongPress ? handleLongPress : undefined}
         delayLongPress={280}
-        onPressIn={() => {
-          pressed.value = withTiming(1, PRESS_IN);
-        }}
-        onPressOut={() => {
-          pressed.value = withTiming(0, PRESS_OUT);
-        }}
+        onPressIn={() => animatePress(1, PRESS_IN_MS)}
+        onPressOut={() => animatePress(0, PRESS_OUT_MS)}
         className={cn(
           'relative',
           !flat && 'bg-card',
@@ -90,8 +101,7 @@ export function PressableRow({
         {interactive ? (
           <Animated.View
             pointerEvents="none"
-            style={highlightStyle}
-            className="bg-accent absolute bottom-0 left-0 right-0 top-0"
+            style={[StyleSheet.absoluteFill, styles.highlight, { opacity: pressed }]}
           />
         ) : null}
         {children}

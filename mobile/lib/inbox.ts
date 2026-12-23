@@ -95,6 +95,8 @@ export type InboxRepoInput = {
   defaultBranch?: string | null;
 };
 
+export type InboxRepoBase = Omit<InboxRepoInput, 'viewerLogin'>;
+
 export type InboxRepoError = {
   hostId: string;
   path: string;
@@ -268,10 +270,9 @@ function toPrItem(repo: InboxRepoInput, pr: InboxPullRequest): InboxPrItem {
   };
 }
 
-function byUpdatedDesc(left: { updatedAt: string }, right: { updatedAt: string }): number {
-  const a = Date.parse(right.updatedAt);
-  const b = Date.parse(left.updatedAt);
-  return (Number.isNaN(a) ? 0 : a) - (Number.isNaN(b) ? 0 : b);
+function sortByUpdatedDesc<T extends { updatedAt: string }>(items: T[]): T[] {
+  const times = new Map(items.map((item) => [item, Date.parse(item.updatedAt) || 0]));
+  return items.sort((left, right) => times.get(right)! - times.get(left)!);
 }
 
 export function selectMyPrs(repos: InboxRepoInput[]): InboxPrItem[] {
@@ -285,7 +286,7 @@ export function selectMyPrs(repos: InboxRepoInput[]): InboxPrItem[] {
       items.push(toPrItem(repo, pr));
     }
   }
-  return items.sort(byUpdatedDesc);
+  return sortByUpdatedDesc(items);
 }
 
 export function selectReviewRequested(repos: InboxRepoInput[]): InboxPrItem[] {
@@ -306,7 +307,7 @@ export function selectReviewRequested(repos: InboxRepoInput[]): InboxPrItem[] {
       items.push(toPrItem(repo, pr));
     }
   }
-  return items.sort(byUpdatedDesc);
+  return sortByUpdatedDesc(items);
 }
 
 export function selectRedRuns(repos: InboxRepoInput[]): InboxCiItem[] {
@@ -355,7 +356,7 @@ export function selectRedRuns(repos: InboxRepoInput[]): InboxCiItem[] {
       });
     }
   }
-  return items.sort(byUpdatedDesc);
+  return sortByUpdatedDesc(items);
 }
 
 export function buildInboxSections(repos: InboxRepoInput[]): InboxSections {
@@ -366,8 +367,30 @@ export function buildInboxSections(repos: InboxRepoInput[]): InboxSections {
   };
 }
 
-export function emptyInboxSections(): InboxSections {
-  return { myPrs: [], reviewRequested: [], redRuns: [] };
+const repoSections = new WeakMap<
+  InboxRepoBase,
+  { viewerLogin: string | null; sections: InboxSections }
+>();
+
+export function inboxSectionsForRepo(
+  repo: InboxRepoBase,
+  viewerLogin: string | null
+): InboxSections {
+  const cached = repoSections.get(repo);
+  if (cached && cached.viewerLogin === viewerLogin) {
+    return cached.sections;
+  }
+  const sections = buildInboxSections([{ ...repo, viewerLogin }]);
+  repoSections.set(repo, { viewerLogin, sections });
+  return sections;
+}
+
+export function mergeInboxSections(repos: readonly InboxSections[]): InboxSections {
+  return {
+    myPrs: sortByUpdatedDesc(repos.flatMap((repo) => repo.myPrs)),
+    reviewRequested: sortByUpdatedDesc(repos.flatMap((repo) => repo.reviewRequested)),
+    redRuns: sortByUpdatedDesc(repos.flatMap((repo) => repo.redRuns)),
+  };
 }
 
 export function inboxBadgeCount(sections: InboxSections, pendingApprovals = 0): number {

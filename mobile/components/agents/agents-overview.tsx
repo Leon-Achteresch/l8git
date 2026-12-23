@@ -147,13 +147,9 @@ export function AgentsOverview() {
     [openAgentThread]
   );
 
-  const onRefresh = React.useCallback(async () => {
+  const onRefresh = React.useCallback(() => {
     setRefreshing(true);
-    try {
-      await refreshAgentThreads(focusedPaths);
-    } finally {
-      setRefreshing(false);
-    }
+    return refreshAgentThreads(focusedPaths).finally(() => setRefreshing(false));
   }, [focusedPaths]);
 
   const connectionReady = connection.bound && connection.status === 'ready';

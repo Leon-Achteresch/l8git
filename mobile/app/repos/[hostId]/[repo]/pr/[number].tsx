@@ -63,7 +63,7 @@ export default function PullRequestDetailScreen() {
   const protection = useBranchProtection(scope, detail.data?.target_branch ?? null, active);
 
   const comment = usePrCommentMutation(scope);
-  const rerun = usePrRerunCheckMutation(scope);
+  const { mutate: rerun } = usePrRerunCheckMutation(scope);
 
   const [body, setBody] = React.useState('');
   const [actionsOpen, setActionsOpen] = React.useState(false);
@@ -93,7 +93,7 @@ export default function PullRequestDetailScreen() {
   const rerunCheck = React.useCallback(
     (check: RemoteCiCheck) => {
       setRerunningKey(check.check_run_id ?? check.name);
-      rerun.mutate(
+      rerun(
         { checkRunId: check.check_run_id ?? null, suiteId: check.check_suite_id ?? null },
         {
           onSuccess: () => toast.showSuccess(`Re-running ${check.name}`),

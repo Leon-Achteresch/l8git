@@ -7,14 +7,14 @@ import {
   viewerLoginForHost,
 } from '~/lib/inbox-identity';
 import {
-  buildInboxSections,
-  emptyInboxSections,
   inboxBadgeCount,
+  inboxSectionsForRepo,
+  mergeInboxSections,
   normalizeHost,
   type InboxProviderCapabilities,
   type InboxPullRequest,
+  type InboxRepoBase,
   type InboxRepoError,
-  type InboxRepoInput,
   type InboxSections,
   type InboxWorkflowRun,
 } from '~/lib/inbox';
@@ -39,8 +39,6 @@ export type InboxAgentItem = {
   pendingRequests: number;
   updatedAt: string;
 };
-
-type InboxRepoBase = Omit<InboxRepoInput, 'viewerLogin'>;
 
 type RepoInboxPayload = {
   input: InboxRepoBase | null;
@@ -186,7 +184,7 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
   const queried = useQueries({
     queries: repos.map(inboxQuery),
     combine: (results) => {
-      const inputs: InboxRepoInput[] = [];
+      const repoSections: InboxSections[] = [];
       const errors: InboxRepoError[] = [];
       const providerHosts = new Set<string>();
       const unidentifiedHosts = new Set<string>();
@@ -202,7 +200,7 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
           if (!viewerLogin && providerHost) {
             unidentifiedHosts.add(providerHost);
           }
-          inputs.push({ ...result.data.input, viewerLogin });
+          repoSections.push(inboxSectionsForRepo(result.data.input, viewerLogin));
         }
         if (result.data?.error) {
           errors.push(result.data.error);
@@ -219,10 +217,8 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
         }
       });
 
-      const sections = inputs.length > 0 ? buildInboxSections(inputs) : emptyInboxSections();
-
       return {
-        sections,
+        sections: mergeInboxSections(repoSections),
         errors,
         loading: results.some((result) => result.isPending),
         fetching: results.some((result) => result.isFetching),
@@ -259,14 +255,17 @@ export function useInboxBadgeCount(): number {
 
   const inboxCount = useQueries({
     queries: repos.map(inboxQuery),
-    combine: (results) => {
-      const inputs = results.flatMap(({ data }) =>
-        data?.input
-          ? [{ ...data.input, viewerLogin: viewerLoginForHost(logins, data.providerHost) }]
-          : []
-      );
-      return inboxBadgeCount(buildInboxSections(inputs), 0);
-    },
+    combine: (results) =>
+      results.reduce(
+        (total, { data }) =>
+          data?.input
+            ? total +
+              inboxBadgeCount(
+                inboxSectionsForRepo(data.input, viewerLoginForHost(logins, data.providerHost))
+              )
+            : total,
+        0
+      ),
   });
 
   return inboxCount + approvals;
