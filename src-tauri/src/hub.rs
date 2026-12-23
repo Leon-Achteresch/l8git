@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::sync::{Arc, LazyLock};
 
 use crate::credentials::HttpsCredential;
-use crate::pr::{detect_provider, revalidated, sweep_revalidated, Provider, RemoteHandle, Revalidated};
+use crate::pr::{detect_provider, revalidated, Provider, RemoteHandle, Replies};
 use crate::providers::{http_client, http_client_without_redirects, shared_client, SharedClient};
 use crate::secrets::{delete_secret, get_secret, set_secret};
 
@@ -44,10 +44,10 @@ pub struct HubResponse {
     data: Arc<Box<RawValue>>,
 }
 
-static REPLIES: LazyLock<Revalidated<HubResponse>> = LazyLock::new(Default::default);
+static REPLIES: LazyLock<Replies> = LazyLock::new(|| Replies::new(8 * 1024 * 1024));
 
 pub(crate) fn sweep_replies() -> bool {
-    sweep_revalidated(&REPLIES)
+    REPLIES.sweep()
 }
 
 #[derive(Deserialize)]
@@ -422,7 +422,7 @@ pub async fn hub_connect(
 
 fn forget_replies(host: &str, login: &str) {
     let account = format!("{}/", secret_key(host, login));
-    REPLIES.lock().unwrap_or_else(|error| error.into_inner()).retain(|key, _| !key.starts_with(&account));
+    REPLIES.entries().retain(|key, _| !key.starts_with(&account));
 }
 
 #[tauri::command]
@@ -1588,7 +1588,7 @@ mod tests {
         }
         assert_eq!(*known.lock().unwrap(), [None, None]);
         forget_replies("cache.test", "ann");
-        let left = |login: &str| REPLIES.lock().unwrap().keys().filter(|key| key.starts_with(&secret_key("cache.test", login))).count();
+        let left = |login: &str| REPLIES.entries().keys().filter(|key| key.starts_with(&secret_key("cache.test", login))).count();
         assert_eq!((left("ann"), left("bob")), (0, 1));
     }
 

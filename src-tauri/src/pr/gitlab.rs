@@ -93,13 +93,13 @@ pub(super) async fn gl_get_json(
     gl_read_json(res, &h.host).await
 }
 
-pub(super) async fn gl_list<T: Clone + Serialize>(
+pub(super) async fn gl_list<T: Clone + Serialize + Send + Sync + 'static>(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     host: &str,
     list_url: &str,
     max_pages: u64,
-    cache: &ListPages<T>,
+    cache: &Replies,
     map: impl Fn(&Value) -> T,
 ) -> Result<Vec<T>, String> {
     let (map, last) = (&map, &AtomicU64::new(max_pages));
@@ -548,7 +548,7 @@ pub(super) async fn gl_detail(
 ) -> Result<PullRequestDetail, String> {
     let url = gitlab_project_url(h, &format!("merge_requests/{number}"));
     let request = gl_builder(client, cred, reqwest::Method::GET, &url);
-    revalidated(&PR_DETAILS, &url, request, "GitLab", |_| (), async |res| Ok(gl_map_detail(&gl_read_json(res, &h.host).await?))).await
+    revalidated(&REPLIES, &url, request, "GitLab", |_| (), async |res| Ok(gl_map_detail(&gl_read_json(res, &h.host).await?))).await
 }
 
 pub(super) async fn gl_commits(
@@ -558,7 +558,7 @@ pub(super) async fn gl_commits(
     number: u64,
 ) -> Result<Vec<PrCommit>, String> {
     let url = gitlab_project_url(h, &format!("merge_requests/{number}/commits"));
-    gl_list(client, cred, &h.host, &url, 20, &COMMIT_PAGES, gl_map_commit).await
+    gl_list(client, cred, &h.host, &url, 20, &REPLIES, gl_map_commit).await
 }
 
 const LIST_PAGE_SIZE: usize = 100;
@@ -704,8 +704,6 @@ async fn gl_file_patch_at(
     }
 }
 
-pub(super) static DISCUSSION_PAGES: LazyLock<ListPages<Vec<PrComment>>> = LazyLock::new(Default::default);
-
 pub(super) async fn gl_conversation(
     client: &reqwest::Client,
     cred: &HttpsCredential,
@@ -715,7 +713,7 @@ pub(super) async fn gl_conversation(
     let discussions_url = gitlab_project_url(h, &format!("merge_requests/{number}/discussions"));
     let approvals_suffix = format!("merge_requests/{number}/approvals");
     let (discussions, approvals) = tokio::join!(
-        gl_list(client, cred, &h.host, &discussions_url, 10, &DISCUSSION_PAGES, gl_map_discussion),
+        gl_list(client, cred, &h.host, &discussions_url, 10, &REPLIES, gl_map_discussion),
         gl_get_json(client, cred, h, &approvals_suffix),
     );
     let mut comments: Vec<PrComment> = discussions?.into_iter().flatten().collect();
@@ -734,10 +732,10 @@ pub(super) async fn gl_checks(
     number: u64,
 ) -> Result<Vec<PrCheck>, String> {
     let url = gitlab_project_url(h, &format!("merge_requests/{number}/pipelines"));
-    let mut out = gl_list(client, cred, &h.host, &url, 1, &CHECK_PAGES, gl_pipeline_to_pr_check).await?;
+    let mut out = gl_list(client, cred, &h.host, &url, 1, &REPLIES, gl_pipeline_to_pr_check).await?;
     if let Some(latest) = out.first().and_then(|pipeline| pipeline.check_suite_id.clone()) {
         let url = gitlab_project_url(h, &format!("pipelines/{latest}/jobs"));
-        if let Ok(jobs) = gl_list(client, cred, &h.host, &url, 2, &CHECK_PAGES, gl_job_to_pr_check).await {
+        if let Ok(jobs) = gl_list(client, cred, &h.host, &url, 2, &REPLIES, gl_job_to_pr_check).await {
             out.extend(jobs);
         }
     }
@@ -752,7 +750,7 @@ pub(super) async fn gl_checks_for_commit(
 ) -> Result<Vec<PrCheck>, String> {
     let enc = encode_uri_component(sha);
     let url = gitlab_project_url(h, &format!("repository/commits/{enc}/statuses"));
-    gl_list(client, cred, &h.host, &url, 2, &CHECK_PAGES, gl_commit_status_to_pr_check).await
+    gl_list(client, cred, &h.host, &url, 2, &REPLIES, gl_commit_status_to_pr_check).await
 }
 
 #[cfg(test)]
@@ -804,10 +802,10 @@ mod tests {
             });
             let (client, cred) = setup();
             let url = format!("{}/rows", server.url);
-            let found = gl_list(&client, &cred, "fixture", &url, 10, &ListPages::default(), |row| row.as_u64().unwrap()).await.unwrap();
+            let found = gl_list(&client, &cred, "fixture", &url, 10, &Replies::new(1024 * 1024), |row| row.as_u64().unwrap()).await.unwrap();
             assert_eq!(found, (0..rows).collect::<Vec<_>>());
             assert_eq!(server.requests().len(), requests);
-            let capped = gl_list(&client, &cred, "fixture", &url, 2, &ListPages::default(), |row| row.as_u64().unwrap()).await.unwrap();
+            let capped = gl_list(&client, &cred, "fixture", &url, 2, &Replies::new(1024 * 1024), |row| row.as_u64().unwrap()).await.unwrap();
             assert_eq!(capped.len() as u64, rows.min(200));
         }
     }
@@ -828,7 +826,7 @@ mod tests {
             }
         });
         let (client, cred) = setup();
-        let (url, cache) = (format!("{}/rows", server.url), ListPages::default());
+        let (url, cache) = (format!("{}/rows", server.url), Replies::new(1024 * 1024));
         for (total, requests) in [(100, 1), (100, 1), (101, 2), (101, 2), (99, 1)] {
             rows.store(total, SeqCst);
             let before = server.requests().len();

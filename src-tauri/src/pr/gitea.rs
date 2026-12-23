@@ -44,7 +44,7 @@ pub(super) async fn gitea_conversation(
         let response = github_request(client, cred, reqwest::Method::GET, &issue_url, None).await?;
         github_read_json(response, host).await
     };
-    let uncached = ListPages::default();
+    let uncached = Replies::new(0);
     let (issue, reviews) = tokio::try_join!(
         issue,
         gh_list(client, cred, host, (&reviews_url, None), MAX_CONVERSATION_PAGES, &uncached, Some),
