@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const hash = (letter: string) => letter.repeat(40);
 
-async function openTimeTravel(page: Page, options: { query?: string; reply?: "history" | "pending" | "empty" | "large" } = {}) {
+async function openTimeTravel(page: Page, options: { query?: string; reply?: "history" | "pending" | "empty" | "large"; from?: string } = {}) {
   await page.goto(`/?scene=recovery${options.query ?? ""}`);
   await page.getByTestId("files").waitFor();
   await page.evaluate(
@@ -39,6 +39,10 @@ async function openTimeTravel(page: Page, options: { query?: string; reply?: "hi
     },
     { hashes: [hash("c"), hash("a"), hash("b")], reply: options.reply ?? "history" },
   );
+  if (options.from) {
+    await page.getByRole("link", { name: options.from, exact: true }).click();
+    await expect(page.getByTestId("files")).toHaveCount(0);
+  }
   await page.keyboard.press("ControlOrMeta+Shift+P");
   await page.getByRole("combobox").fill(options.query?.includes("lang=de") ? "Repo-Zeitreise öffnen" : "Open repo time travel");
   await expect(page.locator('[cmdk-item][data-selected="true"]')).toContainText(/time travel|Zeitreise/);
@@ -48,8 +52,7 @@ async function openTimeTravel(page: Page, options: { query?: string; reply?: "hi
 
 test("slider, steps and playback show the commit at every position", async ({ page }) => {
   await openTimeTravel(page);
-  await expect(page.locator("main")).toHaveCount(1);
-  expect(await page.locator("main").evaluate((element) => !!element.closest("[inert]"))).toBe(true);
+  await expect(page.locator("[inert] #main-content")).toHaveCount(1);
   await expect(page.getByTestId("travel-hash")).toHaveText("bbbbbbb");
   await expect(page.getByTestId("travel-author")).toHaveText("Ada Lovelace");
   await expect(page.getByTestId("travel-files")).toContainText("docs/old.md");
@@ -78,7 +81,7 @@ test("slider, steps and playback show the commit at every position", async ({ pa
 });
 
 test("a commit opens in the existing commit view and leads to the history", async ({ page }) => {
-  await openTimeTravel(page);
+  await openTimeTravel(page, { from: "Settings" });
   await page.getByRole("button", { name: /Open commit/ }).click();
   const dialog = page.getByRole("dialog", { name: "Commit details" });
   await expect(dialog).toContainText(hash("b"));

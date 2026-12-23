@@ -138,7 +138,7 @@ function RootFrame({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <ContextReviewDialog open={contextReviewPending} />
-      <div className="contents" inert={!!timeTravelPath}>{children}</div>
+      <div id="app-content" className="contents">{children}</div>
       <div aria-live="off" className="contents">
         <Toaster />
       </div>

@@ -81,7 +81,8 @@ export class TravelScene {
 
   hit(x: number, y: number): Tile | null {
     for (const tile of this.tiles.values()) {
-      if (!tile.frame && tile.pass === this.pass && x >= tile.x && x < tile.x + tile.w && y >= tile.y && y < tile.y + tile.h) return tile;
+      const { goal } = tile;
+      if (!tile.frame && tile.pass === this.pass && x >= goal.x && x < goal.x + goal.w && y >= goal.y && y < goal.y + goal.h) return tile;
     }
     return null;
   }

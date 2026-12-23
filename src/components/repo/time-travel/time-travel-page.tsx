@@ -40,9 +40,12 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
 
   useEffect(() => {
     const before = document.activeElement;
+    const covered = document.getElementById("app-content");
+    if (covered) covered.inert = true;
     page.current?.focus();
     return () => {
       exporting.current?.abort();
+      if (covered) covered.inert = false;
       if (before instanceof HTMLElement && before.isConnected) before.focus();
     };
   }, []);
