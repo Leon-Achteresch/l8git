@@ -198,10 +198,11 @@ fn run_index_paths(repo: &PathBuf, command: &[&str], files: &[String]) -> Result
 }
 
 fn is_bulk(repo: &Path, files: &[String]) -> bool {
-    private_git_dir(repo).is_ok_and(|dir| {
-        std::fs::metadata(dir.join("index")).is_ok_and(|index| index.len() * files.len() as u64 >= BULK_STAGE_COST)
-            && !dir.join("info/sparse-checkout").exists()
-    })
+    std::env::var_os("GIT_INDEX_FILE").is_none()
+        && private_git_dir(repo).is_ok_and(|dir| {
+            std::fs::metadata(dir.join("index")).is_ok_and(|index| index.len() * files.len() as u64 >= BULK_STAGE_COST)
+                && !dir.join("info/sparse-checkout").exists()
+        })
 }
 
 fn plain_index_files<'a>(repo: &PathBuf, files: &'a [String]) -> Result<HashSet<&'a str>, String> {
@@ -229,6 +230,28 @@ fn plain_index_files<'a>(repo: &PathBuf, files: &'a [String]) -> Result<HashSet<
     Ok(plain)
 }
 
+fn restore_index(index: &Path, before: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(index)? == before {
+        return Ok(());
+    }
+    let lock = index.with_extension("lock");
+    let write = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create_new(&lock)?;
+        file.write_all(before)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write {
+        let _ = std::fs::remove_file(&lock);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&lock, index) {
+        let _ = std::fs::remove_file(&lock);
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn stage_paths(repo: &PathBuf, files: &[String]) -> Result<(), String> {
     let plain = if is_bulk(repo, files) {
         plain_index_files(repo, files).unwrap_or_default()
@@ -239,10 +262,19 @@ fn stage_paths(repo: &PathBuf, files: &[String]) -> Result<(), String> {
         return run_index_paths(repo, &["add"], files);
     }
     let (tracked, rest): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|file| plain.contains(file.as_str()));
+    let index = private_git_dir(repo)?.join("index");
+    let before = if rest.is_empty() {
+        None
+    } else {
+        Some(std::fs::read(&index).map_err(|e| e.to_string())?)
+    };
     let staged = (rest.is_empty() || run_index_paths(repo, &["add"], &rest).is_ok())
         && patch_batch::git_input(repo, &["update-index", "--remove", "-z", "--stdin"], &nul_terminated(&tracked)).is_ok();
     if staged {
         return Ok(());
+    }
+    if let Some(before) = before {
+        restore_index(&index, &before).map_err(|e| e.to_string())?;
     }
     run_index_paths(repo, &["add"], files)
 }
@@ -466,5 +498,20 @@ mod tests {
             assert_eq!(index(&bulk), index(&plain), "{invalid}");
             assert!(!index(&bulk).contains("ignored.txt"));
         }
+
+        for repo in [&bulk, &plain] {
+            repo.git(&["config", "core.autocrlf", "true"]);
+            repo.git(&["config", "core.safecrlf", "true"]);
+            repo.write("src/0002.txt", "lf\ncrlf\r\n");
+            repo.write("new-untracked.txt", "clean\n");
+        }
+        let mut mixed_fail: Vec<String> = (0..900).map(|n| format!("src/{n:04}.txt")).collect();
+        mixed_fail.push("new-untracked.txt".into());
+        assert!(is_bulk(&bulk.path, &mixed_fail));
+        let bulk_err = stage_files(bulk.s(), mixed_fail.clone()).await.unwrap_err();
+        let plain_err = run_index_paths(&plain.path, &["add"], &mixed_fail).unwrap_err();
+        assert_eq!(bulk_err, plain_err);
+        assert_eq!(index(&bulk), index(&plain));
+        assert!(!index(&bulk).contains("new-untracked.txt"));
     }
 }
