@@ -148,15 +148,15 @@ pub(crate) async fn bitbucket_collect_pages<T>(
     keep: impl Fn(Value) -> Option<T>,
 ) -> Result<Vec<T>, String> {
     const MAX_PAGES: usize = 500;
-    let expected_host = reqwest::Url::parse(start_url)
+    let start = reqwest::Url::parse(start_url)
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .filter(|u| u.origin().is_tuple())
         .ok_or_else(|| coded!(BitbucketInvalidApiUrl))?;
-    let (expected_host, keep) = (expected_host.as_str(), &keep);
+    let (expected, keep) = (&start, &keep);
     let fetch = |url: Option<String>| async move {
         match url {
             Some(url) => {
-                let page = bitbucket_page(client, cred, &url, host, expected_host, keep).await;
+                let page = bitbucket_page(client, cred, &url, host, expected, keep).await;
                 Some((url, page))
             }
             None => None,
@@ -213,13 +213,11 @@ async fn bitbucket_page<T>(
     cred: &HttpsCredential,
     url: &str,
     host: &str,
-    expected_host: &str,
+    expected: &reqwest::Url,
     keep: &impl Fn(Value) -> Option<T>,
 ) -> Result<BitbucketPage<T>, String> {
-    let page_host = reqwest::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
-    if page_host.as_deref() != Some(expected_host) {
+    let page_origin = reqwest::Url::parse(url).ok().map(|u| u.origin());
+    if page_origin != Some(expected.origin()) {
         return Err(coded!(BitbucketForeignHost));
     }
     let res = bitbucket_send_authed(client, url, cred, host).await?;
@@ -837,10 +835,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bitbucket_pages_never_leave_the_host() {
-        let server = Fixture::start(|_, _| reply(200, "", &json!({ "size": 9, "next": "http://other.invalid/rows?page=2", "values": [1, 2] }).to_string()));
-        assert!(collect(&server).await.unwrap_err().contains("bitbucketForeignHost"));
-        assert_eq!(server.requests().len(), 1);
+    async fn bitbucket_pages_never_leave_the_origin() {
+        for next in [
+            "http://other.invalid/rows?page=2",
+            "http://127.0.0.1:1/rows?page=2",
+            "https://127.0.0.1/rows?page=2",
+        ] {
+            let server = Fixture::start(move |_, _| {
+                reply(200, "", &json!({ "size": 9, "next": next, "values": [1, 2] }).to_string())
+            });
+            assert!(collect(&server).await.unwrap_err().contains("bitbucketForeignHost"));
+            assert_eq!(server.requests().len(), 1);
+        }
     }
 
     #[test]

@@ -213,6 +213,7 @@ test('stash commands pick a stash and drop only after confirmation', async ({ pa
   await openScene(page);
   await openCommands(page);
   await input(page).fill('apply stash');
+  await expect(selected(page)).toContainText('Apply Stash…');
   await page.keyboard.press('Enter');
   await expect(selected(page)).toContainText('stash@{0}: WIP on login form');
   await page.keyboard.press('Enter');
@@ -220,7 +221,9 @@ test('stash commands pick a stash and drop only after confirmation', async ({ pa
 
   await openCommands(page);
   await input(page).fill('drop stash');
+  await expect(selected(page)).toContainText('Drop Stash…');
   await page.keyboard.press('Enter');
+  await expect(selected(page)).toContainText('stash@{0}: WIP on login form');
   await page.keyboard.press('Enter');
   await expect(breadcrumb(page)).toContainText('Confirm Stash Drop');
   await page.keyboard.press('ArrowDown');

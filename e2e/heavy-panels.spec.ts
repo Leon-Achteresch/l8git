@@ -231,7 +231,7 @@ test('rebase entries can be dragged to a new place', async ({ page }) => {
   await expect.poll(async () => (await rows.allTextContents()).findIndex(text => text.includes(`Rework module ${n} now`))).toBe(3);
 });
 
-test('a large split group reaches its last unit and moves the selected ones', async ({ page }) => {
+test('a large split group reaches its last unit and toggles selection', async ({ page }) => {
   await overrideCommands(page);
   await page.addInitScript(() => {
     const files = Array.from({ length: 80 }, (_, i) => `src/file-${String(i).padStart(3, '0')}.ts`);
