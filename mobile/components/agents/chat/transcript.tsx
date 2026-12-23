@@ -3,6 +3,7 @@ import * as React from 'react';
 import {
   FlatList,
   View,
+  type CellRendererProps,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -27,6 +28,13 @@ import { hiddenTurnCount, transcriptRows, type TranscriptRow } from './transcrip
 const INITIAL_VISIBLE_TURNS = 24;
 const TURN_PAGE_SIZE = 24;
 const PILL_THRESHOLD = 260;
+const ROW_GAP = 12;
+const ROWS_PER_BATCH = 8;
+const FOLLOWING_ROWS_PER_BATCH = 2;
+
+function TranscriptCell({ style, ...props }: CellRendererProps<TranscriptRow>) {
+  return <View {...props} style={[style, { paddingTop: ROW_GAP }]} />;
+}
 
 function WorkingRow() {
   return (
@@ -88,6 +96,7 @@ export function AgentTranscript({
 
   const data = React.useMemo(() => [...rows].reverse(), [rows]);
   const hidden = hiddenTurnCount(conversation, visibleTurns);
+  const following = Boolean(conversation?.activeTurnId) && !awayFromBottom;
 
   const scrollToBottom = React.useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -129,6 +138,7 @@ export function AgentTranscript({
         inverted
         data={data}
         renderItem={renderItem}
+        CellRendererComponent={TranscriptCell}
         keyExtractor={(row) => row.key}
         onScroll={onScroll}
         scrollEventThrottle={64}
@@ -137,13 +147,12 @@ export function AgentTranscript({
         showsVerticalScrollIndicator={false}
         removeClippedSubviews={false}
         initialNumToRender={12}
-        maxToRenderPerBatch={8}
+        maxToRenderPerBatch={following ? FOLLOWING_ROWS_PER_BATCH : ROWS_PER_BATCH}
         windowSize={11}
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: contentBottomInset,
           paddingBottom: 8,
-          gap: 12,
         }}
         ListFooterComponent={
           <View className="gap-3 pb-2">
