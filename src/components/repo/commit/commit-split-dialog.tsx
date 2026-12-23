@@ -6,13 +6,14 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ChunkedList } from "@/components/ui/chunked-list";
 import {
   Dialog,
   DialogContent,
@@ -423,6 +424,46 @@ export function CommitSplitDialog({
   );
 }
 
+const SPLIT_ROW_REM = 1.75;
+
+const SplitUnitRow = memo(function SplitUnitRow({ unit, selected, onToggle }: {
+  unit: SplitUnit;
+  selected: boolean;
+  onToggle: (unitId: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <li
+      role="listitem"
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/x-l8git-split-unit", unit.id);
+        event.dataTransfer.effectAllowed = "move";
+      }}
+      className={cn(
+        "flex cursor-grab items-center active:cursor-grabbing gap-2 rounded-md px-1.5 py-1 text-[0.6875rem] hover:bg-muted/60",
+        selected && "bg-primary/10",
+      )}
+    >
+      <Checkbox
+        checked={selected}
+        onCheckedChange={() => onToggle(unit.id)}
+        className="size-3.5"
+      />
+      <span className="min-w-0 flex-1 truncate font-mono" title={unit.preview}>
+        {unitLabel(unit)}
+      </span>
+      {unit.kind === "file" ? (
+        <Badge variant="outline" className="h-4 px-1 text-[0.59375rem]">
+          {unit.untracked ? t("commitSplit.newFile") : t("commitSplit.wholeFile")}
+        </Badge>
+      ) : null}
+      <span className="shrink-0 tabular-nums text-git-added">+{unit.additions}</span>
+      <span className="shrink-0 tabular-nums text-git-removed">-{unit.deletions}</span>
+    </li>
+  );
+});
+
 function SplitGroupCard({
   index,
   groupId,
@@ -528,42 +569,20 @@ function SplitGroupCard({
       {unitIds.length === 0 ? (
         <p className="pl-1 text-[0.6875rem] text-muted-foreground">{t("commitSplit.emptyGroup")}</p>
       ) : (
-        <ul className="space-y-1">
-          {unitIds.map((unitId) => {
+        <ChunkedList
+          className=""
+          rowsClassName="space-y-1"
+          gap="0.25rem"
+          rowRem={SPLIT_ROW_REM}
+          items={unitIds}
+          getKey={(unitId) => unitId}
+          renderItem={(unitId) => {
             const unit = unitById.get(unitId);
-            if (!unit) return null;
-            return (
-              <li
-                key={unitId}
-                draggable
-                onDragStart={(event) => {
-                  event.dataTransfer.setData("text/x-l8git-split-unit", unitId);
-                  event.dataTransfer.effectAllowed = "move";
-                }}
-                className={cn(
-                  "flex cursor-grab items-center active:cursor-grabbing gap-2 rounded-md px-1.5 py-1 text-[0.6875rem] hover:bg-muted/60",
-                  selection.has(unitId) && "bg-primary/10",
-                )}
-              >
-                <Checkbox
-                  checked={selection.has(unitId)}
-                  onCheckedChange={() => onToggleUnit(unitId)}
-                  className="size-3.5"
-                />
-                <span className="min-w-0 flex-1 truncate font-mono" title={unit.preview}>
-                  {unitLabel(unit)}
-                </span>
-                {unit.kind === "file" ? (
-                  <Badge variant="outline" className="h-4 px-1 text-[0.59375rem]">
-                    {unit.untracked ? t("commitSplit.newFile") : t("commitSplit.wholeFile")}
-                  </Badge>
-                ) : null}
-                <span className="shrink-0 tabular-nums text-git-added">+{unit.additions}</span>
-                <span className="shrink-0 tabular-nums text-git-removed">-{unit.deletions}</span>
-              </li>
-            );
-          })}
-        </ul>
+            return unit ? (
+              <SplitUnitRow key={unitId} unit={unit} selected={selection.has(unitId)} onToggle={onToggleUnit} />
+            ) : null;
+          }}
+        />
       )}
 
       {targets.length > 0 ? (
