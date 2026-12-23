@@ -40,7 +40,21 @@ const SECTION_KEY: Record<InboxNotificationCategory, string> = {
   ci: "redRuns",
 };
 
-function toItem(notification: InboxNotification, unread: boolean, t: TFunction): NotificationCenterItem {
+type Translate = (key: string, options?: { count?: number; defaultValue?: string }) => string;
+
+function cachedTranslate(t: TFunction): Translate {
+  const cache = new Map<string, string>();
+  return (key, options) => {
+    const id = `${key}|${options?.count ?? ""}`;
+    const cached = cache.get(id);
+    if (cached !== undefined) return cached;
+    const text = t(key, options ?? {});
+    cache.set(id, text);
+    return text;
+  };
+}
+
+function toItem(notification: InboxNotification, unread: boolean, t: Translate): NotificationCenterItem {
   if (notification.kind === "pr") {
     const pr = notification.pr;
     return {
@@ -101,7 +115,7 @@ const InboxRow = memo(function InboxRow({ notification, index, unread, t, onOpen
   notification: InboxNotification;
   index: number;
   unread: boolean;
-  t: TFunction;
+  t: Translate;
   onOpen: (notification: InboxNotification) => void;
 }) {
   const open = () => onOpen(notification);
@@ -135,6 +149,7 @@ export function InboxPopup() {
   const notifications = useMemo(() => buildInboxNotifications(sections), [sections]);
   const tabCounts = useMemo(() => countInboxTabs(notifications), [notifications]);
   const unreadCount = useMemo(() => countUnread(notifications, readKeys), [notifications, readKeys]);
+  const translateRow = useMemo(() => cachedTranslate(t), [t]);
   const read = useMemo(() => new Set(readKeys), [readKeys]);
   const visible = useMemo(() => filterInboxNotifications(notifications, activeTab), [notifications, activeTab]);
 
@@ -189,7 +204,7 @@ export function InboxPopup() {
               notification={notification}
               index={index}
               unread={!read.has(notification.key)}
-              t={t}
+              t={translateRow}
               onOpen={openNotification}
             />
           )}
