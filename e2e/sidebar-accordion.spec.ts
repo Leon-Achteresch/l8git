@@ -9,7 +9,8 @@ test('sidebar sections collapse and expand without inherited size variables', as
   expect(await variables()).toBe('');
 
   const trigger = sidebar.locator('[data-slot="accordion-trigger"][aria-expanded="true"]').first();
-  const label = (await trigger.textContent())!;
+  const label = (await trigger.textContent()) ?? '';
+  expect(label.length).toBeGreaterThan(0);
   const section = sidebar.locator('[data-slot="accordion-trigger"]').filter({ hasText: label }).first();
   const open = await bodies.count();
   await section.click();

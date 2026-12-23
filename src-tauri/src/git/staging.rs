@@ -44,6 +44,7 @@ fn index_contains(repo: &PathBuf, files: &HashSet<&str>) -> Result<bool, String>
 
 fn none_indexed(repo: &PathBuf, mut files: Vec<&str>) -> bool {
     if scans_whole_index(repo, files.len()) {
+        let all = files.clone();
         let mut plain = HashSet::new();
         for file in std::mem::take(&mut files) {
             let name = file.strip_suffix('/').unwrap_or(file);
@@ -54,7 +55,7 @@ fn none_indexed(repo: &PathBuf, mut files: Vec<&str>) -> bool {
             }
         }
         if index_contains(repo, &plain) != Ok(false) {
-            return false;
+            files = all;
         }
     }
     file_snapshot::path_batches(&files)
@@ -168,9 +169,16 @@ fn discard_files_impl(
         if from_head {
             args.extend(["--source=HEAD", "--staged"]);
         }
-        args.extend(["--worktree", "--"]);
-        args.extend(tracked);
-        run_git(repo, &args)?;
+        args.push("--worktree");
+        let path_bytes: usize = tracked.iter().map(|file| file.len() + 1).sum();
+        if path_bytes <= 12 * 1024 {
+            args.push("--");
+            args.extend(tracked);
+            run_git(repo, &args)?;
+        } else {
+            args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+            patch_batch::git_input(repo, &args, &nul_terminated(&tracked))?;
+        }
     }
     if !to_clean.is_empty() {
         // Git clean protects ignored files and embedded repositories, and
