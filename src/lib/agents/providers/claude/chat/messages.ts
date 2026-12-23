@@ -187,11 +187,12 @@ export function handleClaudeMessage(threadId: string, path: string, event: Unkno
       return;
     }
     const resultToolUseIds = new Set(results.map((block) => stringValue(block.tool_use_id)));
+    const toolUseResult = event.toolUseResult ?? event.tool_use_result;
     updateConversation(threadId, (conversation) => ({
       ...conversation,
       turns: conversation.turns.map((turn) => {
         let next = turn;
-        for (const result of results) next = applyToolResult(next, result, event.toolUseResult);
+        for (const result of results) next = applyToolResult(next, result, toolUseResult);
         for (const item of next.items) {
           const itemToolUseId = stringValue(item.toolUseId);
           if (item.type !== "collabAgentToolCall" || !itemToolUseId || !resultToolUseIds.has(itemToolUseId)) continue;
