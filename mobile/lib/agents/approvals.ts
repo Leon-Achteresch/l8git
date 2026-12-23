@@ -55,6 +55,10 @@ export function collectApprovals(
   input: ProviderOverviewInput,
   context: ApprovalContext
 ): PendingApproval[] {
+  if (countRequests(input) === 0) {
+    return [];
+  }
+
   const summaries = new Map<string, { path: string; title: string }>();
   for (const [path, threads] of Object.entries(input.threadsByPath)) {
     for (const thread of threads) {
