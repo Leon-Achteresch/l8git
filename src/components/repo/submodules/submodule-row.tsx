@@ -10,12 +10,13 @@ import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type SubmoduleEntry } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { Download, ExternalLink, FolderGit2, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { shallow } from "zustand/shallow";
 import { SubmoduleStatusBadge } from "./submodule-status-badge";
 
-export function SubmoduleRow({
+export const SubmoduleRow = memo(function SubmoduleRow({
   path,
   entry,
   selected,
@@ -24,7 +25,7 @@ export function SubmoduleRow({
   path: string;
   entry: SubmoduleEntry;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (path: string) => void;
 }) {
   const { t } = useTranslation();
   const submoduleInit = useRepoStore((s) => s.submoduleInit);
@@ -57,7 +58,7 @@ export function SubmoduleRow({
     <ListRow
       variant="accent"
       active={selected}
-      onClick={onSelect}
+      onClick={() => onSelect(entry.path)}
       className="grid cursor-pointer grid-cols-[2fr_1fr_1fr_1fr_auto] gap-0 rounded-none px-0 py-0"
       style={{ minHeight: 48 }}
     >
@@ -119,7 +120,7 @@ export function SubmoduleRow({
   );
 
   return (
-    <ContextMenu>
+    <ContextMenu deferMount>
       <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem
@@ -208,4 +209,8 @@ export function SubmoduleRow({
       </ContextMenuContent>
     </ContextMenu>
   );
-}
+}, (previous, next) =>
+  previous.path === next.path &&
+  previous.selected === next.selected &&
+  previous.onSelect === next.onSelect &&
+  shallow(previous.entry, next.entry));

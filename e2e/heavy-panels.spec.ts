@@ -360,3 +360,72 @@ test('a large CI log mounts nearby lines only and stays searchable, selectable a
   await page.getByRole('button', { name: 'Later' }).click();
   await expect(line(2499)).toBeInViewport();
 });
+
+test('submodule rows keep selection, menus and the problem filter in a large list', async ({ page }) => {
+  await overrideCommands(page);
+  await openApp(page);
+  await page.evaluate(() => {
+    window.__overrides.list_submodules = () => Array.from({ length: 200 }, (_, i) => ({
+      name: `lib-${i}`, path: `vendor/lib-${String(i).padStart(3, '0')}`, url: `https://example.com/lib-${i}.git`, commit: 'a'.repeat(40),
+      status: i % 50 === 49 ? 'uninitialized' : 'initialized', branch: 'main', description: null, remote_commit: null, behind_count: i % 10 === 1 ? 2 : 0, local_changes: 0, is_detached: false, gitmodules_raw: '',
+    }));
+  });
+  await setTab(page, 'submodules');
+  const row = (i: number) => page.locator('button', { hasText: `lib-${String(i).padStart(3, '0')}` });
+  const rows = page.locator('button', { hasText: /lib-\d{3}/ });
+  await expect(row(0)).toBeVisible();
+
+  await row(0).evaluate(element => { const scroller = element.closest('[data-radix-scroll-area-viewport]')!; scroller.scrollTop = scroller.scrollHeight; });
+  await expect(row(199)).toBeInViewport();
+  await row(198).click();
+  await expect(row(198).and(page.locator('[data-active=true]'))).toBeVisible();
+  await row(197).click();
+  await expect(row(197).and(page.locator('[data-active=true]'))).toBeVisible();
+  await expect(row(198).and(page.locator('[data-active=true]'))).toHaveCount(0);
+  await row(196).first().click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Copy URL' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: /with issues/ }).click();
+  await expect(rows.first()).toContainText('lib-001');
+  await expect(row(11).first()).toBeVisible();
+  await expect(row(2)).toHaveCount(0);
+});
+
+test('worktree cards keep selection, menus and a locked state after a refresh', async ({ page }) => {
+  await overrideCommands(page);
+  await openApp(page);
+  await page.evaluate(() => {
+    const entries = Array.from({ length: 80 }, (_, i) => ({
+      path: `/tmp/worktrees/card-${String(i).padStart(2, '0')}`, branch: `topic/${i}`, head: 'b'.repeat(40), head_oid: 'b'.repeat(40),
+      is_main: i === 0, is_bare: false, is_locked: false, lock_reason: null as string | null, is_prunable: false, prunable_reason: null,
+    }));
+    window.__overrides.list_worktrees = () => entries.map(entry => ({ ...entry }));
+    window.__overrides.git_worktree_unlock = () => { entries[2].is_locked = false; return ''; };
+    window.__overrides.lock_card = () => { entries[2].is_locked = true; entries[2].lock_reason = 'busy'; return ''; };
+  });
+  await setTab(page, 'worktrees');
+  const card = (i: number) => page.locator(`[data-worktree-path="/tmp/worktrees/card-${String(i).padStart(2, '0')}"]`);
+  await expect(card(0)).toBeVisible();
+  await card(1).click();
+  await expect(card(1)).toHaveAttribute('aria-pressed', 'true');
+  await card(2).click();
+  await expect(card(1)).toHaveAttribute('aria-pressed', 'false');
+  await card(2).click();
+  await expect(card(2)).toHaveAttribute('aria-pressed', 'false');
+
+  await card(2).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Lock…' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem')).toHaveCount(0);
+  await page.evaluate(() => window.__overrides.lock_card({}));
+  await page.getByRole('button', { name: 'Refresh', exact: true }).last().click();
+  await expect(card(2)).toContainText('Locked');
+  await card(2).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Unlock' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Show more entries' }).click();
+  await expect(card(60)).toBeFocused();
+  await expect(card(79)).toBeAttached();
+});

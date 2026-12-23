@@ -28,6 +28,7 @@ import { WorkflowHelpLink } from '@/components/help/workflow-help-link';
 
 const EMPTY: WorktreeEntry[] = [];
 export const WORKTREE_PAGE_SIZE = 60;
+const ANIMATED_CARDS = 25;
 
 export function WorktreeList({
   path,
@@ -276,14 +277,11 @@ export function WorktreeList({
                   path={path}
                   entry={entry}
                   index={i}
+                  animated={i % WORKTREE_PAGE_SIZE < ANIMATED_CARDS}
                   selected={selectedPath === entry.path}
-                  onSelect={() =>
-                    onSelectPath(
-                      selectedPath === entry.path ? null : entry.path,
-                    )
-                  }
-                  onRequestMove={() => onRequestMove(entry)}
-                  onRequestLock={() => onRequestLock(entry)}
+                  onSelectPath={onSelectPath}
+                  onRequestMove={onRequestMove}
+                  onRequestLock={onRequestLock}
                 />
               ))
           )}
