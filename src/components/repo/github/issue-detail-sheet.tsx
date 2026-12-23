@@ -18,7 +18,7 @@ import { issueErrorMessage } from "@/lib/hub/issue-errors";
 import { hubRepoPath } from "@/lib/hub/store";
 import type { HubAccount } from "@/lib/hub/types";
 import { ChevronDown, ExternalLink, Loader2, Milestone, Tag, Users, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, startTransition, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { TemplateInsertMenu } from "./comment-templates";
@@ -58,8 +58,10 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
     try {
       const [i, c] = await Promise.all([getIssue(a, repo, number), listComments(a, repo, number, 1)]);
       setIssue(i);
-      setComments(c.items);
-      setCommentPage({ page: 1, hasMore: c.hasMore });
+      startTransition(() => {
+        setComments(c.items);
+        setCommentPage({ page: 1, hasMore: c.hasMore });
+      });
     } catch (e) {
       toastError(issueErrorMessage(e));
     }
@@ -178,10 +180,10 @@ export function IssueDetailSheet({ account: a, fullName: repo, number, onClose, 
                 ))}
               </ul>
               {commentPage.hasMore && (
-                <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => void listComments(a, repo, number, commentPage.page + 1).then((r) => {
+                <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => void listComments(a, repo, number, commentPage.page + 1).then((r) => startTransition(() => {
                   setComments((p) => [...p, ...r.items]);
                   setCommentPage({ page: r.page, hasMore: r.hasMore });
-                }, (e) => toastError(String(e)))}>{t("ghx.loadMore")}</Button>
+                }), (e) => toastError(String(e)))}>{t("ghx.loadMore")}</Button>
               )}
               <CommentComposer path={path} busy={busy === "comment"} onSend={(body) => run("comment", () => addComment(a, repo, number, body))} />
             </Block>
