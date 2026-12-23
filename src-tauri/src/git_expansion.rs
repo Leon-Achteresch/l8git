@@ -778,12 +778,8 @@ fn range_diff(
     new_base: &str,
     new_head: &str,
 ) -> Result<Value, String> {
-    let (a, b, c, d) = (
-        pinned(repo, old_base)?,
-        pinned(repo, old_head)?,
-        pinned(repo, new_base)?,
-        pinned(repo, new_head)?,
-    );
+    let [a, b, c, d] = <[String; 4]>::try_from(pinned_all(repo, &[old_base, old_head, new_base, new_head])?)
+        .map_err(|_| "Invalid revision range")?;
     let diff = git(
         repo,
         &[
@@ -1413,6 +1409,7 @@ fn housekeeping(repo: &PathBuf) -> Result<Value, String> {
             let _turn = scanning.lock();
             directory_stats(&root)
         };
+        let head = entry.head_oid.as_ref().filter(|_| status.is_ok()).unwrap_or(&entry.head);
         let error = status
             .as_ref()
             .err()
@@ -1421,7 +1418,7 @@ fn housekeeping(repo: &PathBuf) -> Result<Value, String> {
         let (size, truncated, last) = stats
             .map(|(s, t, l)| (Some(s), t, l))
             .unwrap_or((None, false, None));
-        json!({"path":entry.path,"head":pinned(&root,"HEAD").unwrap_or_else(|_| entry.head.clone()),"branch":entry.branch,"isMain":entry.is_main,"locked":entry.is_locked,"prunable":entry.is_prunable,"status":status.ok(),"sizeBytes":size,"sizeTruncated":truncated,"lastModified":last,"error":error})
+        json!({"path":entry.path,"head":head,"branch":entry.branch,"isMain":entry.is_main,"locked":entry.is_locked,"prunable":entry.is_prunable,"status":status.ok(),"sizeBytes":size,"sizeTruncated":truncated,"lastModified":last,"error":error})
     });
     Ok(json!({"worktrees":result}))
 }
