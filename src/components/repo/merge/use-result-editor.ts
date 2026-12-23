@@ -4,6 +4,9 @@ import { changedLines } from "@/lib/changed-lines";
 
 type CodeEditor = Monaco.editor.IStandaloneCodeEditor;
 
+export const isTyping = (event: KeyboardEvent) =>
+  event.target instanceof Element && event.target.closest("input, textarea, .monaco-editor") !== null;
+
 function replaceChangedLines(editor: CodeEditor, next: string) {
   const model = editor.getModel();
   const edit = model && changedLines(model.getValue(), next);

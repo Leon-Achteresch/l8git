@@ -6,7 +6,7 @@ const conflicted = Array.from({ length: 40 }, (_, i) => [...Array.from({ length:
 async function openEditor(page: Page, mode: string) {
   await page.goto('/?scene=conflict&lang=en');
   const open = page.getByRole('button', { name: 'Open conflict editor', exact: true });
-  await expect(open).toBeVisible();
+  await expect(open).toBeVisible({ timeout: 15_000 });
   await page.evaluate(current => {
     const original = window.__L8GIT_TEST_INVOKE__!;
     window.__L8GIT_TEST_INVOKE__ = async (command, args) => command === 'git_get_conflict_versions'
@@ -16,6 +16,7 @@ async function openEditor(page: Page, mode: string) {
   await open.click();
   await page.getByRole('radio', { name: mode, exact: true }).click();
   await expect(page.getByText('40 conflicts', { exact: true })).toBeVisible();
+  await expect(page.locator('.monaco-editor').getByText('incoming content', { exact: true })).toBeVisible();
 }
 
 for (const mode of ['3-way', '2-way']) {
@@ -49,5 +50,28 @@ for (const mode of ['3-way', '2-way']) {
     await page.getByRole('button', { name: 'Close', exact: true }).last().click();
     await expect(page.locator('.monaco-editor')).toHaveCount(0);
     expect(errors).toEqual([]);
+  });
+
+  test(`${mode} conflict shortcuts stay out of the result editor`, async ({ page }) => {
+    await openEditor(page, mode);
+    const result = page.locator('.monaco-editor').last();
+    await expect(page.getByText('1/40', { exact: true })).toBeVisible();
+    await result.getByText('line 0.19', { exact: true }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' 123');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('x');
+    await expect(result.getByText('line 0.19 12x3', { exact: true })).toBeVisible();
+    await expect(page.getByText('40 conflicts', { exact: true })).toBeVisible();
+    await expect(page.getByText('1/40', { exact: true })).toBeVisible();
+
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByText('2/40', { exact: true })).toBeVisible();
+    await page.keyboard.press('2');
+    await expect(page.getByText('39 conflicts', { exact: true })).toBeVisible();
+    await expect(result.getByText('theirs 1', { exact: true })).toBeVisible();
   });
 }
