@@ -1,6 +1,7 @@
 //! Provider-specific HTTP reads and response mapping. Shared IPC models live in the parent.
 use super::*;
 use std::any::Any;
+use std::sync::atomic::AtomicUsize;
 
 fn github_builder(
     client: &reqwest::Client,
@@ -310,6 +311,10 @@ pub(super) fn linked_last_page(response: &reqwest::Response) -> Option<u64> {
     crate::providers::last_page(links).map(u64::from)
 }
 
+fn last_page_or(response: &reqwest::Response, unlinked: u64) -> u64 {
+    linked_last_page(response).unwrap_or(if has_next_page(response) { u64::MAX } else { unlinked })
+}
+
 pub(super) fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) -> Option<T> {
     response.headers().get(name)?.to_str().ok()?.parse().ok()
 }
@@ -323,12 +328,14 @@ pub(super) async fn gh_list<T: Clone + Serialize + Send + Sync + 'static>(
     cache: &Replies,
     map: impl Fn(Value) -> Option<T>,
 ) -> Result<Vec<T>, String> {
-    let (map, full_page) = (&map, &std::sync::atomic::AtomicUsize::new(0));
-    let pages = fetch_pages(max_pages, |page| async move {
-        github_revalidated(client, cred, &list_page_url(list_url, page), cache, async |res| {
+    let (map, full_page, last) = (&map, &AtomicUsize::new(0), &AtomicU64::new(0));
+    let pages = fetch_pages(max_pages, last, |page| async move {
+        let (rows, more, last_page) = github_revalidated(client, cred, &list_page_url(list_url, page), cache, async |res| {
             gh_list_page(res, host, key, page, full_page, map).await
         })
-        .await
+        .await?;
+        last.fetch_max(last_page, Relaxed);
+        Ok((rows, more))
     })
     .await?;
     Ok(pages.into_iter().flatten().collect())
@@ -343,42 +350,49 @@ async fn gh_list_page<T>(
     host: &str,
     key: Option<&str>,
     page: u64,
-    full_page: &std::sync::atomic::AtomicUsize,
+    full_page: &AtomicUsize,
     map: impl Fn(Value) -> Option<T>,
-) -> Result<(Vec<T>, bool), String> {
-    let linked = has_next_page(&res);
+) -> Result<(Vec<T>, bool, u64), String> {
+    let (linked, last) = (has_next_page(&res), last_page_or(&res, page));
     let total = header_value::<usize>(&res, "x-total-count");
     let mut body = github_read_json(res, host).await?;
     let items = into_array(match key {
         Some(key) => body.get_mut(key).map(Value::take).unwrap_or_default(),
         None => body,
     });
-    let page_size = full_page.fetch_max(items.len(), std::sync::atomic::Ordering::Relaxed).max(items.len());
+    let page_size = full_page.fetch_max(items.len(), Relaxed).max(items.len());
     let more = linked || match total {
         Some(total) => !items.is_empty() && page as usize * page_size < total,
         None => items.len() >= LIST_PAGE_SIZE,
     };
-    Ok((items.into_iter().filter_map(map).collect(), more))
+    let last = total.map_or(last, |total| last.max(total.div_ceil(page_size.max(1)) as u64));
+    Ok((items.into_iter().filter_map(map).collect(), more, last))
 }
 
 pub(super) async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String>>>(
     max_pages: u64,
+    last: &AtomicU64,
     fetch: impl Fn(u64) -> F,
 ) -> Result<Vec<T>, String> {
     let (first, mut more) = fetch(1).await?;
     let mut pages = vec![first];
     let mut next = 2;
     while more && next <= max_pages {
-        let (a, b, c) = tokio::join!(fetch(next), fetch(next + 1), fetch(next + 2));
-        for page in [a, b, c].into_iter().take((max_pages + 1 - next) as usize) {
+        let known = last.load(Relaxed).min(max_pages);
+        let ahead = async |page| match page <= known {
+            true => Some(fetch(page).await),
+            false => None,
+        };
+        let (a, b, c) = tokio::join!(fetch(next), ahead(next + 1), ahead(next + 2));
+        for page in [Some(a), b, c].into_iter().flatten() {
             if !more {
                 break;
             }
             let (page, has_next) = page?;
             pages.push(page);
             more = has_next;
+            next += 1;
         }
-        next += 3;
     }
     Ok(pages)
 }
@@ -436,6 +450,7 @@ pub(super) struct FilePage {
     pub(super) etag: Option<String>,
     pub(super) pins: Option<guards::PatchPins>,
     pub(super) more: bool,
+    pub(super) last: u64,
     pub(super) files: Arc<Vec<GhFile>>,
 }
 
@@ -529,10 +544,10 @@ async fn gh_file_page(
         .get(reqwest::header::ETAG)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let linked = has_next_page(&response);
+    let (linked, last) = (has_next_page(&response), last_page_or(&response, page));
     let files = github_read::<Option<Vec<GhFile>>>(response, host).await?.unwrap_or_default();
     let more = linked || files.len() >= FILES_PER_PAGE;
-    let page = FilePage { url, etag, pins: None, more, files: Arc::new(files) };
+    let page = FilePage { url, etag, pins: None, more, last, files: Arc::new(files) };
     if !page.files.is_empty() {
         file_cache().store(files_url, page.clone());
     }
@@ -545,8 +560,10 @@ pub(super) async fn gh_files(
     host: &str,
     files_url: &str,
 ) -> Result<Vec<PrFile>, String> {
-    let pages = fetch_pages(MAX_FILE_PAGES, |page| async move {
+    let last = &AtomicU64::new(0);
+    let pages = fetch_pages(MAX_FILE_PAGES, last, |page| async move {
         let page = gh_file_page(client, cred, host, files_url, page).await?;
+        last.fetch_max(page.last, Relaxed);
         let more = page.more;
         Ok((page, more))
     })
@@ -1114,7 +1131,7 @@ mod tests {
             reply(200, link, &if rows.is_empty() { Value::Null } else { json!(rows) }.to_string())
         });
         let (client, cred) = setup();
-        for (number, total, requests) in [(1, 124, 4), (2, 7, 1)] {
+        for (number, total, requests) in [(1, 124, 3), (2, 7, 1)] {
             let files_url = format!("{}/pulls/{number}/files", server.url);
             let before = server.requests().len();
             let files = gh_files(&client, &cred, "fixture", &files_url).await.unwrap();
@@ -1128,7 +1145,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_read_every_page_with_a_link_a_total_or_only_full_pages() {
-        for (mode, size, total, requests) in [("link", 100, 230, 4), ("total", 50, 180, 4), ("plain", 100, 230, 4)] {
+        for (mode, size, total, requests) in [("link", 100, 230, 4), ("last", 100, 150, 2), ("last", 100, 200, 3), ("last", 100, 430, 5), ("total", 50, 60, 2), ("total", 50, 180, 4), ("plain", 100, 230, 3), ("plain", 100, 100, 2)] {
             let server = Fixture::start(move |line, _| {
                 let query = |name: &str| line.split(['?', '&', ' ']).find_map(|part| part.strip_prefix(name)?.parse::<usize>().ok());
                 let page = query("page=").unwrap();
@@ -1136,6 +1153,7 @@ mod tests {
                 let rows = ((page - 1) * size..total.min(page * size).max((page - 1) * size)).collect::<Vec<_>>();
                 let headers = match mode {
                     "link" if page * size < total => "Link: <http://host/?page=9>; rel=\"next\"\r\n".to_string(),
+                    "last" if page * size < total => format!("Link: <http://host/?page=9>; rel=\"next\", <http://host/?page={}>; rel=\"last\"\r\n", total.div_ceil(size)),
                     "total" => format!("X-Total-Count: {total}\r\n"),
                     _ => String::new(),
                 };
@@ -1165,15 +1183,15 @@ mod tests {
                 return reply(304, "", "");
             }
             let link = match (page, page * 100 < rows) {
-                (_, true) => "Link: <http://host/?page=9>; rel=\"next\"\r\n",
-                (1, false) => "",
-                _ => "Link: <http://host/?page=1>; rel=\"first\"\r\n",
+                (_, true) => format!("Link: <http://host/?page=9>; rel=\"next\", <http://host/?page={}>; rel=\"last\"\r\n", rows.div_ceil(100)),
+                (1, false) => String::new(),
+                _ => "Link: <http://host/?page=1>; rel=\"first\"\r\n".into(),
             };
             reply(200, &format!("ETag: {etag}\r\n{link}"), &body)
         });
         let (client, cred) = setup();
         let (url, cache) = (format!("{}/rows", server.url), Replies::new(MIB));
-        for total in [99, 100, 101, 200, 201, 201, 40] {
+        for total in [99, 100, 101, 200, 201, 201, 650, 700, 650, 40] {
             rows.store(total, SeqCst);
             let found = gh_list(&client, &cred, "fixture", (&url, None), 20, &cache, |row| row.as_u64()).await.unwrap();
             assert_eq!(found, (0..total).collect::<Vec<_>>());
@@ -1205,15 +1223,19 @@ mod tests {
     #[tokio::test]
     async fn pages_stop_at_the_limit_and_keep_their_order() {
         let read = std::sync::Mutex::new(Vec::new());
-        let pages = fetch_pages(6, |page| {
-            read.lock().unwrap().push(page);
-            async move { Ok((page, true)) }
-        })
-        .await
-        .unwrap();
-        assert_eq!(pages, [1, 2, 3, 4, 5, 6]);
-        assert_eq!(fetch_pages(20, |page| async move { Ok((page, page < 3)) }).await.unwrap(), [1, 2, 3]);
-        assert!(fetch_pages(20, |page| async move { if page == 3 { Err("gone".into()) } else { Ok((page, true)) } }).await.is_err());
+        for (last, wanted) in [(0, 6), (3, 6), (99, 6)] {
+            let pages = fetch_pages(6, &AtomicU64::new(last), |page| {
+                read.lock().unwrap().push(page);
+                async move { Ok((page, true)) }
+            })
+            .await
+            .unwrap();
+            assert_eq!(pages, (1..=wanted).collect::<Vec<_>>());
+            assert_eq!(std::mem::take(&mut *read.lock().unwrap()), pages);
+        }
+        let last = AtomicU64::new(99);
+        assert_eq!(fetch_pages(20, &last, |page| async move { Ok((page, page < 3)) }).await.unwrap(), [1, 2, 3]);
+        assert!(fetch_pages(20, &last, |page| async move { if page == 3 { Err("gone".into()) } else { Ok((page, true)) } }).await.is_err());
     }
 
     #[tokio::test]
@@ -1244,6 +1266,7 @@ mod tests {
             etag: None,
             pins: None,
             more: false,
+            last: 1,
             files: Arc::new(vec![GhFile {
                 filename: Some(url.into()), previous_filename: None, status: None,
                 additions: None, deletions: None, raw_url: None, patch: Some("x".repeat(bytes)),

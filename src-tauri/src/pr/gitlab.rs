@@ -103,10 +103,7 @@ pub(super) async fn gl_list<T: Clone + Serialize + Send + Sync + 'static>(
     map: impl Fn(&Value) -> T,
 ) -> Result<Vec<T>, String> {
     let (map, last) = (&map, &AtomicU64::new(max_pages));
-    let pages = fetch_pages(max_pages, |page| async move {
-        if page > last.load(Relaxed) {
-            return Ok((Vec::new(), false));
-        }
+    let pages = fetch_pages(max_pages, last, |page| async move {
         let url = format!("{list_url}?per_page={LIST_PAGE_SIZE}&page={page}");
         let count_pages = |res: &reqwest::Response| {
             last.fetch_min(header_value(res, "x-total-pages").unwrap_or(max_pages), Relaxed);
@@ -114,7 +111,7 @@ pub(super) async fn gl_list<T: Clone + Serialize + Send + Sync + 'static>(
         let request = gl_builder(client, cred, reqwest::Method::GET, &url);
         let (items, full) = revalidated(cache, &url, request, "GitLab", count_pages, async |res| {
             let items = into_array(gl_read_json(res, host).await?);
-            Ok((items.iter().map(map).collect(), items.len() >= LIST_PAGE_SIZE))
+            Ok((items.iter().map(map).collect::<Vec<_>>(), items.len() >= LIST_PAGE_SIZE))
         })
         .await?;
         Ok((items, full && page < last.load(Relaxed)))
@@ -583,7 +580,7 @@ async fn gl_diff_page(
     host: &str,
     mr_url: &str,
     url: String,
-) -> Result<(FilePage, u64), String> {
+) -> Result<FilePage, String> {
     let cached = file_cache().page(&url).filter(|page| page.etag.is_some());
     let mut request = gl_builder(client, cred, reqwest::Method::GET, &url);
     if let Some(etag) = cached.as_ref().and_then(|page| page.etag.as_deref()) {
@@ -592,7 +589,7 @@ async fn gl_diff_page(
     let response = request.send().await.map_err(|e| format!("GitLab: {e}"))?;
     let last = header_value(&response, "x-total-pages").unwrap_or(MAX_DIFF_PAGES);
     if let Some(page) = cached.filter(|_| response.status() == StatusCode::NOT_MODIFIED) {
-        return Ok((page, last));
+        return Ok(FilePage { last, ..page });
     }
     let etag = response
         .headers()
@@ -603,11 +600,11 @@ async fn gl_diff_page(
     let diffs = body.as_array().or_else(|| body["changes"].as_array());
     let files: Vec<_> = diffs.into_iter().flatten().map(gl_cached_file).collect();
     let more = files.len() >= LIST_PAGE_SIZE;
-    let page = FilePage { url, etag, pins: None, more, files: Arc::new(files) };
+    let page = FilePage { url, etag, pins: None, more, last, files: Arc::new(files) };
     if !page.files.is_empty() {
         file_cache().store(mr_url, page.clone());
     }
-    Ok((page, last))
+    Ok(page)
 }
 
 fn diffs_url(mr_url: &str, page: u64) -> String {
@@ -634,12 +631,9 @@ async fn gl_files_at(
     mr_url: &str,
 ) -> Result<Vec<PrFile>, String> {
     let last = &AtomicU64::new(MAX_DIFF_PAGES);
-    let paged = fetch_pages(MAX_DIFF_PAGES, |number| async move {
-        if number > last.load(Relaxed) {
-            return Ok((Vec::new(), false));
-        }
-        let (page, total) = gl_diff_page(client, cred, host, mr_url, diffs_url(mr_url, number)).await?;
-        last.fetch_min(total, Relaxed);
+    let paged = fetch_pages(MAX_DIFF_PAGES, last, |number| async move {
+        let page = gl_diff_page(client, cred, host, mr_url, diffs_url(mr_url, number)).await?;
+        last.fetch_min(page.last, Relaxed);
         let more = page.more && number < last.load(Relaxed);
         Ok((page.files.iter().map(GhFile::listed).collect::<Vec<_>>(), more))
     })
@@ -648,7 +642,7 @@ async fn gl_files_at(
         Ok(pages) => Ok(pages.into_iter().flatten().collect()),
         Err(error) if is_rate_limit(&error) => Err(error),
         Err(_) => {
-            let (page, _) = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
+            let page = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
             Ok(page.files.iter().map(GhFile::listed).collect())
         }
     }
@@ -675,7 +669,7 @@ async fn gl_file_patch_at(
     let known = file_cache().page_with(mr_url, target_path);
     if let Some(known) = known {
         match gl_diff_page(client, cred, host, mr_url, known.url).await {
-            Ok((page, _)) => {
+            Ok(page) => {
                 if let Some(patch) = page.patch(target_path) {
                     return Ok(Some(patch));
                 }
@@ -686,7 +680,7 @@ async fn gl_file_patch_at(
     }
     let paged: Result<Option<String>, String> = async {
         for number in 1..=MAX_DIFF_PAGES {
-            let (page, _) = gl_diff_page(client, cred, host, mr_url, diffs_url(mr_url, number)).await?;
+            let page = gl_diff_page(client, cred, host, mr_url, diffs_url(mr_url, number)).await?;
             let patch = page.patch(target_path);
             if patch.is_some() || !page.more {
                 return Ok(patch);
@@ -697,7 +691,7 @@ async fn gl_file_patch_at(
     .await;
     match paged {
         Err(error) if !is_rate_limit(&error) => {
-            let (page, _) = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
+            let page = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
             Ok(page.patch(target_path))
         }
         known => known,

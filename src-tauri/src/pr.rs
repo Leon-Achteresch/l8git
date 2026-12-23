@@ -16,6 +16,7 @@ use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1414,26 +1415,14 @@ pub async fn pr_list_page(path: String, page: u64, history: bool) -> Result<Pull
 }
 
 async fn open_pull_requests(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<PullRequest>, String> {
-    let first = list_page(client, cred, h, 1, false).await?;
-    let (mut out, mut next, last) = (first.items, first.next_page, first.last_page);
-    while let Some(page) = next {
-        let ahead = |page| async move {
-            match page <= last {
-                true => Some(list_page(client, cred, h, page, false).await),
-                false => None,
-            }
-        };
-        let (a, b, c) = tokio::join!(list_page(client, cred, h, page, false), ahead(page + 1), ahead(page + 2));
-        for result in [Some(a), b, c].into_iter().flatten() {
-            if next.is_none() {
-                break;
-            }
-            let result = result?;
-            out.extend(result.items);
-            next = result.next_page;
-        }
-    }
-    Ok(out)
+    let last = &AtomicU64::new(0);
+    let pages = fetch_pages(u64::MAX, last, |page| async move {
+        let found = list_page(client, cred, h, page, false).await?;
+        last.fetch_max(found.last_page, Relaxed);
+        Ok((found.items, found.next_page.is_some()))
+    })
+    .await?;
+    Ok(pages.into_iter().flatten().collect())
 }
 
 async fn open_and_recent_pull_requests(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<PullRequest>, String> {
