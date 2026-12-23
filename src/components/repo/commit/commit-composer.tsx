@@ -430,7 +430,7 @@ const CommitActions = memo(function CommitActions({
   );
 });
 
-export function CommitComposer({
+export const CommitComposer = memo(function CommitComposer({
   path,
   previewMessage,
   setCommitError,
@@ -721,4 +721,4 @@ export function CommitComposer({
       </m.div>
     </LayoutGroup>
   );
-}
+});

@@ -870,6 +870,33 @@ function CommitPanelContent() {
   }));
   const showAiResult = useCommitMessagePrefs(s => aiResultShown && (aiGenerating ||
     !!(previewMessage ?? (activePath && s.drafts[activePath]?.message))?.trim()));
+  const latestComposerActionsRef = useRef({ commit: () => {}, toggleAmend: () => {} });
+  const [composerActions] = useState(() => ({
+    commit: () => latestComposerActionsRef.current.commit(),
+    toggleAmend: () => latestComposerActionsRef.current.toggleAmend(),
+    stash: () => setStashOpen(true),
+    split: () => setSplitOpen(true),
+    applyPatch: () => setApplyPatchOpen(true),
+    explainIgnore: () => setIgnoreExplanationOpen(true),
+  }));
+  const stableOnGenerateAi = useCallback(() => onGenerateAiMessage(), [onGenerateAiMessage]);
+  const stableOnSetLanguage = useCallback((lang: string | undefined) => {
+    if (activePath) setRepoAiLanguage(activePath, lang);
+  }, [activePath, setRepoAiLanguage]);
+  const stableOnUndo = useCallback(() => {
+    if (!activePath) return;
+    void readCommitHead(activePath).then((head) => {
+      if (useRepoStore.getState().activePath !== activePath) return;
+      setUndoTarget({ ...head, path: activePath });
+      setUndoDialogOpen(true);
+    }).catch((e) => toastError(e instanceof Error ? e.message : String(e)));
+  }, [activePath]);
+  const stableOnExportPatch = useCallback((staged: boolean) => {
+    if (!activePath) return;
+    exportChangesPatch(activePath, staged)
+      .then((file) => { if (file) toast.success(t("patches.exportedChangesToast", { file })); })
+      .catch((e) => toastError(String(e)));
+  }, [activePath, t]);
   if (!activePath) return null;
 
   const canCommit = draftsReady && !aiGenerating && !amendLoading && preflightReason === null;
@@ -967,6 +994,7 @@ function CommitPanelContent() {
     if (amendMayBePublished) setPublishedAmendOpen(true);
     else void performCommit();
   };
+  latestComposerActionsRef.current = { commit: onCommit, toggleAmend: () => void toggleAmend() };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1099,34 +1127,16 @@ function CommitPanelContent() {
         globalAiLanguage={globalAiLanguage}
         canUndo={!!latestCommit && (!hasUpstream || aheadCount > 0)}
         signingInfo={signingInfo}
-        onCommit={onCommit}
-        onGenerateAi={() => onGenerateAiMessage()}
-        onSetLanguage={(lang) => setRepoAiLanguage(activePath, lang)}
-        onToggleAmend={() => void toggleAmend()}
-        onStash={() => setStashOpen(true)}
-        onUndo={() => {
-          void readCommitHead(activePath).then((head) => {
-            if (useRepoStore.getState().activePath !== activePath) return;
-            setUndoTarget({ ...head, path: activePath });
-            setUndoDialogOpen(true);
-          }).catch((e) => toastError(e instanceof Error ? e.message : String(e)));
-        }}
-        onSplitCommits={
-          activePath && entries.length > 0
-            ? () => setSplitOpen(true)
-            : undefined
-        }
-        onExportPatch={
-          activePath && patchFilesSupported()
-            ? (staged) => {
-                exportChangesPatch(activePath, staged)
-                  .then((file) => { if (file) toast.success(t("patches.exportedChangesToast", { file })); })
-                  .catch((e) => toastError(String(e)));
-              }
-            : undefined
-        }
-        onApplyPatch={activePath && patchFilesSupported() ? () => setApplyPatchOpen(true) : undefined}
-        onExplainIgnore={() => setIgnoreExplanationOpen(true)}
+        onCommit={composerActions.commit}
+        onGenerateAi={stableOnGenerateAi}
+        onSetLanguage={stableOnSetLanguage}
+        onToggleAmend={composerActions.toggleAmend}
+        onStash={composerActions.stash}
+        onUndo={stableOnUndo}
+        onSplitCommits={entries.length > 0 ? composerActions.split : undefined}
+        onExportPatch={patchFilesSupported() ? stableOnExportPatch : undefined}
+        onApplyPatch={patchFilesSupported() ? composerActions.applyPatch : undefined}
+        onExplainIgnore={composerActions.explainIgnore}
       />
 
       {applyPatchOpen && activePath ? (
