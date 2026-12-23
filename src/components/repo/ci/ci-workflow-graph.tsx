@@ -330,6 +330,7 @@ function computeLayout(jobs: WorkflowJob[]): {
             source: `job-${prevJob.id}`,
             target: `job-${job.id}`,
             type: "smoothstep",
+            interactionWidth: 0,
             animated,
             style: {
               stroke:
@@ -354,20 +355,16 @@ function computeLayout(jobs: WorkflowJob[]): {
 // ── Public component ───────────────────────────────────────────────────────
 
 export function CiWorkflowGraph({ jobs }: { jobs: WorkflowJob[] }) {
-  const { nodes: layoutNodes, edges: layoutEdges } = useMemo(
-    () => computeLayout(jobs),
-    [jobs],
-  );
+  const layout = useMemo(() => computeLayout(jobs), [jobs]);
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(layoutNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(layoutEdges);
+  const [nodes, setNodes, onNodesChange] = useNodesState(layout.nodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(layout.edges);
 
   // Sync when jobs change (e.g. refresh)
   useEffect(() => {
-    const { nodes: n, edges: e } = computeLayout(jobs);
-    setNodes(n);
-    setEdges(e);
-  }, [jobs, setNodes, setEdges]);
+    setNodes(layout.nodes);
+    setEdges(layout.edges);
+  }, [layout, setNodes, setEdges]);
 
   if (jobs.length === 0) {
     return (
