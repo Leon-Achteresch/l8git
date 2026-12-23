@@ -19,7 +19,6 @@ import { Text } from '~/components/ui/text';
 import { getClient, useConnections } from '~/lib/connections';
 import { hostScopeKey } from '~/lib/query';
 import { useRepoRegistry } from '~/lib/repo/registry';
-import type { RepoFullStatus } from '~/lib/repo/types';
 import { cn } from '~/lib/utils';
 
 export type AddRepoDialogProps = {
@@ -68,7 +67,7 @@ export function AddRepoDialog({ open, onOpenChange, defaultHostId }: AddRepoDial
     setChecking(true);
     setError(null);
     try {
-      await client.request<RepoFullStatus>('repo_full_status', { path: trimmed });
+      await client.request('repo_full_status', { path: trimmed, view: 'count' });
       await addPath(hostId, trimmed);
       void queryClient.invalidateQueries({ queryKey: hostScopeKey(hostId) });
       if (Platform.OS !== 'web') {

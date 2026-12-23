@@ -26,6 +26,42 @@ export type RepoFullStatus = {
   has_upstream: boolean;
 };
 
+export type StatusRow = [
+  path: string,
+  codes: string,
+  additionsStaged: number,
+  deletionsStaged: number,
+  additionsUnstaged: number,
+  deletionsUnstaged: number,
+  flags: number,
+];
+
+export type CompactStatus = Omit<RepoFullStatus, 'entries'> & { rows: StatusRow[] };
+
+export function expandStatus(reply: RepoFullStatus | CompactStatus): RepoFullStatus {
+  if (!('rows' in reply)) {
+    return reply;
+  }
+  const { rows, ...status } = reply;
+  return {
+    ...status,
+    entries: rows.map(([path, codes, addStaged, delStaged, addUnstaged, delUnstaged, flags]) => ({
+      path,
+      index_status: codes[0],
+      worktree_status: codes[1],
+      staged: (flags & 1) !== 0,
+      unstaged: (flags & 2) !== 0,
+      untracked: (flags & 4) !== 0,
+      binary: (flags & 8) !== 0,
+      embedded_repo: (flags & 16) !== 0,
+      additions_staged: addStaged,
+      deletions_staged: delStaged,
+      additions_unstaged: addUnstaged,
+      deletions_unstaged: delUnstaged,
+    })),
+  };
+}
+
 export type RepoOverview = {
   path: string;
   name: string;

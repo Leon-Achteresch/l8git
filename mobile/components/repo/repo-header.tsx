@@ -18,7 +18,7 @@ import { Glass, GlassCircle } from '~/components/ui/glass';
 import { Icon } from '~/components/ui/icon';
 import { Text } from '~/components/ui/text';
 import { useHostMeta, useHostRuntime } from '~/lib/connections';
-import { useRepoStatus } from '~/lib/repo/queries';
+import { useChangeCount } from '~/lib/repo/queries';
 import { REPO_SECTIONS, REPO_SECTION_LABEL, type RepoSection } from '~/lib/repo/route';
 import { palette } from '~/lib/theme';
 
@@ -40,6 +40,20 @@ function Stat({ label, value }: { label: string; value: number }) {
       </Text>
     </View>
   );
+}
+
+function ChangesStat({
+  hostId,
+  repoPath,
+  online,
+  statusOpen,
+}: {
+  hostId: string;
+  repoPath: string;
+  online: boolean;
+  statusOpen: boolean;
+}) {
+  return <Stat label="Changes" value={useChangeCount(hostId, repoPath, online, statusOpen)} />;
 }
 
 function SectionChip({
@@ -117,8 +131,6 @@ export function RepoHeader({
   const host = useHostMeta(hostId);
   const runtime = useHostRuntime(hostId);
   const online = runtime.status === 'online';
-  const status = useRepoStatus(hostId, repoPath, online);
-  const changes = status.data?.entries.length ?? 0;
 
   const select = React.useCallback(
     (next: RepoSection) => {
@@ -185,7 +197,12 @@ export function RepoHeader({
       <View className="mx-5 flex-row items-center py-1">
         <Stat label="Ahead" value={ahead} />
         <Stat label="Behind" value={behind} />
-        <Stat label="Changes" value={changes} />
+        <ChangesStat
+          hostId={hostId}
+          repoPath={repoPath}
+          online={online}
+          statusOpen={section === 'index'}
+        />
       </View>
 
       <ScrollView
