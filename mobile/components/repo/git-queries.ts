@@ -20,7 +20,14 @@ import {
   type UpstreamSyncCounts,
 } from '~/components/repo/git-types';
 import { useHostRuntime } from '~/lib/connections';
-import { hostQueryKey, hostScopeKey, useHostInvoke, type HostInvoke } from '~/lib/query';
+import {
+  hostQueryKey,
+  hostScopeKey,
+  loadTagged,
+  taggedData,
+  useHostInvoke,
+  type HostInvoke,
+} from '~/lib/query';
 
 export const LOG_PAGE_SIZE = 40;
 export const SEARCH_PAGE_SIZE = 40;
@@ -102,7 +109,9 @@ export function useCommitInspect(scope: RepoScope, commit: string) {
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, 'commit', commit, 'inspect'),
     enabled: enabled && commit.length > 0,
-    queryFn: () => invoke<InspectPayload>('repo_commit_inspect', { path: repoPath, commit }),
+    queryFn: (context) =>
+      loadTagged<InspectPayload>(invoke, context, 'repo_commit_inspect', { path: repoPath, commit }),
+    select: taggedData,
   });
 }
 
@@ -112,12 +121,13 @@ export function useCommitFileDiff(scope: RepoScope, commit: string, file: string
     queryKey: hostQueryKey(hostId, repoPath, 'commit', commit, 'diff', file ?? ''),
     enabled: enabled && commit.length > 0 && Boolean(file),
     staleTime: 5 * 60_000,
-    queryFn: () =>
-      invoke<FileDiffPayload>('repo_commit_file_diff', {
+    queryFn: (context) =>
+      loadTagged<FileDiffPayload>(invoke, context, 'repo_commit_file_diff', {
         path: repoPath,
         commit,
         file: file ?? '',
       }),
+    select: taggedData,
   });
 }
 
@@ -159,7 +169,9 @@ export function useStashes(scope: RepoScope) {
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, 'stash', 'list'),
     enabled,
-    queryFn: () => invoke<StashEntry[]>('list_stashes', { path: repoPath }),
+    queryFn: (context) =>
+      loadTagged<StashEntry[]>(invoke, context, 'list_stashes', { path: repoPath }),
+    select: taggedData,
   });
 }
 
@@ -168,7 +180,13 @@ export function useStashInspect(scope: RepoScope, index: number, expectedHash?: 
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, 'stash', index, expectedHash ?? '', 'inspect'),
     enabled: enabled && Number.isFinite(index) && index >= 0 && Boolean(expectedHash),
-    queryFn: () => invoke<InspectPayload>('git_stash_show', { path: repoPath, index, expectedHash }),
+    queryFn: (context) =>
+      loadTagged<InspectPayload>(invoke, context, 'git_stash_show', {
+        path: repoPath,
+        index,
+        expectedHash,
+      }),
+    select: taggedData,
   });
 }
 
@@ -178,13 +196,14 @@ export function useStashFileDiff(scope: RepoScope, index: number, file: string |
     queryKey: hostQueryKey(hostId, repoPath, 'stash', index, expectedHash ?? '', 'diff', file ?? ''),
     enabled: enabled && Number.isFinite(index) && index >= 0 && Boolean(file) && Boolean(expectedHash),
     staleTime: 5 * 60_000,
-    queryFn: () =>
-      invoke<FileDiffPayload>('git_stash_file_diff', {
+    queryFn: (context) =>
+      loadTagged<FileDiffPayload>(invoke, context, 'git_stash_file_diff', {
         expectedHash,
         path: repoPath,
         index,
         file: file ?? '',
       }),
+    select: taggedData,
   });
 }
 
