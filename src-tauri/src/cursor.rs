@@ -29,6 +29,8 @@ pub struct CursorSessionSummary {
     preview: String,
     created_at: u64,
     updated_at: u64,
+    #[serde(skip)]
+    directory: PathBuf,
 }
 
 pub fn cursor_executable() -> Result<PathBuf, String> {
@@ -83,7 +85,7 @@ fn first_prompt(directory: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn summarize_chat(directory: &Path, paths: &[String]) -> Option<CursorSessionSummary> {
+fn read_chat(directory: PathBuf, paths: &[String]) -> Option<CursorSessionSummary> {
     let id = directory.file_name()?.to_str()?.to_string();
     if !valid_session_id(&id) {
         return None;
@@ -96,27 +98,26 @@ fn summarize_chat(directory: &Path, paths: &[String]) -> Option<CursorSessionSum
     if meta.get("hasConversation").and_then(Value::as_bool) == Some(false) {
         return None;
     }
-    let prompt = first_prompt(directory);
-    let title = meta
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| {
-            if prompt.is_empty() {
-                "Cursor-Unterhaltung".to_string()
-            } else {
-                prompt.chars().take(80).collect()
-            }
-        });
     Some(CursorSessionSummary {
         id,
         path: cwd,
-        title,
-        preview: prompt,
+        title: meta.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+        preview: String::new(),
         created_at: millis_to_seconds(meta.get("createdAtMs")),
         updated_at: millis_to_seconds(meta.get("updatedAtMs")),
+        directory,
     })
+}
+
+fn add_prompt(session: &mut CursorSessionSummary) {
+    session.preview = first_prompt(&session.directory);
+    if session.title.trim().is_empty() {
+        session.title = if session.preview.is_empty() {
+            "Cursor-Unterhaltung".to_string()
+        } else {
+            session.preview.chars().take(80).collect()
+        };
+    }
 }
 
 #[tauri::command]
@@ -128,20 +129,12 @@ pub async fn cursor_list_sessions(paths: Vec<String>) -> Result<Vec<CursorSessio
         }
         let mut sessions = Vec::new();
         for workspace in fs::read_dir(chats).map_err(|error| error.to_string())?.flatten() {
-            if !workspace.path().is_dir() {
-                continue;
-            }
-            for chat in fs::read_dir(workspace.path()).into_iter().flatten().flatten() {
-                if !chat.path().is_dir() {
-                    continue;
-                }
-                if let Some(summary) = summarize_chat(&chat.path(), &paths) {
-                    sessions.push(summary);
-                }
-            }
+            let chats = fs::read_dir(workspace.path()).into_iter().flatten().flatten();
+            sessions.extend(chats.filter_map(|chat| read_chat(chat.path(), &paths)));
         }
         sessions.sort_unstable_by(|a, b| b.updated_at.cmp(&a.updated_at));
         sessions.truncate(500);
+        sessions.iter_mut().for_each(add_prompt);
         Ok(sessions)
     })
     .await
@@ -269,7 +262,7 @@ pub async fn cursor_cli(args: Vec<String>, cwd: Option<String>) -> Result<String
 
 #[cfg(test)]
 mod tests {
-    use super::{summarize_chat, valid_session_id, ALLOWED_COMMANDS};
+    use super::{add_prompt, read_chat, valid_session_id, ALLOWED_COMMANDS};
     use std::fs;
 
     #[test]
@@ -301,11 +294,12 @@ mod tests {
         .unwrap();
         fs::write(chat.join("prompt_history.json"), r#"["Fix the parser"]"#).unwrap();
 
-        let summary = summarize_chat(&chat, &["/repo".to_string()]).unwrap();
+        let mut summary = read_chat(chat.clone(), &["/repo".to_string()]).unwrap();
+        add_prompt(&mut summary);
         assert_eq!(summary.title, "Fix the parser");
         assert_eq!(summary.created_at, 2);
         assert_eq!(summary.updated_at, 5);
-        assert!(summarize_chat(&chat, &["/other".to_string()]).is_none());
+        assert!(read_chat(chat.clone(), &["/other".to_string()]).is_none());
         fs::remove_dir_all(base).ok();
     }
 }

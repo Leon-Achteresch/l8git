@@ -487,15 +487,12 @@ fn analyze(repo: &Path) -> Result<Analysis, String> {
     let Some(target) = entries.get(index) else {
         return Ok(unsupported(head.clone(), reflog_snapshot));
     };
-    let Some(hash) = resolve_commit(repo, &target.hash) else {
-        return Ok(unsupported(head.clone(), reflog_snapshot));
-    };
 
     Ok(Analysis {
         description_key: description_key(&action, true),
         action,
         mode,
-        target_hash: hash,
+        target_hash: target.hash.clone(),
         target_short_hash: target.short_hash.clone(),
         reflog_snapshot,
         logged_head: head.clone(),
