@@ -74,6 +74,8 @@ export type RepoOverview = {
   error: string | null;
 };
 
+export type RepoHead = Pick<RepoOverview, 'path' | 'name' | 'branch' | 'ahead' | 'behind'>;
+
 export type FileDiffResponse = {
   staged: string | null;
   unstaged: string | null;

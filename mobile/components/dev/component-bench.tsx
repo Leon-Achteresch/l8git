@@ -457,17 +457,15 @@ export default function DevComponentsScreen() {
               hash="4f2c9abf19d3aa71"
               subject="feat(mobile): mount the global progress toast"
               author="Leon Achteresch"
-              email="leon@l8git.dev"
               date={new Date(Date.now() - 3_600_000).toISOString()}
               tags={['v0.1.0']}
-              parents={['aa11bb22']}
             />
             <CommitRow
               hash="91bd7c0e5521"
               subject="Merge branch 'release/0.1'"
               author="CI Bot"
               date={new Date(Date.now() - 86_400_000).toISOString()}
-              parents={['aa11bb22', 'cc33dd44']}
+              merge
             />
           </RowGroup>
 

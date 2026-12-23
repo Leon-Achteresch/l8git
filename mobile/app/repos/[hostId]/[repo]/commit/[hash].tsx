@@ -55,9 +55,9 @@ export default function CommitDetailScreen() {
   const target = React.useMemo<CommitTarget | null>(
     () =>
       actionsOpen
-        ? { hash, subject: header.subject || shortHash(hash), parents: header.merge }
+        ? { hash, subject: header.subject || shortHash(hash), merge: isMerge }
         : null,
-    [actionsOpen, hash, header.merge, header.subject]
+    [actionsOpen, hash, header.subject, isMerge]
   );
 
   const tint = accentFor(header.authorEmail ?? header.author ?? hash);

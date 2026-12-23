@@ -20,7 +20,7 @@ export type BranchRowProps = {
   ahead?: number | null;
   behind?: number | null;
   tip?: string | null;
-  date?: string | null;
+  date?: string | number | null;
   subject?: string | null;
   selected?: boolean;
   first?: boolean;

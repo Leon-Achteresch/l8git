@@ -7,15 +7,17 @@ import {
 } from '@tanstack/react-query';
 import * as React from 'react';
 
-import type {
-  BranchActivity,
-  Commit,
-  CommitSearchHit,
-  FileDiffPayload,
-  InspectPayload,
-  RepoInfo,
-  StashEntry,
-  UpstreamSyncCounts,
+import {
+  expandCommit,
+  expandRefs,
+  type BranchActivity,
+  type CommitReply,
+  type CommitSearchHit,
+  type FileDiffPayload,
+  type InspectPayload,
+  type RepoRefsReply,
+  type StashEntry,
+  type UpstreamSyncCounts,
 } from '~/components/repo/git-types';
 import { useHostRuntime } from '~/lib/connections';
 import { hostQueryKey, hostScopeKey, useHostInvoke, type HostInvoke } from '~/lib/query';
@@ -56,12 +58,13 @@ export function useCommitLog(scope: RepoScope) {
     enabled,
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
-      invoke<Commit[]>('repo_log_page', {
+      invoke<CommitReply[]>('repo_log_page', {
         path: repoPath,
         skip: pageParam,
         limit: LOG_PAGE_SIZE,
         hideT3Checkpoints: HIDE_T3_CHECKPOINTS,
-      }),
+        view: 'compact',
+      }).then((commits) => commits.map(expandCommit)),
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length < LOG_PAGE_SIZE
         ? undefined
@@ -77,7 +80,7 @@ export function useCommitSearch(scope: RepoScope, query: string) {
     enabled: enabled && needle.length >= SEARCH_MIN_CHARS,
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
-      invoke<CommitSearchHit[]>('repo_search_commits', {
+      invoke<CommitSearchHit<CommitReply>[]>('repo_search_commits', {
         path: repoPath,
         query: needle,
         skip: pageParam,
@@ -85,7 +88,8 @@ export function useCommitSearch(scope: RepoScope, query: string) {
         hideT3Checkpoints: HIDE_T3_CHECKPOINTS,
         searchPaths: null,
         scanLimit: null,
-      }),
+        view: 'compact',
+      }).then((hits) => hits.map((hit) => ({ ...hit, commit: expandCommit(hit.commit) }))),
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length < SEARCH_PAGE_SIZE
         ? undefined
@@ -123,28 +127,29 @@ export function useRepoOverview(scope: RepoScope) {
     queryKey: hostQueryKey(hostId, repoPath, 'overview'),
     enabled,
     queryFn: () =>
-      invoke<RepoInfo>('open_repo', {
+      invoke<RepoRefsReply>('open_repo', {
         path: repoPath,
         hideT3Checkpoints: HIDE_T3_CHECKPOINTS,
-      }),
+        view: 'refs',
+      }).then(expandRefs),
   });
 }
 
-export function useBranchActivity(scope: RepoScope) {
+export function useBranchActivity(scope: RepoScope, wanted: boolean) {
   const { hostId, repoPath, invoke, enabled } = scope;
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, 'branches', 'activity'),
-    enabled,
+    enabled: enabled && wanted,
     staleTime: 60_000,
     queryFn: () => invoke<BranchActivity[]>('repo_branch_activity', { path: repoPath }),
   });
 }
 
-export function useUpstreamSync(scope: RepoScope) {
+export function useUpstreamSync(scope: RepoScope, wanted: boolean) {
   const { hostId, repoPath, invoke, enabled } = scope;
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, 'branches', 'upstream'),
-    enabled,
+    enabled: enabled && wanted,
     queryFn: () => invoke<UpstreamSyncCounts>('repo_upstream_sync_counts', { path: repoPath }),
   });
 }

@@ -261,7 +261,101 @@ pub async fn open_repo(
     path: String,
     hide_t3_checkpoints: Option<bool>,
 ) -> Result<RepoInfo, String> {
-    open_repo_target(path, hide_t3_checkpoints, None).await
+    open_repo_target(path, hide_t3_checkpoints, None, false).await
+}
+
+#[derive(Serialize)]
+struct BranchRow(String, u8, String, Option<u32>, Option<i64>);
+
+#[derive(Serialize)]
+pub struct RepoRefs {
+    #[serde(flatten)]
+    info: RepoInfo,
+    branch_rows: Vec<BranchRow>,
+    upstream_sync: UpstreamSyncCounts,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RepoView {
+    Full(RepoInfo),
+    Refs(RepoRefs),
+}
+
+pub async fn open_repo_view(
+    path: String,
+    hide_t3_checkpoints: Option<bool>,
+    view: Option<String>,
+) -> Result<RepoView, String> {
+    if view.as_deref() != Some("refs") {
+        return open_repo(path, hide_t3_checkpoints).await.map(RepoView::Full);
+    }
+    let repo = PathBuf::from(&path);
+    let (info, (branch_rows, upstream_sync)) = tokio::join!(
+        open_repo_target(path, hide_t3_checkpoints, None, true),
+        spawn_git(move || branch_rows(&repo).unwrap_or_default()),
+    );
+    Ok(RepoView::Refs(RepoRefs {
+        info: info?,
+        branch_rows,
+        upstream_sync,
+    }))
+}
+
+fn branch_rows(repo: &PathBuf) -> Result<(Vec<BranchRow>, UpstreamSyncCounts), String> {
+    let mut command = git_command();
+    command
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "");
+    let out = run_git_command(
+        command,
+        repo,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(HEAD)%1f%(refname)%1f%(objectname)%1f%(upstream:track,nobracket)%1f%(committerdate:unix)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    let mut sync = UpstreamSyncCounts::default();
+    let rows = out
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\x1f');
+            let current = parts.next()? == "*";
+            let refname = parts.next()?;
+            let (name, remote) = match refname.strip_prefix("refs/heads/") {
+                Some(name) => (name, false),
+                None => (refname.strip_prefix("refs/remotes/")?, true),
+            };
+            if remote && name.ends_with("/HEAD") {
+                return None;
+            }
+            let tip = parts.next()?;
+            let track = parts.next()?;
+            let count = |side: &str| {
+                track
+                    .split(", ")
+                    .find_map(|part| part.strip_prefix(side)?.parse().ok())
+            };
+            let behind = count("behind ");
+            if current {
+                sync = UpstreamSyncCounts {
+                    ahead: count("ahead ").unwrap_or(0),
+                    behind: behind.unwrap_or(0),
+                };
+            }
+            Some(BranchRow(
+                name.into(),
+                u8::from(current) | u8::from(remote) << 1,
+                tip.into(),
+                behind,
+                parts.next()?.parse().ok(),
+            ))
+        })
+        .collect();
+    Ok((rows, sync))
 }
 
 #[tauri::command]
@@ -270,7 +364,7 @@ pub async fn open_submodule_repo(
     submodule_path: String,
     hide_t3_checkpoints: Option<bool>,
 ) -> Result<RepoInfo, String> {
-    open_repo_target(path, hide_t3_checkpoints, Some(submodule_path)).await
+    open_repo_target(path, hide_t3_checkpoints, Some(submodule_path), false).await
 }
 
 /// Resolve only a direct, valid local branch whose ref is actually absent.
@@ -323,6 +417,7 @@ async fn open_repo_target(
     path: String,
     hide_t3_checkpoints: Option<bool>,
     submodule_path: Option<String>,
+    refs_only: bool,
 ) -> Result<RepoInfo, String> {
     spawn_git(move || {
         let mut repo = PathBuf::from(path);
@@ -343,11 +438,18 @@ async fn open_repo_target(
         let early_git = local_git();
         let early_repo = repo.clone();
         let early_log = std::thread::spawn(move || {
+            if refs_only {
+                return Ok(Vec::new());
+            }
             read_commits(early_git, &early_repo, DEFAULT_INITIAL_COMMITS, hide_t3)
         });
         let repo_branches = repo.clone();
-        let branches_handle =
-            std::thread::spawn(move || list_branches(&repo_branches).unwrap_or_default());
+        let branches_handle = std::thread::spawn(move || {
+            if refs_only {
+                return Vec::new();
+            }
+            list_branches(&repo_branches).unwrap_or_default()
+        });
         // Invalid revisions must fail even if a worktree file is named HEAD.
         let (bare, shallow, branch, head_exists) = match run_git_command(
             probe,
@@ -487,6 +589,134 @@ pub async fn repo_log_page(
         fetch_commits(&repo, skip, capped, hide_t3)
     })
     .await
+}
+
+#[derive(Serialize)]
+pub struct CommitRow(String, usize, String, String, String, bool, Vec<String>);
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum CommitView {
+    Full(Commit),
+    Row(CommitRow),
+}
+
+fn commit_view(commit: Commit, compact: bool) -> CommitView {
+    if !compact {
+        return CommitView::Full(commit);
+    }
+    CommitView::Row(CommitRow(
+        commit.hash,
+        commit.short_hash.len(),
+        commit.author,
+        commit.date,
+        commit.subject,
+        commit.parents.len() > 1,
+        commit.tags,
+    ))
+}
+
+pub async fn repo_log_view(
+    path: String,
+    skip: usize,
+    limit: usize,
+    hide_t3_checkpoints: Option<bool>,
+    view: Option<String>,
+) -> Result<Vec<CommitView>, String> {
+    let compact = view.as_deref() == Some("compact");
+    let commits = repo_log_page(path, skip, limit, hide_t3_checkpoints).await?;
+    Ok(commits
+        .into_iter()
+        .map(|commit| commit_view(commit, compact))
+        .collect())
+}
+
+#[derive(Serialize)]
+pub struct CommitSearchView {
+    commit: CommitView,
+    matched_paths: Vec<String>,
+}
+
+pub fn search_view(hits: Vec<CommitSearchResult>, view: Option<String>) -> Vec<CommitSearchView> {
+    let compact = view.as_deref() == Some("compact");
+    hits.into_iter()
+        .map(|hit| CommitSearchView {
+            commit: commit_view(hit.commit, compact),
+            matched_paths: hit.matched_paths,
+        })
+        .collect()
+}
+
+pub async fn branch_activity_view(
+    path: String,
+    view: Option<String>,
+) -> Result<Vec<BranchActivity>, String> {
+    let mut branches = repo_branch_activity(path).await?;
+    if view.as_deref() == Some("local") {
+        branches.retain(|branch| !branch.is_remote);
+    }
+    Ok(branches)
+}
+
+#[derive(Serialize)]
+pub struct RepoHead {
+    path: String,
+    name: String,
+    branch: String,
+    ahead: u32,
+    behind: u32,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum OverviewView {
+    Full(Vec<RepoOverview>),
+    Heads(Vec<RepoHead>),
+}
+
+pub async fn repos_overview_view(
+    paths: Vec<String>,
+    view: Option<String>,
+) -> Result<OverviewView, String> {
+    if view.as_deref() == Some("head") {
+        let repos = paths.clone();
+        let heads = spawn_git(move || repos.into_iter().map(repo_head).collect()).await;
+        if let Some(heads) = heads {
+            return Ok(OverviewView::Heads(heads));
+        }
+    }
+    repos_overview(paths).await.map(OverviewView::Full)
+}
+
+fn repo_head(path: String) -> Option<RepoHead> {
+    let repo = PathBuf::from(&path);
+    let status = run_git(
+        &repo,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--ahead-behind",
+            "--untracked-files=no",
+            "--",
+            ":(top,literal).git",
+        ],
+    )
+    .ok()?;
+    let header = |name: &str| status.split('\0').find_map(|line| line.strip_prefix(name));
+    let branch = header("# branch.head ")?;
+    let (ahead, behind) = header("# branch.ab +")
+        .and_then(|counts| counts.split_once(" -"))
+        .unwrap_or_default();
+    Some(RepoHead {
+        name: repo.file_name()?.to_str()?.into(),
+        branch: if branch == "(detached)" { "HEAD" } else { branch }.into(),
+        ahead: ahead.parse().unwrap_or(0),
+        behind: behind.parse().unwrap_or(0),
+        path,
+    })
 }
 
 #[cfg(test)]

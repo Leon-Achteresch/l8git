@@ -170,8 +170,10 @@ export default function RepoBranchesScreen() {
   const refreshRepo = useRepoRefresh(scope);
 
   const overview = useRepoOverview(scope);
-  const activity = useBranchActivity(scope);
-  const upstream = useUpstreamSync(scope);
+  const olderHost = overview.data !== undefined && !overview.data.upstream_sync;
+  const activity = useBranchActivity(scope, olderHost);
+  const upstreamCounts = useUpstreamSync(scope, olderHost);
+  const upstream = overview.data?.upstream_sync ?? upstreamCounts.data;
 
   const [segment, setSegment] = React.useState<Segment>('local');
   const [filter, setFilter] = React.useState('');
@@ -233,7 +235,7 @@ export default function RepoBranchesScreen() {
     [needle, sortedTags]
   );
 
-  const currentAhead = upstream.data?.ahead ?? null;
+  const currentAhead = upstream?.ahead ?? null;
   const branchCount = visibleBranches.length;
   const tagCount = visibleTags.length;
 
@@ -246,7 +248,7 @@ export default function RepoBranchesScreen() {
         tip={item.tip}
         behind={item.behind ?? null}
         ahead={item.is_current ? currentAhead : null}
-        date={dates.get(`${item.is_remote ? 'r' : 'l'}:${item.name}`) ?? null}
+        date={item.committed_at ?? dates.get(`${item.is_remote ? 'r' : 'l'}:${item.name}`) ?? null}
         first={index === 0}
         last={index === branchCount - 1}
         onPress={() => setBranchTarget(item)}
@@ -325,13 +327,13 @@ export default function RepoBranchesScreen() {
             <Text numberOfLines={1} className="text-muted-foreground flex-1 text-xs">
               on <Text className="text-foreground text-xs font-medium">{currentBranch}</Text>
             </Text>
-            {upstream.data && (upstream.data.ahead > 0 || upstream.data.behind > 0) ? (
+            {upstream && (upstream.ahead > 0 || upstream.behind > 0) ? (
               <View className="flex-row gap-1">
-                {upstream.data.ahead > 0 ? (
-                  <StatusPill label={`↑${upstream.data.ahead}`} tone="added" size="xs" mono />
+                {upstream.ahead > 0 ? (
+                  <StatusPill label={`↑${upstream.ahead}`} tone="added" size="xs" mono />
                 ) : null}
-                {upstream.data.behind > 0 ? (
-                  <StatusPill label={`↓${upstream.data.behind}`} tone="removed" size="xs" mono />
+                {upstream.behind > 0 ? (
+                  <StatusPill label={`↓${upstream.behind}`} tone="removed" size="xs" mono />
                 ) : null}
               </View>
             ) : null}

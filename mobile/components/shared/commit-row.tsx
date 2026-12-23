@@ -16,11 +16,10 @@ export type CommitRowProps = {
   hash: string;
   subject: string;
   author: string;
-  email?: string | null;
   avatarUrl?: string | null;
   date?: string | null;
   tags?: readonly string[];
-  parents?: readonly string[];
+  merge?: boolean;
   laneColor?: string;
   graph?: boolean;
   connectTop?: boolean;
@@ -37,11 +36,10 @@ export function CommitRow({
   hash,
   subject,
   author,
-  email,
   avatarUrl,
   date,
   tags,
-  parents,
+  merge = false,
   laneColor,
   graph = true,
   connectTop = true,
@@ -53,7 +51,6 @@ export function CommitRow({
   onPress,
   onLongPress,
 }: CommitRowProps) {
-  const merge = (parents?.length ?? 0) > 1;
   const dotColor = laneColor ?? accentFor(hash);
   const meta = [author, useRelativeTime(date)].filter(Boolean).join(' · ');
 
