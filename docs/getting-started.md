@@ -76,7 +76,7 @@ The left sidebar switches the main area between panels:
 | **Submodules** | Init, update, sync, add, deinit |
 | **Worktrees** | Add, remove, lock, unlock, prune, move |
 | **Hooks** | View, edit, create, delete and toggle Git hooks |
-| **Tools** | Change map, Git LFS, reflog, Git command log, undo, and repository-declared tools |
+| **Tools** | Change map, Git LFS, reflog, repo time travel, Git command log, undo, and repository-declared tools |
 
 In **Worktrees**, search by branch, path, commit hash, status or lock reason. Enter opens the first match. Open a worktree to copy its path or HEAD.
 
