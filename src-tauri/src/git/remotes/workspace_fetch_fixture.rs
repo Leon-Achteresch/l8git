@@ -142,8 +142,8 @@ impl WorkspaceFetchAuthority {
     ) -> Result<WorkspaceFetchMembership, String> {
         let mut approvals = Vec::with_capacity(opened.len());
         let mut common_dirs = HashSet::new();
-        for path in opened {
-            let approval = WorkspaceFetchApproval::capture(path)?;
+        for approval in captured_approvals(opened) {
+            let approval = approval?;
             if !common_dirs.insert(approval.common_dir.clone()) {
                 return Err("Workspace fetch membership is ambiguous".into());
             }
@@ -223,6 +223,25 @@ struct WorkspaceFetchApproval {
     target: ResolvedFetchTarget,
 }
 
+fn captured_approvals(opened: Vec<PathBuf>) -> Vec<Result<WorkspaceFetchApproval, String>> {
+    const WORKERS: usize = 4;
+    let share = opened.len().div_ceil(WORKERS).max(1);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = opened
+            .chunks(share)
+            .map(|paths| {
+                scope.spawn(|| paths.iter().cloned().map(WorkspaceFetchApproval::capture).collect::<Vec<_>>())
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker.join().unwrap_or_else(|_| vec![Err("Workspace fetch approval thread panicked".into())])
+            })
+            .collect()
+    })
+}
+
 fn open_directory(path: &Path) -> Result<File, String> {
     OpenOptions::new()
         .read(true)
@@ -241,7 +260,8 @@ fn same_directory(first: &File, second: &File) -> Result<bool, String> {
 }
 
 fn resolved_target(repo: &PathBuf) -> Result<ResolvedFetchTarget, String> {
-    workspace_fetch_target(repo, &workspace_remotes(repo)?)
+    workspace_fetch_target(repo)?
+        .1
         .ok_or_else(|| "Workspace fetch has no unambiguous target".into())
 }
 

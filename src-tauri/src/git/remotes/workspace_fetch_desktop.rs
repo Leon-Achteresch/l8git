@@ -338,13 +338,12 @@ pub async fn workspace_fetch_desktop_cancel(
 #[cfg(all(test, feature = "headless"))]
 mod tests {
     use super::super::{
-        workspace_fetch_fixture::test_repos::TestRepo, workspace_fetch_target, workspace_remotes,
+        workspace_fetch_fixture::test_repos::TestRepo, workspace_fetch_target,
     };
     use super::*;
 
     fn selection(repo: &TestRepo) -> DesktopFetchSelection {
-        let target =
-            workspace_fetch_target(&repo.path, &workspace_remotes(&repo.path).unwrap()).unwrap();
+        let target = workspace_fetch_target(&repo.path).unwrap().1.unwrap();
         DesktopFetchSelection {
             path: repo.s().to_owned(),
             fingerprint: target.summary().fingerprint,
