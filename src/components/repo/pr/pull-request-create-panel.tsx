@@ -305,6 +305,7 @@ export function PullRequestCreateTrigger({ onOpen }: { onOpen: () => void }) {
   return (
     <m.button
       layoutId={SHELL_LAYOUT_ID}
+      layoutDependency={false}
       transition={SHELL_TRANSITION}
       type="button"
       onClick={onOpen}
@@ -312,6 +313,7 @@ export function PullRequestCreateTrigger({ onOpen }: { onOpen: () => void }) {
     >
       <m.span
         layout="position"
+        layoutDependency={false}
         className="inline-flex items-center gap-1"
       >
         <Plus className="h-3.5 w-3.5" />
