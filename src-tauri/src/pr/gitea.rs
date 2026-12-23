@@ -57,7 +57,7 @@ pub(super) async fn gitea_conversation(
         .filter_map(|review| review["id"].as_u64());
     for (at, id) in commented.enumerate() {
         let (client, slots, host) = (client.clone(), slots.clone(), host.to_owned());
-        let cred = HttpsCredential { username: cred.username.clone(), password: cred.password.clone() };
+        let cred = cred.clone();
         let url = format!("{reviews_url}/{id}/comments");
         reads.spawn(async move {
             let _slot = slots.acquire().await.map_err(|error| error.to_string())?;
