@@ -1,3 +1,5 @@
+import { formatBackendError } from '@desktop/lib/backend-error';
+
 export const DEFAULT_BRANCH_CANDIDATES = ['main', 'master', 'develop', 'trunk'] as const;
 
 const FAILED_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
@@ -8,7 +10,6 @@ export type InboxCheckState = 'success' | 'failure' | 'running' | 'unknown';
 
 export type InboxReviewer = {
   login: string;
-  avatar: string | null;
 };
 
 export type InboxPullRequest = {
@@ -17,35 +18,30 @@ export type InboxPullRequest = {
   state: string;
   is_draft: boolean;
   author: string;
-  author_avatar: string | null;
   source_branch: string;
   target_branch: string;
   html_url: string;
-  created_at: string;
+  created_at?: string;
   updated_at: string;
-  labels: string[];
   reviewers: InboxReviewer[];
-  provider: string;
 };
 
 export type InboxProviderCapabilities = {
-  provider: string;
-  label: string;
   host: string;
-  can_workflows: boolean;
+  can_workflows?: boolean;
+  inbox?: boolean;
 };
 
 export type InboxWorkflowRun = {
   id: number;
   name: string;
-  status: string;
-  conclusion: string | null;
+  status?: string;
+  conclusion?: string | null;
   workflow_id: number;
   head_branch: string | null;
-  head_sha: string;
   run_number: number;
   event: string;
-  created_at: string;
+  created_at?: string;
   updated_at: string;
   html_url: string;
 };
@@ -58,14 +54,12 @@ export type InboxPrItem = {
   number: number;
   title: string;
   author: string;
-  authorAvatar: string | null;
   isDraft: boolean;
   sourceBranch: string;
   targetBranch: string;
   htmlUrl: string;
   updatedAt: string;
   reviewers: string[];
-  provider: string;
   checks: InboxCheckState;
 };
 
@@ -198,7 +192,7 @@ export function resolveDefaultBranch(input: {
 }
 
 function runTime(run: InboxWorkflowRun): number {
-  const value = Date.parse(run.updated_at || run.created_at);
+  const value = Date.parse(run.updated_at || run.created_at || '');
   return Number.isNaN(value) ? 0 : value;
 }
 
@@ -258,14 +252,12 @@ function toPrItem(repo: InboxRepoInput, pr: InboxPullRequest): InboxPrItem {
     number: pr.number,
     title: pr.title,
     author: pr.author,
-    authorAvatar: pr.author_avatar ?? null,
     isDraft: pr.is_draft || normalizeLogin(pr.state) === 'draft',
     sourceBranch: pr.source_branch,
     targetBranch: pr.target_branch,
     htmlUrl: pr.html_url,
-    updatedAt: pr.updated_at || pr.created_at,
+    updatedAt: pr.updated_at || pr.created_at || '',
     reviewers: pr.reviewers.map((reviewer) => reviewer.login).filter(Boolean),
-    provider: pr.provider,
     checks: checkStateForRun(latestRunForBranch(repo.runs, pr.source_branch)),
   };
 }
@@ -352,7 +344,7 @@ export function selectRedRuns(repos: InboxRepoInput[]): InboxCiItem[] {
         event: run.event,
         runNumber: run.run_number,
         htmlUrl: run.html_url,
-        updatedAt: run.updated_at || run.created_at,
+        updatedAt: run.updated_at || run.created_at || '',
       });
     }
   }
@@ -365,6 +357,82 @@ export function buildInboxSections(repos: InboxRepoInput[]): InboxSections {
     reviewRequested: selectReviewRequested(repos),
     redRuns: selectRedRuns(repos),
   };
+}
+
+export type RepoInbox = {
+  input: InboxRepoBase | null;
+  providerHost: string | null;
+  error: InboxRepoError | null;
+  tag?: string;
+};
+
+type InboxReply = {
+  tag?: string;
+  prs?: InboxPullRequest[];
+  runs?: InboxWorkflowRun[];
+  default_branch?: string | null;
+  error?: string | null;
+};
+
+type InboxRequest = <T>(cmd: string, args: Record<string, unknown>) => Promise<T>;
+
+function failedReply(cause: unknown): InboxReply {
+  return { prs: [], runs: [], error: cause instanceof Error ? cause.message : String(cause) };
+}
+
+async function readSeparately(
+  request: InboxRequest,
+  path: string,
+  canWorkflows: boolean
+): Promise<InboxReply> {
+  const [prs, default_branch, runs] = await Promise.all([
+    request<InboxPullRequest[]>('pr_list', { path }).then((prs): InboxReply => ({ prs }), failedReply),
+    request<string | null>('pr_default_branch', { path }).catch(() => null),
+    canWorkflows
+      ? request<InboxWorkflowRun[]>('list_workflow_runs', { path }).catch(() => [])
+      : Promise.resolve<InboxWorkflowRun[]>([]),
+  ]);
+  return { ...prs, default_branch, runs };
+}
+
+function readTogether(
+  request: InboxRequest,
+  path: string,
+  known: string | undefined
+): Promise<InboxReply> {
+  return request<InboxReply>('pr_list', { path, view: 'inbox', known }).then(
+    (reply) => (reply.error ? { ...reply, error: formatBackendError(reply.error) } : reply),
+    failedReply
+  );
+}
+
+export async function loadRepoInbox(
+  request: InboxRequest,
+  { hostId, path, name }: { hostId: string; path: string; name: string },
+  previous: RepoInbox | undefined
+): Promise<RepoInbox> {
+  let caps: InboxProviderCapabilities;
+  try {
+    caps = await request('pr_provider_capabilities', { path, view: 'inbox' });
+  } catch {
+    return { input: null, providerHost: null, error: null };
+  }
+
+  const providerHost = normalizeHost(caps.host) || null;
+  const reply = caps.inbox
+    ? await readTogether(request, path, previous?.tag)
+    : await readSeparately(request, path, caps.can_workflows ?? false);
+  if (previous && !reply.prs) {
+    return { ...previous, providerHost };
+  }
+
+  const { tag, prs = [], runs = [], default_branch: defaultBranch = null } = reply;
+  const error = reply.error ? { hostId, path, repoName: name, message: reply.error } : null;
+  const input =
+    error && prs.length === 0 && runs.length === 0
+      ? null
+      : { hostId, path, repoName: name, prs, runs, defaultBranch };
+  return { input, providerHost, error, tag };
 }
 
 const repoSections = new WeakMap<

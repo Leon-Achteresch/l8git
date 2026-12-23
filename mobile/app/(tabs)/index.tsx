@@ -81,7 +81,7 @@ export default function HomeScreen() {
     agents,
     errors,
     loading,
-    fetching,
+    retrying,
     refresh,
     repoCount,
     hostCount,
@@ -158,7 +158,7 @@ export default function HomeScreen() {
         <HostStories />
 
         <View className="px-5">
-          <InboxErrors errors={errors} busy={fetching} onRetry={() => void onRefresh()} />
+          <InboxErrors errors={errors} busy={retrying} onRetry={() => void onRefresh()} />
           <InboxIdentityNudge
             hosts={nudgeDismissed ? [] : unidentifiedHosts}
             onPress={openIdentity}
