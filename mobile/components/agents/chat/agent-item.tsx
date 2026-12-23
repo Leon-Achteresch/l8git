@@ -585,10 +585,4 @@ function AgentItemViewImpl({ item, turn }: { item: AgentItem; turn: AgentTurn })
   );
 }
 
-export const AgentItemView = React.memo(
-  AgentItemViewImpl,
-  (previous, next) =>
-    previous.item === next.item &&
-    previous.turn.status === next.turn.status &&
-    previous.turn.durationMs === next.turn.durationMs
-);
+export const AgentItemView = React.memo(AgentItemViewImpl);

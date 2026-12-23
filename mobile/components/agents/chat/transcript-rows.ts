@@ -6,7 +6,6 @@ import type {
 } from '@desktop/lib/agents/types';
 
 import { requestKey } from '~/components/agents/approval-card/request-model';
-import { stableRow } from '~/lib/stable-row';
 
 export type TranscriptRow =
   | { kind: 'item'; key: string; turn: AgentTurn; item: AgentItem }
@@ -17,6 +16,21 @@ export type TranscriptRow =
 type ItemRow = Extract<TranscriptRow, { kind: 'item' }>;
 
 const itemRows = new WeakMap<AgentItem, ItemRow>();
+
+function itemRow(turn: AgentTurn, item: AgentItem): ItemRow {
+  const known = itemRows.get(item);
+  if (
+    known &&
+    known.turn.id === turn.id &&
+    known.turn.status === turn.status &&
+    known.turn.durationMs === turn.durationMs
+  ) {
+    return known;
+  }
+  const row: ItemRow = { kind: 'item', key: `${turn.id}:${item.id}`, turn, item };
+  itemRows.set(item, row);
+  return row;
+}
 
 export function transcriptRows(
   conversation: AgentConversation | undefined,
@@ -29,9 +43,7 @@ export function transcriptRows(
 
   for (const turn of scoped) {
     for (const item of turn.items) {
-      rows.push(
-        stableRow(itemRows, item, { kind: 'item', key: `${turn.id}:${item.id}`, turn, item })
-      );
+      rows.push(itemRow(turn, item));
     }
     if (turn.status === 'failed' && turn.error) {
       rows.push({ kind: 'turn-error', key: `${turn.id}:error`, turn, message: turn.error });
