@@ -3,6 +3,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 const { withNativeWind } = require('nativewind/metro');
 
 const { writeMobileLocale } = require('./metro-locale');
+const { isPrunedModule } = require('./metro-prune');
 
 const projectRoot = __dirname;
 const repoRoot = path.resolve(projectRoot, '..');
@@ -34,17 +35,23 @@ const exactAliases = new Map([
   ],
 ]);
 
-const INTEROP_JSX_RUNTIME = 'react-native-css-interop/jsx-runtime';
-const LITE_JSX_ORIGIN =
-  /[\\/]node_modules[\\/](?:react-native|@react-native|react-native-reanimated)[\\/]/;
+const INTEROP_JSX_RUNTIMES = new Set([
+  'nativewind/jsx-runtime',
+  'react-native-css-interop/jsx-runtime',
+]);
+const LITE_JSX_RUNTIME = path.resolve(projectRoot, 'lib/interop-lite-jsx.ts');
 
 const upstreamResolveRequest = config.resolver.resolveRequest;
 
 function resolveUpstream(context, moduleName, platform) {
-  if (upstreamResolveRequest) {
-    return upstreamResolveRequest(context, moduleName, platform);
-  }
-  return context.resolveRequest(context, moduleName, platform);
+  const resolution = (upstreamResolveRequest ?? context.resolveRequest)(
+    context,
+    moduleName,
+    platform
+  );
+  return isPrunedModule(resolution.filePath, platform, context.dev)
+    ? { type: 'empty' }
+    : resolution;
 }
 
 const isBareSpecifier = (name) => !name.startsWith('.') && !path.isAbsolute(name);
@@ -59,10 +66,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
   if (
     platform !== 'web' &&
-    moduleName === INTEROP_JSX_RUNTIME &&
-    LITE_JSX_ORIGIN.test(context.originModulePath)
+    INTEROP_JSX_RUNTIMES.has(moduleName) &&
+    context.originModulePath !== LITE_JSX_RUNTIME
   ) {
-    return { type: 'sourceFile', filePath: path.resolve(projectRoot, 'lib/interop-lite-jsx.ts') };
+    return { type: 'sourceFile', filePath: LITE_JSX_RUNTIME };
   }
 
   const exact = exactAliases.get(moduleName);

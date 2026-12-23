@@ -41,9 +41,9 @@ function pushText(spans: MdSpan[], text: string, base: Partial<MdSpan>) {
 
 export function parseInline(source: string, base: Partial<MdSpan> = {}): MdSpan[] {
   const spans: MdSpan[] = [];
-  const matcher = new RegExp(INLINE.source, INLINE.flags);
   let cursor = 0;
-  let match = matcher.exec(source);
+  INLINE.lastIndex = 0;
+  let match = INLINE.exec(source);
 
   while (match) {
     if (match.index > cursor) {
@@ -82,8 +82,8 @@ export function parseInline(source: string, base: Partial<MdSpan> = {}): MdSpan[
     }
 
     cursor = match.index + match[0].length;
-    matcher.lastIndex = cursor;
-    match = matcher.exec(source);
+    INLINE.lastIndex = cursor;
+    match = INLINE.exec(source);
   }
 
   if (cursor < source.length) {
