@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { HistoryResult } from "@/lib/git-expansion";
 import { formatRelative } from "@/lib/format";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Field, Pre, RunButton, Section, TextField, short, useGx } from "./workbench-kit";
@@ -124,7 +124,13 @@ export function BlameIgnoreTool({ path }: { path: string }) {
   const [file, setFile] = useState("");
   const [rev, setRev] = useState("HEAD");
   const [res, setRes] = useState<{ head: string; ignoredRevisions: string[]; porcelain: string } | null>(null);
-  const lines = res ? blameLines(res.porcelain) : [];
+  const blame = useMemo(
+    () =>
+      blameLines(res?.porcelain ?? "")
+        .map((l) => `${short(l.sha)} ${l.author.padEnd(16).slice(0, 16)} ${String(l.line).padStart(5)} ${l.text}`)
+        .join("\n"),
+    [res],
+  );
   return (
     <Section id="blameignore" title={t("wb.blameIgnore")} hint={t("wb.blameIgnoreHint")}>
       <div className="grid grid-cols-[1fr_6rem] gap-2">
@@ -137,7 +143,7 @@ export function BlameIgnoreTool({ path }: { path: string }) {
           <p className="text-[0.625rem] text-muted-foreground">
             {t("wb.ignoredRevs", { count: res.ignoredRevisions.length, head: short(res.head) })}
           </p>
-          <Pre text={lines.map((l) => `${short(l.sha)} ${l.author.padEnd(16).slice(0, 16)} ${String(l.line).padStart(5)} ${l.text}`).join("\n")} />
+          <Pre text={blame} />
         </>
       )}
     </Section>
