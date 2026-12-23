@@ -35,21 +35,22 @@ impl DaFilter {
         out: &mut Vec<u8>,
         mut respond: F,
     ) {
-        if matches!(self.state, State::Idle) && !input.contains(&ESC) {
-            out.extend_from_slice(input);
-            return;
-        }
-
-        for &b in input {
+        let mut rest = input;
+        while !rest.is_empty() {
+            if matches!(self.state, State::Idle) {
+                let plain = memchr::memchr(ESC, rest).unwrap_or(rest.len());
+                out.extend_from_slice(&rest[..plain]);
+                rest = &rest[plain..];
+            }
+            let Some((&b, tail)) = rest.split_first() else {
+                break;
+            };
+            rest = tail;
             match self.state {
                 State::Idle => {
-                    if b == ESC {
-                        self.state = State::AfterEsc;
-                        self.hold.clear();
-                        self.hold.push(b);
-                    } else {
-                        out.push(b);
-                    }
+                    self.state = State::AfterEsc;
+                    self.hold.clear();
+                    self.hold.push(b);
                 }
                 State::AfterEsc => {
                     if b == LBRACKET {
