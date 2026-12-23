@@ -1,6 +1,7 @@
-import { useRef, useState, type ComponentType } from "react";
+import { memo, useRef, useState, type ComponentType } from "react";
 import { Check, ChevronRight, Circle, CircleAlert, Clock3, Folder, GitPullRequest, List, MoreHorizontal, PanelLeft, Pin, Search, SquarePen } from "lucide-react";
 import { AnimatePresence, LayoutGroup, m, useReducedMotion } from "motion/react";
+import { shallow } from "zustand/shallow";
 
 import { AppLogo } from "@/components/brand/app-logo";
 import { Collapse, Rotate } from "@/components/motion/kit";
@@ -33,12 +34,43 @@ function ThreadStatus({ status }: { status: SidebarThread["status"] }) {
   return <span role="img" aria-label={status} title={status} className={cn("flex size-3.5 shrink-0 items-center justify-center", status === "done" ? "rounded-full bg-green-600 text-sidebar" : status === "review" ? "text-yellow-500" : status === "failed" ? "text-orange-500" : "text-muted-foreground")}>{icon}</span>;
 }
 
-export function AgentsSidebar({ threads, selectedId, onSelect, onNewThread }: {
+const ANIMATED_ROWS = 40;
+
+const ThreadButton = memo(function ThreadButton({ thread, index, selected, animated, onSelect }: {
+  thread: SidebarThread;
+  index: number;
+  selected: boolean;
+  animated: boolean;
+  onSelect: (thread: SidebarThread) => void;
+}) {
+  const [enters] = useState(animated);
+  const props = {
+    type: "button" as const,
+    "aria-current": selected ? "true" as const : undefined,
+    onClick: () => onSelect(thread),
+    className: cn("relative mb-0.5 block w-full rounded-xl px-2 py-1.5 text-left hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring", selected && "bg-sidebar-accent"),
+  };
+  const content = <><span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm leading-5" title={thread.title}>{thread.title}</span><ThreadStatus status={thread.status} /></span><span className="mt-0.5 flex items-center gap-1 text-xs leading-4 text-muted-foreground">{thread.agent && <><span title={thread.agent.label} aria-label={thread.agent.label} className="inline-flex items-center">{thread.agent.Icon ? <thread.agent.Icon className="size-3.5" /> : thread.agent.label}</span><span>·</span></>}<span className="min-w-0 truncate">{thread.id}</span><span>·</span><span>{thread.age}</span>{thread.prs && <><span>·</span><GitPullRequest className={cn("ml-0.5 size-3", thread.status === "idle" ? "text-violet-400" : "text-green-600")} /><span>{thread.prs} PRs</span></>}</span></>;
+  if (!enters) return <button {...props}>{content}</button>;
+  return (
+    <m.button {...props} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ ...SPRING_PANEL, delay: Math.min(index, 12) * 0.02 }}>
+      {content}
+    </m.button>
+  );
+}, (previous, next) =>
+  previous.index === next.index &&
+  previous.selected === next.selected &&
+  previous.onSelect === next.onSelect &&
+  shallow(previous.thread, next.thread));
+
+type AgentsSidebarProps = {
   threads: SidebarThread[];
   selectedId: string | null;
   onSelect: (thread: SidebarThread) => void;
   onNewThread: () => void;
-}) {
+};
+
+export const AgentsSidebar = memo(function AgentsSidebar({ threads, selectedId, onSelect, onNewThread }: AgentsSidebarProps) {
   const reduce = useReducedMotion();
   const [collapsed, setCollapsed] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -105,18 +137,7 @@ export function AgentsSidebar({ threads, selectedId, onSelect, onNewThread }: {
                   return <section key={group} className="mb-3"><button type="button" aria-expanded={open} onClick={() => toggleGroup(group)} className="group flex h-9 w-full items-center gap-1.5 rounded-xl px-2 text-sm text-muted-foreground hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">{group === "Pinned" ? <Pin className="size-3.5" /> : <Folder className="size-3.5" />}<span>{group}</span><span className="text-muted-foreground/70">{items.length}</span><Rotate open={open} angle={90} className={cn("size-3", group !== "Pinned" && "ml-auto opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100")}><ChevronRight className="size-3" /></Rotate></button>
                     <Collapse open={open}>
                       {items.map((thread, index) => (
-                        <m.button
-                          type="button"
-                          key={thread.id}
-                          aria-current={selectedId === thread.id ? "true" : undefined}
-                          onClick={() => onSelect(thread)}
-                          initial={reduce ? false : { opacity: 0, y: 4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ ...SPRING_PANEL, delay: reduce ? 0 : Math.min(index, 12) * 0.02 }}
-                          className={cn("relative mb-0.5 block w-full rounded-xl px-2 py-1.5 text-left hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring", selectedId === thread.id && "bg-sidebar-accent")}
-                        >
-                          <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm leading-5" title={thread.title}>{thread.title}</span><ThreadStatus status={thread.status} /></span><span className="mt-0.5 flex items-center gap-1 text-xs leading-4 text-muted-foreground">{thread.agent && <><span title={thread.agent.label} aria-label={thread.agent.label} className="inline-flex items-center">{thread.agent.Icon ? <thread.agent.Icon className="size-3.5" /> : thread.agent.label}</span><span>·</span></>}<span className="min-w-0 truncate">{thread.id}</span><span>·</span><span>{thread.age}</span>{thread.prs && <><span>·</span><GitPullRequest className={cn("ml-0.5 size-3", thread.status === "idle" ? "text-violet-400" : "text-green-600")} /><span>{thread.prs} PRs</span></>}</span>
-                        </m.button>
+                        <ThreadButton key={thread.id} thread={thread} index={index} selected={selectedId === thread.id} animated={!reduce && index < ANIMATED_ROWS} onSelect={onSelect} />
                       ))}
                     </Collapse>
                   </section>;
@@ -129,4 +150,9 @@ export function AgentsSidebar({ threads, selectedId, onSelect, onNewThread }: {
       </AnimatePresence>
     </m.aside>
   );
-}
+}, (previous, next) =>
+  previous.selectedId === next.selectedId &&
+  previous.onSelect === next.onSelect &&
+  previous.onNewThread === next.onNewThread &&
+  previous.threads.length === next.threads.length &&
+  previous.threads.every((thread, index) => shallow(thread, next.threads[index])));

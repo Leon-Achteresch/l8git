@@ -36,6 +36,8 @@ import { useRepoStore } from "@/lib/repo-store";
 const EMPTY_REQUESTS: AgentPendingRequest[] = [];
 const EMPTY_TURNS: AgentTurn[] = [];
 
+const SIDEBAR_AGENTS = new Map(AGENT_PROVIDERS.map(entry => [entry.value, { label: entry.label, Icon: entry.Logo }]));
+
 const COMPOSER_PROVIDERS = AGENT_PROVIDERS.map(entry => ({
   id: entry.value as string,
   label: entry.label,
@@ -196,10 +198,7 @@ export function AgentsPage() {
         group: row.group,
         age: row.age,
         status: row.status,
-        agent: (() => {
-          const meta = AGENT_PROVIDERS.find(entry => entry.value === row.provider);
-          return { label: meta?.label ?? row.provider, Icon: meta?.Logo };
-        })(),
+        agent: SIDEBAR_AGENTS.get(row.provider),
         pinned: row.pinned,
       })),
     [rows],
@@ -250,19 +249,24 @@ export function AgentsPage() {
     }
   }, []);
 
-  const select = (thread: SidebarThread) => {
-    const row = rows.find(candidate => candidate.id === thread.id);
+  const currentRows = useRef(rows);
+  useEffect(() => {
+    currentRows.current = rows;
+  }, [rows]);
+
+  const select = useCallback((thread: SidebarThread) => {
+    const row = currentRows.current.find(candidate => candidate.id === thread.id);
     if (!row) return;
     setProvider(row.provider);
     setThreadId(row.id);
     setStoredPath(row.path);
     void run(() => chatStoreFor(row.provider).getState().openThread(row.path, row.id));
-  };
+  }, [run, setProvider, setStoredPath]);
 
-  const newThread = () => {
+  const newThread = useCallback(() => {
     setThreadId(null);
     setComposerKey(key => key + 1);
-  };
+  }, []);
 
   const submit = (text: string, modelId: string, effort: string | undefined, permissionId: string) => {
     if (!path) {
