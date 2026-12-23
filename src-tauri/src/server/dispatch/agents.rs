@@ -54,20 +54,51 @@ fn ensure_option_paths_allowed(
     Ok(())
 }
 
-const MAX_SENT_LISTS: usize = 8;
+const MAX_SENT_LISTS: usize = 128;
+const MAX_KNOWN_REPLIES: usize = 256;
+const READ_RESULT_KEYS: [&str; 4] = ["structuredPatch", "usage", "interrupted", "returnCode"];
+const READ_THREAD_KEYS: [&str; 10] = [
+    "id",
+    "cwd",
+    "name",
+    "preview",
+    "createdAt",
+    "updatedAt",
+    "status",
+    "modelProvider",
+    "isPinned",
+    "turns",
+];
+const UNREAD_TOOL_KEYS: [&str; 13] = [
+    "commandActions",
+    "source",
+    "processId",
+    "scriptPath",
+    "pluginId",
+    "durationMs",
+    "startedAtMs",
+    "completedAtMs",
+    "environmentId",
+    "appContext",
+    "mcpAppUi",
+    "mcpAppResourceUri",
+    "readOnlyHint",
+];
 
 static SENT_ROWS: once_cell::sync::Lazy<Mutex<HashMap<String, Vec<u64>>>> =
+    once_cell::sync::Lazy::new(Default::default);
+static KNOWN_REPLIES: once_cell::sync::Lazy<Mutex<HashMap<(String, String), String>>> =
     once_cell::sync::Lazy::new(Default::default);
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum Reply<F, C> {
+pub(super) enum Reply<F, C> {
     Full(F),
     Compact(C),
 }
 
 #[derive(Serialize)]
-struct Tagged<T> {
+pub(super) struct Tagged<T> {
     tag: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<T>,
@@ -94,7 +125,39 @@ fn raw_json(value: impl Serialize) -> Result<Box<RawValue>, String> {
     to_raw_value(&value).map_err(|error| error.to_string())
 }
 
-fn tagged_value<T: Serialize>(
+struct SentRows {
+    previous: HashMap<u64, usize>,
+    hashes: Vec<u64>,
+}
+
+impl SentRows {
+    fn after(known: Option<&str>) -> Self {
+        let sent = SENT_ROWS.lock().unwrap_or_else(|error| error.into_inner());
+        let previous = known
+            .and_then(|known| sent.get(known))
+            .map(|hashes| hashes.iter().enumerate().map(|(at, hash)| (*hash, at)).collect())
+            .unwrap_or_default();
+        Self { previous, hashes: Vec::new() }
+    }
+
+    fn known_position(&mut self, row: &str) -> Option<usize> {
+        let hash = hash_of(row);
+        self.hashes.push(hash);
+        self.previous.get(&hash).copied()
+    }
+
+    fn remember(self) -> String {
+        let tag = format!("{:016x}", hash_of(&self.hashes));
+        let mut sent = SENT_ROWS.lock().unwrap_or_else(|error| error.into_inner());
+        if sent.len() >= MAX_SENT_LISTS && !sent.contains_key(&tag) {
+            sent.clear();
+        }
+        sent.insert(tag.clone(), self.hashes);
+        tag
+    }
+}
+
+pub(super) fn tagged_value<T: Serialize>(
     value: T,
     view: &Option<String>,
     known: Option<String>,
@@ -116,27 +179,15 @@ fn tagged_rows<T: Serialize>(
     if !is_compact(view) {
         return Ok(Reply::Full(rows));
     }
-    let rows = rows.into_iter().map(raw_json).collect::<Result<Vec<_>, _>>()?;
-    let hashes: Vec<u64> = rows.iter().map(|row| hash_of(row.get())).collect();
-    let tag = format!("{:016x}", hash_of(&hashes));
-    if known.as_ref() == Some(&tag) {
-        return Ok(Reply::Compact(Tagged { tag, data: None }));
+    let mut sent = SentRows::after(known.as_deref());
+    let mut data = Vec::with_capacity(rows.len());
+    for row in rows {
+        let row = raw_json(row)?;
+        data.push(sent.known_position(row.get()).map_or(Row::Changed(row), Row::Known));
     }
-    let mut sent = SENT_ROWS.lock().unwrap_or_else(|error| error.into_inner());
-    let previous: HashMap<u64, usize> = known
-        .and_then(|known| sent.get(&known))
-        .map(|hashes| hashes.iter().enumerate().map(|(at, hash)| (*hash, at)).collect())
-        .unwrap_or_default();
-    if sent.len() >= MAX_SENT_LISTS {
-        sent.clear();
-    }
-    let data = rows
-        .into_iter()
-        .zip(&hashes)
-        .map(|(row, hash)| previous.get(hash).map_or(Row::Changed(row), |at| Row::Known(*at)))
-        .collect();
-    sent.insert(tag.clone(), hashes);
-    Ok(Reply::Compact(Tagged { tag, data: Some(data) }))
+    let tag = sent.remember();
+    let data = (known.as_ref() != Some(&tag)).then_some(data);
+    Ok(Reply::Compact(Tagged { tag, data }))
 }
 
 type Fields<'a> = Vec<(String, &'a RawValue)>;
@@ -174,7 +225,7 @@ fn without(fields: Fields, unread: &[&str]) -> Option<String> {
     rewrite(fields, |name, value| (!unread.contains(&name)).then_some(Cow::Borrowed(value)))
 }
 
-fn rewrite_items(raw: &str, edit: impl Fn(&str) -> Option<Cow<'_, str>>) -> Option<String> {
+fn rewrite_items(raw: &str, mut edit: impl FnMut(&str) -> Option<Cow<'_, str>>) -> Option<String> {
     let items: Vec<&RawValue> = serde_json::from_str(raw).ok()?;
     let items: Vec<Cow<str>> = items.into_iter().filter_map(|item| edit(item.get())).collect();
     Some(format!("[{}]", items.join(",")))
@@ -236,7 +287,7 @@ fn user_message(message: &str) -> Option<String> {
     })
 }
 
-fn compact_payload(raw: &str) -> Option<String> {
+fn claude_payload(raw: &str) -> Option<String> {
     let payload = fields(raw)?;
     let value = |name: &str| payload.iter().rfind(|(field, _)| field == name).map(|(_, value)| value.get());
     match (value("type")?, value("subtype")) {
@@ -249,7 +300,10 @@ fn compact_payload(raw: &str) -> Option<String> {
             _ => Some(Cow::Borrowed(value)),
         }),
         (r#""user""#, _) => rewrite(payload, |name, value| match name {
-            "tool_use_result" => None,
+            "tool_use_result" | "toolUseResult" => rewrite(fields(value)?, |name, value| {
+                READ_RESULT_KEYS.contains(&name).then_some(Cow::Borrowed(value))
+            })
+            .map(Cow::Owned),
             "message" => or_raw(user_message(value), value),
             _ => Some(Cow::Borrowed(value)),
         }),
@@ -262,16 +316,118 @@ fn compact_payload(raw: &str) -> Option<String> {
     }
 }
 
-fn compact_event(raw: &str) -> Option<String> {
+fn codex_item(item: &str) -> Option<Cow<'_, str>> {
+    let Some(parts) = fields(item) else {
+        return Some(Cow::Borrowed(item));
+    };
+    let is_tool = parts.iter().any(|(name, value)| {
+        name == "type" && matches!(value.get(), r#""commandExecution""# | r#""mcpToolCall""#)
+    });
+    or_raw(is_tool.then(|| without(parts, &UNREAD_TOOL_KEYS)).flatten(), item)
+}
+
+fn known_row<'a>(sent: &mut SentRows, row: Cow<'a, str>) -> Option<Cow<'a, str>> {
+    Some(sent.known_position(&row).map_or(row, |at| at.to_string().into()))
+}
+
+fn codex_thread(thread: &str, sent: &mut SentRows) -> Option<String> {
+    rewrite(fields(thread)?, |name, value| match name {
+        "turns" => or_raw(
+            rewrite_items(value, |turn| {
+                let compact = fields(turn).and_then(|parts| {
+                    rewrite(parts, |name, value| match name {
+                        "items" => or_raw(rewrite_items(value, |item| known_row(sent, codex_item(item)?)), value),
+                        _ => Some(Cow::Borrowed(value)),
+                    })
+                });
+                or_raw(compact, turn)
+            }),
+            value,
+        ),
+        _ => READ_THREAD_KEYS.contains(&name).then_some(Cow::Borrowed(value)),
+    })
+}
+
+fn codex_result(result: &str, sent: &mut SentRows) -> Option<String> {
+    rewrite(fields(result)?, |name, value| match name {
+        "data" => or_raw(
+            rewrite_items(value, |thread| {
+                let row = fields(thread).and_then(|parts| {
+                    rewrite(parts, |name, value| READ_THREAD_KEYS.contains(&name).then_some(Cow::Borrowed(value)))
+                });
+                known_row(sent, or_raw(row, thread)?)
+            }),
+            value,
+        ),
+        "thread" => or_raw(codex_thread(value, sent), value),
+        "readStates" => None,
+        _ => Some(Cow::Borrowed(value)),
+    })
+}
+
+fn codex_payload(raw: &str, session_id: &str) -> Option<String> {
+    let payload = fields(raw)?;
+    let value = |name: &str| payload.iter().rfind(|(field, _)| field == name).map(|(_, value)| value.get());
+    match (value("method"), value("id")) {
+        (Some(method @ (r#""item/started""# | r#""item/completed""# | r#""turn/diff/updated""#)), None) => {
+            let is_diff = method == r#""turn/diff/updated""#;
+            rewrite(payload, |name, value| match name {
+                "params" => or_raw(
+                    fields(value).and_then(|params| {
+                        rewrite(params, |name, value| match name {
+                            "item" => codex_item(value),
+                            "diff" if is_diff => None,
+                            _ => Some(Cow::Borrowed(value)),
+                        })
+                    }),
+                    value,
+                ),
+                _ => Some(Cow::Borrowed(value)),
+            })
+        }
+        (None, Some(id)) => {
+            let known = KNOWN_REPLIES
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&(session_id.to_string(), id.to_string()))?;
+            value("result")?;
+            let mut sent = SentRows::after(Some(&known));
+            let reply = rewrite(payload, |name, value| match name {
+                "result" => or_raw(codex_result(value, &mut sent), value),
+                _ => Some(Cow::Borrowed(value)),
+            })?;
+            Some(format!(r#"{{"tag":"{}",{}"#, sent.remember(), &reply[1..]))
+        }
+        _ => None,
+    }
+}
+
+fn expect_known_reply(session_id: &str, message: &serde_json::Value, known: Option<String>) {
+    let (Some(id), Some(known)) = (message.get("id"), known) else {
+        return;
+    };
+    let mut replies = KNOWN_REPLIES.lock().unwrap_or_else(|error| error.into_inner());
+    if replies.len() >= MAX_KNOWN_REPLIES {
+        replies.clear();
+    }
+    replies.insert((session_id.to_string(), id.to_string()), known);
+}
+
+fn compact_event(raw: &str, compact_payload: impl Fn(&str) -> Option<String>) -> Option<String> {
     let (head, payload) = raw.split_once(r#""payload":"#)?;
     let payload = compact_payload(payload.strip_suffix('}')?)?;
     Some(format!(r#"{head}"payload":{payload}}}"#))
 }
 
-fn event_channel<T>(on_event: Channel<InvokeResponseBody>, compact: bool) -> Channel<T> {
+fn event_channel<T>(
+    on_event: Channel<InvokeResponseBody>,
+    compact_payload: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+) -> Channel<T> {
     Channel::new(move |body| {
         on_event.send(match body {
-            InvokeResponseBody::Json(raw) if compact => InvokeResponseBody::Json(compact_event(&raw).unwrap_or(raw)),
+            InvokeResponseBody::Json(raw) => {
+                InvokeResponseBody::Json(compact_event(&raw, &compact_payload).unwrap_or(raw))
+            }
             body => body,
         })
     })
@@ -304,7 +460,13 @@ pub async fn dispatch(
             view: Option<String>,
             on_event: chan InvokeResponseBody
         ) => {
-            let on_event = event_channel(on_event, is_compact(&view) && provider.trim().eq_ignore_ascii_case("claude"));
+            let compact_provider = is_compact(&view).then(|| provider.trim().to_ascii_lowercase());
+            let event_session = session_id.clone();
+            let on_event = event_channel(on_event, move |payload| match compact_provider.as_deref()? {
+                "claude" => claude_payload(payload),
+                "codex" => codex_payload(payload, &event_session),
+                _ => None,
+            });
             match ensure_option_paths_allowed(ctx, options.as_ref()) {
                 Err(error) => Err(error),
                 Ok(()) => {
@@ -341,7 +503,8 @@ pub async fn dispatch(
             Ok::<_, String>(claimed)
         }
 
-        "agent_transport_send" (id: u32, session_id: String, message: serde_json::Value) => {
+        "agent_transport_send" (id: u32, session_id: String, message: serde_json::Value, known: Option<String>) => {
+            expect_known_reply(&session_id, &message, known);
             crate::agent_transport::agent_transport_send_inner(
                 &ctx.state.agents,
                 id,
@@ -693,8 +856,12 @@ mod tests {
                 r#"{"type":"assistant","message":{"id":"m","model":"x","content":[{"type":"thinking","thinking":"t"},{"type":"tool_use","id":"1","name":"T","input":{"z":1,"signature":"kept","a":2}}]},"session_id":"s","uuid":"u"}"#,
             ),
             pair(
-                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"x"},{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"stdout":"o"},"uuid":"u"}"#,
-                r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"uuid":"u"}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"x"},{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"stdout":"o","structuredPatch":[{"lines":["+a"]}],"interrupted":true,"originalFile":"x"},"uuid":"u"}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"structuredPatch":[{"lines":["+a"]}],"interrupted":true},"uuid":"u"}"#,
+            ),
+            pair(
+                r#"{"type":"user","tool_use_result":"Error: no such file","toolUseResult":{"usage":{"input_tokens":1},"returnCode":2,"content":"x"}}"#,
+                r#"{"type":"user","toolUseResult":{"usage":{"input_tokens":1},"returnCode":2}}"#,
             ),
             pair(
                 r#"{"type":"user","message":{"role":"user","content":"hello"},"session_id":"s"}"#,
@@ -722,13 +889,13 @@ mod tests {
         ];
         for (full, compact) in cases {
             let frame = |payload: &str| format!(r#"{{"sessionId":"s","sequence":7,"stream":"json","payload":{payload}}}"#);
-            assert_eq!(compact_event(&frame(&full)).unwrap_or(frame(&full)), frame(&compact));
+            assert_eq!(compact_event(&frame(&full), claude_payload).unwrap_or(frame(&full)), frame(&compact));
         }
     }
 
     #[test]
     fn event_channels_pass_frames_through_unless_compact() {
-        let event = json!({"payload": {"tool_use_result": {"payload": 1}, "type": "user"}});
+        let event = json!({"payload": {"tool_use_result": "x", "type": "user"}});
         for (compact, expected) in [(false, event.to_string()), (true, r#"{"payload":{"type":"user"}}"#.to_string())] {
             let (sender, sent) = std::sync::mpsc::channel();
             let on_event = Channel::new(move |body| {
@@ -736,9 +903,85 @@ mod tests {
                 sender.send(raw).unwrap();
                 Ok(())
             });
-            event_channel(on_event, compact).send(event.clone()).unwrap();
+            let filter = move |payload: &str| compact.then(|| claude_payload(payload)).flatten();
+            event_channel(on_event, filter).send(event.clone()).unwrap();
             assert_eq!(sent.recv().unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn compact_codex_frames_lose_only_what_the_phone_never_reads() {
+        let cases = [
+            (
+                r#"{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"1","command":"ls","commandActions":[{"command":"ls"}],"source":"agent","status":"completed","aggregatedOutput":"a \"b\"","durationMs":4},"threadId":"t","turnId":"u"}}"#,
+                r#"{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"1","command":"ls","status":"completed","aggregatedOutput":"a \"b\""},"threadId":"t","turnId":"u"}}"#,
+            ),
+            (
+                r#"{"method":"item/started","params":{"item":{"type":"sleep","id":"1","durationMs":4},"threadId":"t"}}"#,
+                r#"{"method":"item/started","params":{"item":{"type":"sleep","id":"1","durationMs":4},"threadId":"t"}}"#,
+            ),
+            (
+                r#"{"method":"item/started","params":{"item":{"type":"brandNew","id":"1","source":"kept"},"threadId":"t"}}"#,
+                r#"{"method":"item/started","params":{"item":{"type":"brandNew","id":"1","source":"kept"},"threadId":"t"}}"#,
+            ),
+            (
+                r#"{"method":"turn/diff/updated","params":{"threadId":"t","turnId":"u","diff":"+a"}}"#,
+                r#"{"method":"turn/diff/updated","params":{"threadId":"t","turnId":"u"}}"#,
+            ),
+        ];
+        for (full, compact) in cases {
+            assert_eq!(codex_payload(full, "frames").unwrap(), compact);
+        }
+        for same in [
+            r#"{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"x"}}"#,
+            r#"{"method":"item/commandExecution/requestApproval","id":3,"params":{"item":{"type":"commandExecution","source":"x"}}}"#,
+            r#"{"id":3,"result":{"data":[{"id":"t","path":"kept"}],"readStates":[]}}"#,
+            r#""a diagnostic line""#,
+            "0",
+        ] {
+            assert_eq!(codex_payload(same, "frames"), None);
+        }
+    }
+
+    #[test]
+    fn known_codex_rows_come_back_as_positions() {
+        let ask = |known: &str, reply: &str| -> serde_json::Value {
+            expect_known_reply("rows", &json!({"id": 5, "method": "thread/resume"}), Some(known.into()));
+            assert_eq!(codex_payload(reply, "other session"), None);
+            let reply = codex_payload(reply, "rows").unwrap();
+            assert_eq!(codex_payload(&reply, "rows"), None);
+            serde_json::from_str(&reply).unwrap()
+        };
+        let list = r#"{"id":5,"result":{"data":[{"id":"a","preview":"p","path":"/x"},{"id":"b","preview":"q"}],"nextCursor":"n","readStates":[1]}}"#;
+        let first = ask("", list);
+        let rows = json!([{"id": "a", "preview": "p"}, {"id": "b", "preview": "q"}]);
+        assert_eq!(first["result"], json!({"data": rows, "nextCursor": "n"}));
+        let moved = r#"{"id":5,"result":{"data":[{"id":"c","preview":"r"},{"id":"b","preview":"q"},{"id":"a","preview":"p"}],"nextCursor":null}}"#;
+        let second = ask(first["tag"].as_str().unwrap(), moved);
+        assert_eq!(second["result"], json!({"data": [{"id": "c", "preview": "r"}, 1, 0], "nextCursor": null}));
+        assert_ne!(first["tag"], second["tag"]);
+
+        let turns = |last: &str| {
+            format!(
+                r#"{{"id":5,"result":{{"thread":{{"id":"t","path":"/x","turns":[{{"id":"1","items":[{{"type":"plan","id":"x"}},{{"type":"plan","id":"y"}}],"status":"completed"}},{{"id":"2","items":null}},{{"id":"3","items":[{last}]}}]}},"model":"m"}}}}"#
+            )
+        };
+        let first = ask("", &turns(r#"{"type":"commandExecution","id":"z","source":"agent"}"#));
+        assert_eq!(
+            first["result"],
+            json!({"thread": {"id": "t", "turns": [
+                {"id": "1", "items": [{"type": "plan", "id": "x"}, {"type": "plan", "id": "y"}], "status": "completed"},
+                {"id": "2", "items": null},
+                {"id": "3", "items": [{"type": "commandExecution", "id": "z"}]}
+            ]}, "model": "m"})
+        );
+        let second = ask(first["tag"].as_str().unwrap(), &turns(r#"{"type":"plan","id":"n"},{"type":"commandExecution","id":"z"}"#));
+        assert_eq!(second["result"]["thread"]["turns"][0]["items"], json!([0, 1]));
+        assert_eq!(second["result"]["thread"]["turns"][2]["items"], json!([{"type": "plan", "id": "n"}, 2]));
+
+        expect_known_reply("rows", &json!({"id": 5}), Some(String::new()));
+        assert_eq!(codex_payload(r#"{"id":5,"error":{"message":"no"}}"#, "rows"), None);
+        assert_eq!(codex_payload(list, "rows"), None);
     }
 
     #[test]

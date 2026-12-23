@@ -13,6 +13,7 @@ import {
   useBindingOwners,
   type AgentBindingState,
 } from './binding';
+import { forgetAskedRows } from './compact-host';
 import { applyProviderForHost, useActiveProvider } from './provider-selection';
 import { useAgentRuntime } from './runtime';
 import {
@@ -45,6 +46,7 @@ let boundClient: unknown = null;
 
 function releaseAgentSessions(): void {
   failAgentTransports();
+  forgetAskedRows();
   resetAllChatStores();
 }
 

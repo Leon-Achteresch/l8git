@@ -51,6 +51,21 @@ describe('loadTagged', () => {
     expect(loaded.data[2]).toBe(previous.data[2]);
   });
 
+  it('takes a text reply that changed, emptied or came from an older host', async () => {
+    const client = new QueryClient();
+    const text = async (reply: unknown) => {
+      const invoke = (async () => reply) as HostInvoke;
+      const loaded = await loadTagged<string>(invoke, { client, queryKey }, 'repo_staged_diff', {});
+      client.setQueryData(queryKey, loaded);
+      return loaded;
+    };
+    expect(await text({ tag: 't1', data: '+a' })).toEqual({ tag: 't1', data: '+a' });
+    expect(await text({ tag: 't1' })).toEqual({ tag: 't1', data: '+a' });
+    expect(await text({ tag: 't2', data: '' })).toEqual({ tag: 't2', data: '' });
+    expect(await text('+old')).toEqual({ data: '+old' });
+    expect(await text('')).toEqual({ data: '' });
+  });
+
   it('reads the plain rows of an older host on every poll', async () => {
     const older = await poll([{ id: 1 }], { tag: 't1', data: [{ id: 9 }] }).loaded;
     expect(older).toEqual({ data: [{ id: 1 }] });

@@ -55,26 +55,26 @@ function fillKnownRows<T>(data: T, previous: T): T {
   return data.map((row) => (typeof row === 'number' ? previous[row] : row)) as T;
 }
 
-export async function loadTagged<T extends object>(
+export async function loadTagged<T extends object | string>(
   invoke: HostInvoke,
   { client, queryKey }: Pick<QueryFunctionContext, 'client' | 'queryKey'>,
   cmd: string,
   args: Record<string, unknown>
 ): Promise<Tagged<T>> {
   const previous = client.getQueryData<Tagged<T>>(queryKey);
-  const reply = await invoke<T | Partial<Tagged<T>>>(cmd, {
+  const reply = await invoke<unknown>(cmd, {
     ...args,
     view: 'compact',
     known: previous?.tag ?? '',
   });
-  if (!('tag' in reply)) {
+  if (!reply || typeof reply !== 'object' || !('tag' in reply)) {
     return { data: reply as T };
   }
   const { tag, data } = reply as Tagged<T>;
   if (!previous) {
     return { tag, data };
   }
-  return data ? { tag, data: fillKnownRows(data, previous.data) } : previous;
+  return data === undefined ? previous : { tag, data: fillKnownRows(data, previous.data) };
 }
 
 export function useHostInvoke(hostId: string | null | undefined): HostInvoke {

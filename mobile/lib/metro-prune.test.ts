@@ -7,7 +7,9 @@ const require = createRequire(import.meta.url);
 const {
   DEV_ONLY_NATIVE_MODULES,
   UNUSED_NATIVE_MODULES,
+  UNUSED_POLYFILLS,
   isPrunedModule,
+  isPrunedPolyfill,
 } = require('../metro-prune.js');
 const mobileRoot = path.resolve(__dirname, '..');
 const resolve = (file: string) =>
@@ -15,11 +17,11 @@ const resolve = (file: string) =>
     .map((root) => path.join(root, 'node_modules', file))
     .find(existsSync);
 
-function sources(): string[] {
-  return ['app', 'components', 'lib'].flatMap((root) =>
-    readdirSync(path.join(mobileRoot, root), { recursive: true, encoding: 'utf8' })
+function sources(roots = ['app', 'components', 'lib'], base = mobileRoot): string[] {
+  return roots.flatMap((root) =>
+    readdirSync(path.join(base, root), { recursive: true, encoding: 'utf8' })
       .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
-      .map((file) => readFileSync(path.join(mobileRoot, root, file), 'utf8'))
+      .map((file) => readFileSync(path.join(base, root, file), 'utf8'))
   );
 }
 
@@ -52,13 +54,15 @@ function declaredNames(file: string): string[] {
 
 describe('metro prune list', () => {
   it('only names files that exist in the installed versions', () => {
-    const missing = [...UNUSED_NATIVE_MODULES, ...DEV_ONLY_NATIVE_MODULES].filter(
-      (file) => !resolve(file)
-    );
+    const missing = [
+      ...UNUSED_NATIVE_MODULES,
+      ...DEV_ONLY_NATIVE_MODULES,
+      ...UNUSED_POLYFILLS,
+    ].filter((file) => !resolve(file));
     expect(missing).toEqual([]);
   });
 
-  it.each(['react-native-reanimated', 'react-native-gesture-handler'])(
+  it.each(['react-native-reanimated', 'react-native-gesture-handler', 'react-native-svg'])(
     'removes nothing the app imports from %s',
     (module) => {
       const imported = importedNames(module);
@@ -69,6 +73,18 @@ describe('metro prune list', () => {
       expect(removed.filter((name) => imported.has(name))).toEqual([]);
     }
   );
+
+  it('drops web streams only while no code of the app or the shared core asks for them', () => {
+    expect(isPrunedPolyfill('/repo/node_modules/expo/virtual/streams.js')).toBe(true);
+    expect(isPrunedPolyfill('C:\\repo\\node_modules\\expo\\virtual\\streams.js')).toBe(true);
+    expect(isPrunedPolyfill('/repo/node_modules/@react-native/js-polyfills/console.js')).toBe(false);
+    expect(isPrunedPolyfill('\0polyfill:external-require')).toBe(false);
+    const shared = path.join(path.dirname(mobileRoot), 'src/lib');
+    const asking = [...sources(), ...sources(['agents', 'jira', 'platform'], shared)].filter((code) =>
+      /\bfetch\(|\b(?:Readable|Writable|Transform|TextDecoder|TextEncoder)Stream\b/.test(code)
+    );
+    expect(asking).toEqual([]);
+  });
 
   it('prunes native builds only and keeps dev checks in dev', () => {
     const [unused] = [...UNUSED_NATIVE_MODULES];

@@ -8,7 +8,13 @@ import {
 import * as React from 'react';
 
 import { getClient, requireClient } from '~/lib/connections';
-import { hostQueryKey, useHostInvoke, type HostInvoke } from '~/lib/query';
+import {
+  hostQueryKey,
+  loadTagged,
+  taggedData,
+  useHostInvoke,
+  type HostInvoke,
+} from '~/lib/query';
 import { useRepoRegistry } from '~/lib/repo/registry';
 import {
   expandStatus,
@@ -239,8 +245,13 @@ export function useFileDiff(
     queryKey: fileDiffKey(hostId, repoPath, file, untracked),
     enabled: enabled && Boolean(hostId && repoPath && file),
     staleTime: 5_000,
-    queryFn: () =>
-      invoke<FileDiffResponse>('repo_file_diff', { path: repoPath, file, untracked }),
+    queryFn: (context) =>
+      loadTagged<FileDiffResponse>(invoke, context, 'repo_file_diff', {
+        path: repoPath,
+        file,
+        untracked,
+      }),
+    select: taggedData,
   });
 }
 
@@ -255,7 +266,9 @@ export function useStagedDiff(
     queryKey: stagedDiffKey(hostId, repoPath),
     enabled: enabled && Boolean(hostId && repoPath),
     staleTime: 5_000,
-    queryFn: () => invoke<string>('repo_staged_diff', { path: repoPath }),
+    queryFn: (context) =>
+      loadTagged<string>(invoke, context, 'repo_staged_diff', { path: repoPath }),
+    select: taggedData,
   });
 }
 
