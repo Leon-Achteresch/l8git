@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ChunkedList } from "@/components/ui/chunked-list";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   defaultCleanupSelection,
@@ -14,11 +15,15 @@ import { toastError } from "@/lib/error-toast";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-function CandidateRow({
+const CANDIDATE_ROW_REM = 2.625;
+
+const candidateKey = (candidate: BranchCleanupCandidate) => candidate.name;
+
+const CandidateRow = memo(function CandidateRow({
   candidate,
   checked,
   remoteChecked,
@@ -88,7 +93,7 @@ function CandidateRow({
       ) : null}
     </li>
   );
-}
+});
 
 export function BranchCleanupDialog({
   open,
@@ -230,6 +235,8 @@ export function BranchCleanupDialog({
 
   if (!open) return null;
 
+  const checkedNames = new Set(selected);
+  const checkedRemotes = new Set(remoteSelected);
   const sections = [
     {
       id: "merged" as const,
@@ -298,7 +305,7 @@ export function BranchCleanupDialog({
             {t("branchCleanup.empty")}
           </p>
         ) : (
-          <ScrollArea className="min-h-0 flex-1">
+          <ScrollArea className="flex min-h-0 flex-1 flex-col">
             <div className="space-y-4 pr-2">
               {sections.map((section) =>
                 section.items.length === 0 ? null : (
@@ -332,19 +339,25 @@ export function BranchCleanupDialog({
                       </span>
                     </header>
                     <p className="mb-1 px-2 text-[0.6875rem] text-muted-foreground/70">{section.hint}</p>
-                    <ul className="space-y-px">
-                      {section.items.map((c) => (
+                    <ChunkedList
+                      className=""
+                      rowsClassName="space-y-px"
+                      gap="1px"
+                      rowRem={CANDIDATE_ROW_REM}
+                      items={section.items}
+                      getKey={candidateKey}
+                      renderItem={(c) => (
                         <CandidateRow
                           key={c.name}
                           candidate={c}
-                          checked={selected.includes(c.name)}
-                          remoteChecked={remoteSelected.includes(c.name)}
+                          checked={checkedNames.has(c.name)}
+                          remoteChecked={checkedRemotes.has(c.name)}
                           disabled={busy}
                           onToggle={toggle}
                           onToggleRemote={toggleRemote}
                         />
-                      ))}
-                    </ul>
+                      )}
+                    />
                   </section>
                 ),
               )}
