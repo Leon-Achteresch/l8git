@@ -1,3 +1,5 @@
+use super::commit_scan::stream_git;
+use super::staging::{next_field, scans_whole_index, selected_by};
 use super::{run_git, WorktreePathGuard};
 use crate::cmd::git_command;
 use sha2::{Digest, Sha256};
@@ -16,7 +18,7 @@ fn changed(file: &str) -> String {
 }
 
 const PATH_BYTES_PER_COMMAND: usize = 12 * 1024;
-const EMPTY_BLOBS: [&str; 2] = [
+pub(super) const EMPTY_BLOBS: [&str; 2] = [
     "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
     "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
 ];
@@ -254,17 +256,19 @@ fn file_token(
     Ok(format!("sha256-v1:{}", crate::hex(&hash.finalize())))
 }
 
+pub(super) fn is_plain(file: &str) -> bool {
+    file.is_ascii()
+        && !file.contains(['\0', '\\'])
+        && file
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".."))
+}
+
 fn batchable(files: &[String]) -> Vec<&str> {
     let plain = files
         .iter()
         .map(String::as_str)
-        .filter(|file| {
-            file.is_ascii()
-                && !file.contains(['\0', '\\'])
-                && file
-                    .split('/')
-                    .all(|part| !matches!(part, "" | "." | ".."))
-        })
+        .filter(|file| is_plain(file))
         .collect::<BTreeSet<_>>();
     let parents = plain
         .iter()
@@ -318,14 +322,64 @@ fn assign_records<'a>(
     }
 }
 
+type GitEntries<'a> = HashMap<&'a str, (String, String)>;
+
 pub(super) struct FileTokens<'a> {
-    entries: HashMap<&'a str, (String, String)>,
+    entries: GitEntries<'a>,
+}
+
+fn scan_records<'a>(
+    repo: &PathBuf,
+    args: &[&str],
+    owner: impl Fn(&str) -> Option<&'a str>,
+) -> Result<Vec<(&'a str, String)>, String> {
+    stream_git(repo, args, |mut input| {
+        let (mut field, mut records) = (Vec::new(), Vec::new());
+        while let Some(record) = next_field(&mut input, &mut field)? {
+            let record = String::from_utf8_lossy(record);
+            let path = record
+                .strip_prefix("? ")
+                .or_else(|| record.split_once('\t').map(|(_, path)| path))
+                .unwrap_or("");
+            if let Some(file) = owner(path.trim_end_matches('/')) {
+                records.push((file, format!("{record}\0")));
+            }
+        }
+        Ok(records)
+    })
+}
+
+fn scan_entries<'a>(repo: &PathBuf, files: &[&'a str]) -> Result<GitEntries<'a>, String> {
+    let selected = files.iter().copied().collect::<HashSet<_>>();
+    let index_args = ["ls-files", "-v", "--stage", "--others", "--exclude-standard", "-z"];
+    let (index, source) = std::thread::scope(|scope| {
+        let source = scope.spawn(|| {
+            scan_records(repo, &["ls-tree", "-r", "-t", "-z", "HEAD"], |path| selected.get(path).copied())
+                .or_else(|error| source_entries(repo, &[])?.is_empty().then(Vec::new).ok_or(error))
+        });
+        let index = scan_records(repo, &index_args, |path| selected_by(&selected, path));
+        (index, source.join())
+    });
+    let mut entries: GitEntries = files.iter().map(|file| (*file, Default::default())).collect();
+    for (file, record) in index? {
+        entries.entry(file).or_default().0.push_str(&record);
+    }
+    for (file, record) in source.map_err(|_| "source entry thread panicked")?? {
+        entries.entry(file).or_default().1.push_str(&record);
+    }
+    Ok(entries)
 }
 
 impl<'a> FileTokens<'a> {
     pub(super) fn read(repo: &PathBuf, files: &'a [String]) -> Self {
+        let files = batchable(files);
+        if scans_whole_index(repo, files.len()) {
+            if let Ok(entries) = scan_entries(repo, &files) {
+                return Self { entries };
+            }
+        }
         let mut entries = HashMap::new();
-        for batch in path_batches(&batchable(files)) {
+        for batch in path_batches(&files) {
             if let Ok((index, source)) = git_entries(repo, batch) {
                 entries.extend(batch.iter().map(|file| (*file, Default::default())));
                 assign_records(&index, &mut entries, |entry| &mut entry.0);
@@ -593,6 +647,21 @@ mod tests {
             }
         }
         assert!(FileTokens::read(&repo.0, &files).entries.len() >= 14);
+        for unborn in [false, true] {
+            if unborn {
+                repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+            }
+            for subset in [&files[..], &files[2..4], &files[4..10], &files[10..11], &files[15..16], &files[16..17]] {
+                let tokens = FileTokens { entries: scan_entries(&repo.0, &batchable(subset)).unwrap() };
+                for file in subset {
+                    assert_eq!(
+                        tokens.token(&guard, &repo.0, file),
+                        guarded_fingerprint(&guard, &repo.0, file),
+                        "{file} {unborn}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
