@@ -1,4 +1,12 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { startTransition, useEffect, useState, type ComponentType, type ReactNode } from "react";
+
+let panelShown = false;
+
+function reveal(show: () => void) {
+  if (panelShown) return startTransition(show);
+  panelShown = true;
+  show();
+}
 
 /** A panel can appear as soon as its code is ready, without Suspense's fallback
  * reveal delay. Create at module scope; preload alongside native data reads. */
@@ -15,7 +23,7 @@ export function loadablePanel<P extends object>(load: () => Promise<ComponentTyp
     useEffect(() => {
       let alive = true;
       void preload().then(
-        Component => { if (alive) setState({ Component }); },
+        Component => { if (alive) reveal(() => setState({ Component })); },
         error => { if (alive) setState({ error }); },
       );
       return () => { alive = false; };
