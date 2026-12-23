@@ -483,7 +483,7 @@ mod tests {
     fn sample() -> Repo {
         let repo = Repo::new();
         repo.write("a.txt", "a");
-        repo.write("dir/ü \n name.txt", "b");
+        repo.write(if cfg!(windows) { "dir/ü name.txt" } else { "dir/ü \n name.txt" }, "b");
         repo.commit("root");
         repo.git(&["checkout", "-q", "-b", "side"]);
         repo.write("side.txt", "s");
@@ -542,7 +542,8 @@ mod tests {
     fn a_shallow_boundary_does_not_pretend_to_add_every_file() {
         let repo = sample();
         let clone = Repo(repo.0.with_extension("shallow"));
-        let url = format!("file://{}", repo.0.to_string_lossy().replace('\\', "/"));
+        let source = repo.0.to_string_lossy().replace('\\', "/");
+        let url = format!("file:///{}", source.trim_start_matches('/'));
         let target = clone.0.to_string_lossy().into_owned();
         repo.git(&["-c", "protocol.file.allow=always", "clone", "-q", "--depth", "2", &url, &target]);
         let history = clone.history(LIMITS);
@@ -564,7 +565,7 @@ mod tests {
             })
             .collect();
         repo.write("commit.raw", &format!("{}\n", broken.join("\n")));
-        let hash = repo.git(&["hash-object", "-t", "commit", "-w", "--literally", "commit.raw"]);
+        let hash = repo.git(&["hash-object", "-t", "commit", "-w", "commit.raw"]);
         repo.git(&["update-ref", "HEAD", hash.trim()]);
         assert_eq!(repo.history(LIMITS).commits[4].ts, LATEST_DATE);
     }
