@@ -178,10 +178,25 @@ pub(crate) fn guarded_snapshot(
     repo: &PathBuf,
     file: &str,
 ) -> Result<(String, bool), String> {
+    let snapshot = file_snapshot(guard, repo, file)?;
+    let tracked = snapshot.index.split_terminator('\0').any(|record| !record.starts_with("? "));
+    Ok((snapshot.token, tracked))
+}
+
+pub(super) struct FileSnapshot {
+    pub(super) token: String,
+    pub(super) index: String,
+}
+
+pub(super) fn file_snapshot(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<FileSnapshot, String> {
     let path = guard.path(file)?;
     let (index, source) = git_entries(repo, &[file])?;
-    let tracked = index.split_terminator('\0').any(|record| !record.starts_with("? "));
-    Ok((file_token(guard, &path, file, &index, &source)?, tracked))
+    let token = file_token(guard, &path, file, &index, &source)?;
+    Ok(FileSnapshot { token, index })
 }
 
 fn git_entries(repo: &PathBuf, files: &[&str]) -> Result<(String, String), String> {
