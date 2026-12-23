@@ -16,6 +16,10 @@ fn changed(file: &str) -> String {
 }
 
 const PATH_BYTES_PER_COMMAND: usize = 12 * 1024;
+const EMPTY_BLOBS: [&str; 2] = [
+    "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+];
 
 fn index_entries(repo: &PathBuf, files: &[&str]) -> Result<String, String> {
     let mut args = vec![
@@ -178,10 +182,46 @@ pub(crate) fn guarded_snapshot(
     repo: &PathBuf,
     file: &str,
 ) -> Result<(String, bool), String> {
+    let snapshot = file_snapshot(guard, repo, file)?;
+    let tracked = snapshot.index.split_terminator('\0').any(|record| !record.starts_with("? "));
+    Ok((snapshot.token, tracked))
+}
+
+pub(super) struct FileSnapshot {
+    pub(super) token: String,
+    pub(super) index: String,
+    source: String,
+}
+
+impl FileSnapshot {
+    pub(super) fn index_matches_head(&self) -> bool {
+        let indexed = self.index.strip_suffix('\0').and_then(|record| {
+            let (entry, path) = record.split_once('\t')?;
+            let [_, mode, oid, "0"] = entry.split(' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            Some((mode, oid, path))
+        });
+        let committed = self.source.strip_suffix('\0').and_then(|record| {
+            let (entry, path) = record.split_once('\t')?;
+            let [mode, "blob", oid] = entry.split(' ').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            Some((mode, oid, path))
+        });
+        indexed.is_some_and(|(_, oid, _)| !EMPTY_BLOBS.contains(&oid)) && indexed == committed
+    }
+}
+
+pub(super) fn file_snapshot(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<FileSnapshot, String> {
     let path = guard.path(file)?;
     let (index, source) = git_entries(repo, &[file])?;
-    let tracked = index.split_terminator('\0').any(|record| !record.starts_with("? "));
-    Ok((file_token(guard, &path, file, &index, &source)?, tracked))
+    let token = file_token(guard, &path, file, &index, &source)?;
+    Ok(FileSnapshot { token, index, source })
 }
 
 fn git_entries(repo: &PathBuf, files: &[&str]) -> Result<(String, String), String> {

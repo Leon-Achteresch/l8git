@@ -4,6 +4,7 @@ use super::coordination::RemoteProcessLock;
 pub const REMOTE_CANCELED: &str = "__REMOTE_CANCELED__";
 const PROGRESS_EVENT: &str = "git-progress";
 const PROGRESS_DONE_EVENT: &str = "git-progress-done";
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,24 @@ struct ProgressLine {
     phase: String,
     percent: Option<u8>,
     detail: String,
+}
+
+#[derive(Default)]
+struct ProgressGate {
+    phase: String,
+    next: Option<std::time::Instant>,
+}
+
+impl ProgressGate {
+    fn passes(&mut self, line: &ProgressLine, now: std::time::Instant) -> bool {
+        let unfinished = line.percent.is_some_and(|percent| percent < 100);
+        if unfinished && line.phase == self.phase && self.next.is_some_and(|next| now < next) {
+            return false;
+        }
+        self.phase.clone_from(&line.phase);
+        self.next = Some(now + PROGRESS_INTERVAL);
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -403,8 +422,12 @@ pub(super) fn run_remote_op_with_spawn_guard(
         return Err(REMOTE_CANCELED.into());
     }
     let span = cmdlog::start(repo_path, &args);
+    let mut gate = ProgressGate::default();
     let outcome = run_git_streamed(cwd, &args, op_id.as_deref(), lock, scope, scoped, spawn_guard, |line| {
         let Some(op_id) = &op_id else { return };
+        if !gate.passes(&line, std::time::Instant::now()) {
+            return;
+        }
         let event = GitProgressEvent {
             op_id: op_id.clone(),
             repo_path: repo_path.to_string(),
@@ -611,6 +634,26 @@ mod remote_progress_tests {
         assert!(transcript.contains("To /tmp/origin.git"));
         assert!(transcript.contains("[new branch]"));
         assert!(transcript.lines().count() < 8);
+    }
+
+    #[test]
+    fn progress_gate_drops_only_intermediate_steps_of_a_running_phase() {
+        let start = std::time::Instant::now();
+        let mut gate = ProgressGate::default();
+        let mut passes = |phase: &str, percent, millis| {
+            let line = ProgressLine { phase: phase.into(), percent, detail: String::new() };
+            gate.passes(&line, start + std::time::Duration::from_millis(millis))
+        };
+        assert!(passes("Receiving objects", Some(1), 0));
+        assert!(!passes("Receiving objects", Some(2), 10));
+        assert!(!passes("Receiving objects", Some(40), 49));
+        assert!(passes("Receiving objects", Some(41), 50));
+        assert!(passes("Receiving objects", Some(100), 51));
+        assert!(passes("Receiving objects", Some(100), 52));
+        assert!(passes("Resolving deltas", Some(0), 53));
+        assert!(!passes("Resolving deltas", Some(1), 54));
+        assert!(passes("Enumerating objects", None, 55));
+        assert!(passes("Enumerating objects", None, 56));
     }
 
     #[test]

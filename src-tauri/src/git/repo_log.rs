@@ -234,6 +234,9 @@ async fn open_repo_target(
         let early_log = std::thread::spawn(move || {
             read_commits(early_git, &early_repo, 0, DEFAULT_INITIAL_COMMITS, hide_t3)
         });
+        let repo_branches = repo.clone();
+        let branches_handle =
+            std::thread::spawn(move || list_branches(&repo_branches).unwrap_or_default());
         // Invalid revisions must fail even if a worktree file is named HEAD.
         let (bare, shallow, branch, head_exists) = match run_git_command(
             probe,
@@ -297,10 +300,7 @@ async fn open_repo_target(
         // costs one round of process spawns instead of three — process
         // creation, not git itself, dominates opening a repository.
         let repo_tags = repo.clone();
-        let repo_branches = repo.clone();
         let tags_handle = std::thread::spawn(move || tag_refs(&repo_tags));
-        let branches_handle =
-            std::thread::spawn(move || list_branches(&repo_branches).unwrap_or_default());
 
         let commits = if head_exists {
             match early_log.join() {
