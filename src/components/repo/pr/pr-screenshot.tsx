@@ -1,7 +1,7 @@
 import type { Root, RootContent } from "hast";
 import { useGithubTarget, isTarget } from "@/lib/github-ui/target";
 import { githubAttachment, publishScreenshot } from "@/lib/hub/screenshot-asset";
-import { createContext, useContext, useRef, useState, type PointerEvent } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Square, Undo2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -301,6 +301,8 @@ function attachmentImages() {
   };
 }
 
+const remarkPlugins = [remarkGfm];
+const rehypePlugins = [attachmentImages];
 const ReviewTarget = createContext<Target | null>(null);
 const imageComponents: Components = {
   img: function ReviewImage({ src, alt }) {
@@ -312,16 +314,18 @@ const imageComponents: Components = {
 };
 
 export function PrReviewMarkdown({ body, ...target }: Target & { body: string }) {
-  const annotation = parseScreenshotComment(body);
-  return (
-    <ReviewTarget.Provider value={target}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[attachmentImages]}
-        components={imageComponents}
-      >
+  const annotation = useMemo(() => parseScreenshotComment(body), [body]);
+  const markdown = useMemo(
+    () => (
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={imageComponents}>
         {annotation?.note ?? body}
       </ReactMarkdown>
+    ),
+    [annotation, body],
+  );
+  return (
+    <ReviewTarget.Provider value={target}>
+      {markdown}
       {annotation && (
         <Screenshot src={annotation.src} alt="Screenshot" saved={annotation.lines} target={target} />
       )}
