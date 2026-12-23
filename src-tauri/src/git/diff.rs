@@ -269,6 +269,15 @@ pub async fn repo_file_content_at(
     spawn_git(move || {
         let repo = PathBuf::from(&path);
         let revision = (!treeish.is_empty()).then_some(treeish.as_str());
+        if let Some(revision) = revision.filter(|revision| !revision.chars().any(char::is_control)) {
+            let commit = format!("{}^{{commit}}", revision.trim());
+            let literal = format!("./{}", file_reads::file_path(&file)?);
+            match tree_blob(&repo, &commit, &literal, u64::MAX) {
+                Some(TreeBlob::Found { bytes, .. }) => return Ok(decode_git_text(bytes)),
+                Some(TreeBlob::Missing) => return Ok(String::new()),
+                _ => {}
+            }
+        }
         match git_file_blob_oid(&repo, revision, &file)? {
             Some(oid) => run_git(&repo, &["cat-file", "-p", &oid]),
             None => Ok(String::new()),
