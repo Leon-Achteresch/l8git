@@ -298,7 +298,7 @@ export function BranchCleanupDialog({
             {t("branchCleanup.empty")}
           </p>
         ) : (
-          <ScrollArea className="min-h-0 flex-1">
+          <ScrollArea className="flex min-h-0 flex-1 flex-col">
             <div className="space-y-4 pr-2">
               {sections.map((section) =>
                 section.items.length === 0 ? null : (
