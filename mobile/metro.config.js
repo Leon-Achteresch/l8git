@@ -3,6 +3,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 const { withNativeWind } = require('nativewind/metro');
 
 const { writeMobileLocale } = require('./metro-locale');
+const { isPrunedModule } = require('./metro-prune');
 
 const projectRoot = __dirname;
 const repoRoot = path.resolve(projectRoot, '..');
@@ -43,10 +44,14 @@ const LITE_JSX_RUNTIME = path.resolve(projectRoot, 'lib/interop-lite-jsx.ts');
 const upstreamResolveRequest = config.resolver.resolveRequest;
 
 function resolveUpstream(context, moduleName, platform) {
-  if (upstreamResolveRequest) {
-    return upstreamResolveRequest(context, moduleName, platform);
-  }
-  return context.resolveRequest(context, moduleName, platform);
+  const resolution = (upstreamResolveRequest ?? context.resolveRequest)(
+    context,
+    moduleName,
+    platform
+  );
+  return isPrunedModule(resolution.filePath, platform, context.dev)
+    ? { type: 'empty' }
+    : resolution;
 }
 
 const isBareSpecifier = (name) => !name.startsWith('.') && !path.isAbsolute(name);
