@@ -35,6 +35,14 @@ test("file search matches rename sources and suffixes across a virtualized PR li
   await expect(page.getByRole("button", { name: /src\/a\.ts/ })).toBeVisible();
 });
 
+test("PR file list renders rows immediately after delayed pr_files even before any diff arrives", async ({ page }) => {
+  await page.goto("/?scene=pr-ranges&lang=en&files=pending-patch");
+  const rows = page.locator("#pr-files-list li");
+  await expect(rows.first()).toBeVisible({ timeout: 5_000 });
+  expect(await rows.count()).toBeGreaterThan(5);
+  await expect(page.getByRole("button", { name: /src\/a\.ts/ })).toBeVisible();
+});
+
 test("scrolling a large PR file list renders only the rows that enter it", async ({ page }) => {
   await countRenders(page);
   await page.goto("/?scene=pr-ranges&lang=en&files=large");

@@ -1139,3 +1139,36 @@ fn rehearsals_without_files_match_a_full_checkout() {
         assert_eq!(sparse, full);
     }
 }
+
+#[test]
+fn housekeeping_preserves_bare_main_repo_head() {
+    let fixture = Fixture::new();
+    let head = pinned(&fixture.root, "HEAD").unwrap();
+    let scratch = std::env::temp_dir().join(format!("l8git-bare-housekeeping-{}", unique_id()));
+    fs::create_dir(&scratch).unwrap();
+    let bare = scratch.join("repo.git");
+    let wt = scratch.join("wt");
+    run_git(
+        &scratch,
+        &[
+            "clone",
+            "--bare",
+            fixture.root.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    run_git(
+        &bare,
+        &["worktree", "add", wt.to_str().unwrap(), "main"],
+    )
+    .unwrap();
+    let details = housekeeping(&wt).unwrap();
+    let worktrees = details["worktrees"].as_array().unwrap();
+    let main_entry = worktrees
+        .iter()
+        .find(|item| item["isMain"] == json!(true))
+        .unwrap();
+    assert_eq!(main_entry["head"], json!(head));
+    let _ = fs::remove_dir_all(&scratch);
+}

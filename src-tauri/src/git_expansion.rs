@@ -1409,7 +1409,10 @@ fn housekeeping(repo: &PathBuf) -> Result<Value, String> {
             let _turn = scanning.lock();
             directory_stats(&root)
         };
-        let head = entry.head_oid.as_ref().filter(|_| status.is_ok()).unwrap_or(&entry.head);
+        let head = match entry.head_oid.as_ref().filter(|_| status.is_ok()) {
+            Some(oid) => oid.clone(),
+            None => pinned(&root, "HEAD").unwrap_or_else(|_| entry.head.clone()),
+        };
         let error = status
             .as_ref()
             .err()

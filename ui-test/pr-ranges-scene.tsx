@@ -23,12 +23,13 @@ const thread = (id: string, path: string, line: number, startLine: number | null
   comments: { nodes: [{ id: `${id}c`, body, url: "", createdAt: "", author: { login: "rev" } }], pageInfo: { hasNextPage: false, endCursor: null } }, ...extra,
 });
 
-function provider(cmd: string, args: Record<string, unknown>): unknown {
+async function provider(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   const g = window.__prr;
   if (cmd === "pr_capabilities" || cmd === "pr_provider_capabilities") return caps;
   if (cmd === "list_git_remotes") return [{ name: "origin", url: "https://github.com/o/r.git" }];
   if (cmd === "pr_files") {
     const scenario = new URLSearchParams(location.search).get("files");
+    if (scenario === "pending-patch") await new Promise((r) => setTimeout(r, 250));
     if (scenario === "retry" && g.calls.filter(call => call.cmd === cmd).length === 1) throw Error("File list temporarily unavailable");
     const files = [
       { path: "src/a.ts", status: "modified", additions: 2, deletions: 1 },
@@ -39,13 +40,14 @@ function provider(cmd: string, args: Record<string, unknown>): unknown {
       { path: "only-new.png", status: "added", additions: 0, deletions: 0 },
       { path: "only-base.png", status: "removed", additions: 0, deletions: 0 },
     );
-    if (scenario === "large") {
+    if (scenario === "large" || scenario === "pending-patch") {
       for (let i = 0; i < 6000; i++) files.push({ path: `src/generated/${i}.txt`, status: "modified", additions: 1, deletions: 1 });
       files.push({ path: "archives/result.tar.gz", status: "added", additions: 1, deletions: 0 });
     }
     return files;
   }
   if (cmd === "pr_file_patch") {
+    if (new URLSearchParams(location.search).get("files") === "pending-patch") return new Promise(() => {});
     // Pinned reads must name the reviewed head and base exactly.
     if ((args.expectedHeadSha !== undefined || args.expectedBaseSha !== undefined) && (args.expectedHeadSha !== HEAD || args.expectedBaseSha !== BASE)) throw new Error("pins mismatch");
     if (args.file === "new/picture.png") return "@@ -1 +1 @@\n-previous image\n+version https://git-lfs.github.com/spec/v1\n";

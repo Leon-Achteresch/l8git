@@ -554,17 +554,14 @@ function PullRequestFiles({
           }} />
           {fileQuery.trim() && <span role="status" className="shrink-0 text-xs tabular-nums text-muted-foreground">{visibleFiles.length}/{files.length}</span>}
         </div>
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
-          {visibleFiles.length === 0 && <p className="px-3 py-4 text-xs text-muted-foreground">{t("commitPanel.noMatchesTitle")}</p>}
-          <PrFileRows
-            files={visibleFiles}
-            activePath={current.path}
-            scrollRef={listRef}
-            memory={headSha ? memory : null}
-            patchCache={patchCache}
-            onSelect={selectFile}
-          />
-        </div>
+        <PrFileRows
+          files={visibleFiles}
+          activePath={current.path}
+          scrollRef={listRef}
+          memory={headSha ? memory : null}
+          patchCache={patchCache}
+          onSelect={selectFile}
+        />
       </ResizablePanel>
       <ResizableHandle withHandle className="bg-border/60 hover:bg-primary/30 transition-colors" />
       <ResizablePanel
@@ -652,6 +649,7 @@ function PrFileRows({ files, activePath, scrollRef, memory, patchCache, onSelect
   patchCache: RefObject<Map<string, string | null>>;
   onSelect: (path: string) => void;
 }) {
+  const { t } = useTranslation();
   const getItemKey = useCallback((i: number) => files[i]?.path ?? i, [files]);
   const virtualizer = useVirtualizer({
     count: files.length,
@@ -661,33 +659,36 @@ function PrFileRows({ files, activePath, scrollRef, memory, patchCache, onSelect
     getItemKey,
   });
   return (
-    <ul
-      style={{
-        height: virtualizer.getTotalSize(),
-        position: "relative",
-      }}
-    >
-      {virtualizer.getVirtualItems().map((vi) => {
-        const f = files[vi.index];
-        if (!f) return null;
-        return (
-          <PrFileRow
-            key={vi.key}
-            file={f}
-            index={vi.index}
-            start={vi.start}
-            active={f.path === activePath}
-            measure={virtualizer.measureElement}
-            onSelect={onSelect}
-            review={memory?.ready ? memory.statusOf(f.path) : null}
-            hadPrior={!!memory?.hadPriorReview}
-            // Marking requires the full patch to have been rendered (not a truncated/omitted one).
-            patch={f.patch ?? patchCache.current.get(f.path)}
-            onToggleReviewed={memory?.toggle}
-          />
-        );
-      })}
-    </ul>
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      {files.length === 0 && <p className="px-3 py-4 text-xs text-muted-foreground">{t("commitPanel.noMatchesTitle")}</p>}
+      <ul
+        style={{
+          height: virtualizer.getTotalSize(),
+          position: "relative",
+        }}
+      >
+        {virtualizer.getVirtualItems().map((vi) => {
+          const f = files[vi.index];
+          if (!f) return null;
+          return (
+            <PrFileRow
+              key={vi.key}
+              file={f}
+              index={vi.index}
+              start={vi.start}
+              active={f.path === activePath}
+              measure={virtualizer.measureElement}
+              onSelect={onSelect}
+              review={memory?.ready ? memory.statusOf(f.path) : null}
+              hadPrior={!!memory?.hadPriorReview}
+              // Marking requires the full patch to have been rendered (not a truncated/omitted one).
+              patch={f.patch ?? patchCache.current.get(f.path)}
+              onToggleReviewed={memory?.toggle}
+            />
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
