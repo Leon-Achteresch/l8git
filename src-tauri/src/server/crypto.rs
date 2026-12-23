@@ -1,14 +1,16 @@
+use std::mem::MaybeUninit;
+
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use base64::Engine as _;
-use chacha20poly1305::aead::{AeadInPlace, KeyInit};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use hkdf::Hkdf;
-use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngCore;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use x25519_dalek::{EphemeralSecret, PublicKey};
+use zeroize::Zeroizing;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const HANDSHAKE_CONTEXT: &[u8] = b"l8git-hs-v1";
@@ -76,7 +78,7 @@ fn decode_key(value: &str, label: &str) -> Result<[u8; 32], String> {
 }
 
 fn tag(psk: &[u8; PSK_LEN], context: &[u8], client_eph: &[u8], server_eph: &[u8], nonce: &[u8]) -> [u8; 32] {
-    let mut mac = <HmacSha256 as HmacKeyInit>::new_from_slice(psk).expect("hmac accepts any key length");
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(psk).expect("hmac accepts any key length");
     mac.update(context);
     mac.update(client_eph);
     mac.update(server_eph);
@@ -100,8 +102,21 @@ fn nonce_bytes(counter: u64) -> [u8; 12] {
     out
 }
 
+struct Cipher(Zeroizing<MaybeUninit<LessSafeKey>>);
+
+impl Cipher {
+    fn new(key: &[u8]) -> Self {
+        let key = UnboundKey::new(&CHACHA20_POLY1305, key).expect("session keys are 32 bytes long");
+        Self(Zeroizing::new(MaybeUninit::new(LessSafeKey::new(key))))
+    }
+
+    fn key(&self) -> &LessSafeKey {
+        unsafe { self.0.assume_init_ref() }
+    }
+}
+
 pub struct Sealer {
-    cipher: ChaCha20Poly1305,
+    cipher: Cipher,
     counter: u64,
 }
 
@@ -113,9 +128,10 @@ impl Sealer {
         frame.extend_from_slice(plaintext);
         let tag = self
             .cipher
-            .encrypt_in_place_detached(Nonce::from_slice(&nonce), b"", &mut frame[nonce.len()..])
+            .key()
+            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut frame[nonce.len()..])
             .map_err(|_| "encryption failed".to_string())?;
-        frame.extend_from_slice(&tag);
+        frame.extend_from_slice(tag.as_ref());
         self.counter = self
             .counter
             .checked_add(1)
@@ -130,7 +146,7 @@ impl Sealer {
 }
 
 pub struct Opener {
-    cipher: ChaCha20Poly1305,
+    cipher: Cipher,
     counter: u64,
 }
 
@@ -140,21 +156,20 @@ impl Opener {
             return Err("frame too short".into());
         }
         let expected = nonce_bytes(self.counter);
-        let (nonce, sealed) = frame.split_at_mut(12);
-        if *nonce != expected {
+        if frame[..12] != expected {
             return Err("unexpected frame counter".into());
         }
-        let (plaintext, tag) = sealed.split_at_mut(sealed.len() - TAG_LEN);
-        self.cipher
-            .decrypt_in_place_detached(Nonce::from_slice(&expected), b"", plaintext, Tag::from_slice(tag))
-            .map_err(|_| "frame authentication failed".to_string())?;
-        let end = 12 + plaintext.len();
+        let length = self
+            .cipher
+            .key()
+            .open_within(Nonce::assume_unique_for_key(expected), Aad::empty(), &mut frame, 12..)
+            .map_err(|_| "frame authentication failed".to_string())?
+            .len();
         self.counter = self
             .counter
             .checked_add(1)
             .ok_or_else(|| "nonce counter exhausted".to_string())?;
-        frame.truncate(end);
-        frame.drain(..12);
+        frame.truncate(length);
         Ok(frame)
     }
 
@@ -200,8 +215,7 @@ fn derive(
     let mut okm = [0u8; 64];
     hk.expand(HKDF_INFO, &mut okm)
         .expect("64 bytes is a valid hkdf output length");
-    let k_c2s = Key::from_slice(&okm[..32]);
-    let k_s2c = Key::from_slice(&okm[32..]);
+    let (k_c2s, k_s2c) = okm.split_at(32);
     let (send, recv) = if server_side {
         (k_s2c, k_c2s)
     } else {
@@ -209,11 +223,11 @@ fn derive(
     };
     Session {
         sealer: Sealer {
-            cipher: ChaCha20Poly1305::new(send),
+            cipher: Cipher::new(send),
             counter: 0,
         },
         opener: Opener {
-            cipher: ChaCha20Poly1305::new(recv),
+            cipher: Cipher::new(recv),
             counter: 0,
         },
         auth_tag: tag(psk, AUTH_CONTEXT, client_eph, server_eph, nonce),
@@ -355,6 +369,18 @@ mod tests {
         let frame = client.auth_frame();
         assert_eq!(frame["type"], "auth");
         assert!(server.verify_auth_tag(frame["tag"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn frames_keep_the_exact_bytes_of_the_wire_protocol() {
+        let plain = br#"{"type":"ping","t":1}"#;
+        let known = "0201000000000000000000001bd01940bda02411a9aa35d20dd53ea7257d002c35414055dd2eccf02d097650c22726d4d7";
+        let mut sealer = Sealer { cipher: Cipher::new(&[7; 32]), counter: 258 };
+        let mut opener = Opener { cipher: Cipher::new(&[7; 32]), counter: 258 };
+        let frame = sealer.seal(plain).unwrap();
+        assert_eq!(crate::hex(&frame), known);
+        assert_eq!(opener.open(frame).unwrap(), plain);
+        assert_eq!((sealer.counter, opener.counter), (259, 259));
     }
 
     #[test]
