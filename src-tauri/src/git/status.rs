@@ -401,3 +401,66 @@ pub async fn repo_status(path: String) -> Result<Vec<StatusEntry>, String> {
 pub async fn repo_full_status(path: String) -> Result<FullStatus, String> {
     spawn_git(move || collect_worktree_status(&PathBuf::from(path), true)).await
 }
+
+#[derive(Serialize)]
+struct CompactEntry(String, String, u32, u32, u32, u32, u8);
+
+impl From<StatusEntry> for CompactEntry {
+    fn from(entry: StatusEntry) -> Self {
+        let flags = [
+            entry.staged,
+            entry.unstaged,
+            entry.untracked,
+            entry.binary,
+            entry.embedded_repo,
+        ]
+        .iter()
+        .enumerate()
+        .fold(0, |flags, (bit, set)| flags | u8::from(*set) << bit);
+        Self(
+            entry.path,
+            String::from_iter([entry.index_status, entry.worktree_status]),
+            entry.additions_staged,
+            entry.deletions_staged,
+            entry.additions_unstaged,
+            entry.deletions_unstaged,
+            flags,
+        )
+    }
+}
+
+#[derive(Serialize)]
+pub struct CompactStatus {
+    rows: Vec<CompactEntry>,
+    upstream_sync: UpstreamSyncCounts,
+    has_upstream: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum StatusView {
+    Full(FullStatus),
+    Compact(CompactStatus),
+    Count(usize),
+}
+
+pub async fn repo_status_view(path: String, view: Option<String>) -> Result<StatusView, String> {
+    if view.as_deref() == Some("count") {
+        return spawn_git(move || {
+            let out = run_git(&PathBuf::from(path), STATUS_PATH_ARGS)?;
+            Ok(StatusView::Count(
+                status_paths(out.split_terminator('\0')).count(),
+            ))
+        })
+        .await;
+    }
+    let status = repo_full_status(path).await?;
+    Ok(match view.as_deref() {
+        Some("compact") => StatusView::Compact(CompactStatus {
+            rows: status.entries.into_iter().map(CompactEntry::from).collect(),
+            upstream_sync: status.upstream_sync,
+            has_upstream: status.has_upstream,
+        }),
+        _ => StatusView::Full(status),
+    })
+}

@@ -294,8 +294,8 @@ pub async fn dispatch(
             crate::git::repo_status_paths(path).await
         }
 
-        "repo_full_status" (path: String) => {
-            crate::git::repo_full_status(path).await
+        "repo_full_status" (path: String, view: Option<String>) => {
+            crate::git::repo_status_view(path, view).await
         }
 
         "stage_files" (path: String, files: Vec<String>) => {
