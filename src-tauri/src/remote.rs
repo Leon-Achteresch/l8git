@@ -4,15 +4,17 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_PORT: u16 = 8484;
+const START_TIMEOUT: Duration = Duration::from_secs(5);
 
 static CHILD: Lazy<Mutex<Option<Child>>> = Lazy::new(|| Mutex::new(None));
 static START: Mutex<()> = Mutex::new(());
+static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,8 +100,20 @@ fn managed() -> bool {
     }
 }
 
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
-pub fn remote_status() -> RemoteStatus {
+pub async fn remote_status() -> Result<RemoteStatus, String> {
+    blocking(|| Ok(status())).await
+}
+
+fn status() -> RemoteStatus {
     let config = load();
     let port = config.port.unwrap_or(DEFAULT_PORT);
     RemoteStatus {
@@ -113,21 +127,23 @@ pub fn remote_status() -> RemoteStatus {
 }
 
 #[tauri::command]
-pub fn remote_set_config(port: u16) -> Result<RemoteStatus, String> {
+pub async fn remote_set_config(port: u16) -> Result<RemoteStatus, String> {
     if port == 0 {
         return Err(coded!(RemoteInvalidPort));
     }
-    let mut config = load();
-    config.port = Some(port);
-    save(&config)?;
-    Ok(remote_status())
+    blocking(move || {
+        let _writing = CONFIG_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut config = load();
+        config.port = Some(port);
+        save(&config)?;
+        Ok(status())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn remote_start() -> Result<RemoteStatus, String> {
-    tokio::task::spawn_blocking(start_server)
-        .await
-        .map_err(|e| e.to_string())?
+    blocking(start_server).await
 }
 
 fn start_server() -> Result<RemoteStatus, String> {
@@ -135,7 +151,7 @@ fn start_server() -> Result<RemoteStatus, String> {
     let config = load();
     let port = config.port.unwrap_or(DEFAULT_PORT);
     if listening(port) {
-        return Ok(remote_status());
+        return Ok(status());
     }
     let exe = binary().ok_or_else(|| coded!(RemoteDaemonMissing))?;
     let mut command = Command::new(&exe);
@@ -149,15 +165,18 @@ fn start_server() -> Result<RemoteStatus, String> {
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
 
-    for _ in 0..25 {
+    let started = Instant::now();
+    let mut delay = Duration::from_millis(5);
+    while started.elapsed() < START_TIMEOUT {
         if listening(port) {
             *CHILD.lock().unwrap() = Some(child);
-            return Ok(remote_status());
+            return Ok(status());
         }
         if let Ok(Some(_)) = child.try_wait() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(delay);
+        delay = (delay * 2).min(Duration::from_millis(200));
     }
     let _ = child.kill();
     let mut message = String::new();
@@ -199,7 +218,11 @@ pub struct Pairing {
 }
 
 #[tauri::command]
-pub fn remote_pair() -> Result<Pairing, String> {
+pub async fn remote_pair() -> Result<Pairing, String> {
+    blocking(pair).await
+}
+
+fn pair() -> Result<Pairing, String> {
     let stdout = run_cli(&["pair"])?;
     let json = stdout
         .lines()
@@ -213,30 +236,41 @@ pub fn remote_pair() -> Result<Pairing, String> {
 }
 
 #[tauri::command]
-pub fn remote_add_root(path: String) -> Result<RemoteStatus, String> {
-    run_cli(&["allow", &path])?;
-    Ok(remote_status())
+pub async fn remote_add_root(path: String) -> Result<RemoteStatus, String> {
+    blocking(move || {
+        let _writing = CONFIG_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        run_cli(&["allow", &path])?;
+        Ok(status())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn remote_remove_root(path: String) -> Result<RemoteStatus, String> {
-    let mut config = load();
-    config.roots.retain(|root| root != &path);
-    save(&config)?;
-    Ok(remote_status())
+pub async fn remote_remove_root(path: String) -> Result<RemoteStatus, String> {
+    blocking(move || {
+        let _writing = CONFIG_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut config = load();
+        config.roots.retain(|root| root != &path);
+        save(&config)?;
+        Ok(status())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn remote_stop() -> Result<RemoteStatus, String> {
-    let child = CHILD.lock().unwrap().take();
-    match child {
-        Some(mut child) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Ok(remote_status())
+pub async fn remote_stop() -> Result<RemoteStatus, String> {
+    blocking(|| {
+        let child = CHILD.lock().unwrap().take();
+        match child {
+            Some(mut child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Ok(status())
+            }
+            None => Err(coded!(RemoteExternalServer)),
         }
-        None => Err(coded!(RemoteExternalServer)),
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
