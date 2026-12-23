@@ -44,9 +44,10 @@ pub(super) async fn gitea_conversation(
         let response = github_request(client, cred, reqwest::Method::GET, &issue_url, None).await?;
         github_read_json(response, host).await
     };
+    let uncached = ListPages::default();
     let (issue, reviews) = tokio::try_join!(
         issue,
-        gh_list(client, cred, host, &reviews_url, None, MAX_CONVERSATION_PAGES, |review| review),
+        gh_list(client, cred, host, (&reviews_url, None), MAX_CONVERSATION_PAGES, &uncached, Some),
     )?;
 
     let slots = Arc::new(Semaphore::new(REVIEW_READS));

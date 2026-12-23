@@ -2,7 +2,7 @@
 use super::*;
 use std::future::Future;
 
-fn full_sha(value: &str) -> Result<String, String> {
+pub(super) fn full_sha(value: &str) -> Result<String, String> {
     if !matches!(value.len(), 40 | 64) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("Expected a full 40- or 64-character commit SHA".into());
     }
