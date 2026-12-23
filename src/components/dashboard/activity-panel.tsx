@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BrickBarChart } from "@/components/dashboard/brick-bar-chart";
@@ -15,7 +15,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buildDailySeries, groupActivity, sumActivity } from "@/lib/dashboard-aggregations";
 
-export function ActivityPanel({
+export const ActivityPanel = memo(function ActivityPanel({
   path,
   range,
   onRangeChange,
@@ -120,4 +120,4 @@ export function ActivityPanel({
       </CardContent>
     </Card>
   );
-}
+});

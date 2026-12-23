@@ -21,11 +21,12 @@ type RepoToolsState = {
 };
 
 // Loads the repo's .l8git/tools.json manifest; shared by the sidebar panel and command palette.
-export const useRepoToolsStore = create<RepoToolsState>((set) => ({
+export const useRepoToolsStore = create<RepoToolsState>((set, get) => ({
   toolsByPath: {},
   loadTools: async (path) => {
     try {
       const tools = await invoke<RepoTool[]>("list_repo_tools", { path });
+      if (JSON.stringify(get().toolsByPath[path]) === JSON.stringify(tools)) return;
       set((s) => ({ toolsByPath: { ...s.toolsByPath, [path]: tools } }));
     } catch {
       // A malformed manifest shouldn't break the UI — treat as no tools.

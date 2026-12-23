@@ -5,7 +5,7 @@ import {
   ListChecks,
   Activity as ActivityIcon,
 } from "lucide-react";
-import { useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ActivityPanel } from "@/components/dashboard/activity-panel";
@@ -18,7 +18,7 @@ import type { RangeKey } from "@/components/dashboard/ranges";
 import { RecentActivityFeed } from "@/components/dashboard/recent-activity-feed";
 import { RepoHealthList } from "@/components/dashboard/repo-health-list";
 import { StatusStrip } from "@/components/dashboard/status-strip";
-import { useDashboardPrs } from "@/components/dashboard/use-dashboard-prs";
+import { useDashboardPrs, type DashboardPrs } from "@/components/dashboard/use-dashboard-prs";
 import { useDashboardRepoData } from "@/components/dashboard/use-dashboard-repo-data";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -102,23 +102,22 @@ function DashboardPage() {
   );
 }
 
+const RecentActivity = memo(function RecentActivity({ path, prs }: { path: string; prs: DashboardPrs }) {
+  const commits = useRepoStore((s) => s.repos[path]?.commits ?? EMPTY_COMMITS);
+  const stashes = useRepoStore((s) => s.stashes[path]);
+  const items = useMemo(
+    () => selectRecentActivity({ commits, prs: prs.data ?? undefined, stashes, limit: 10 }),
+    [commits, prs.data, stashes],
+  );
+  return <RecentActivityFeed items={items} loading={prs.loading && !prs.data} />;
+});
+
 function ActiveRepoDashboard({ path, repoName }: { path: string | null; repoName: string }) {
   const { t } = useTranslation();
   const [range, setRange] = useState<RangeKey>("1m");
 
   const healthReads = useDashboardRepoData(path);
   const prState = useDashboardPrs(path);
-
-  const repo = useRepoStore((s) => (path ? s.repos[path] : undefined));
-  const stashes = useRepoStore((s) => (path ? s.stashes[path] : undefined));
-
-  const commits = repo?.commits ?? EMPTY_COMMITS;
-  const prs = prState.data;
-
-  const recent = useMemo(
-    () => selectRecentActivity({ commits, prs: prs ?? undefined, stashes, limit: 10 }),
-    [commits, prs, stashes],
-  );
 
   const health = useMemo(
     () => selectRepoHealth({ ...healthReads.data, sources: healthReads.sources }),
@@ -184,7 +183,7 @@ function ActiveRepoDashboard({ path, repoName }: { path: string | null; repoName
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <RecentActivityFeed items={recent} loading={prState.loading && !prState.data} />
+              <RecentActivity path={path} prs={prState} />
             </CardContent>
           </Card>
           <Card className="lg:col-span-1">

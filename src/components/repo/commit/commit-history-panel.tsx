@@ -88,7 +88,7 @@ export function CommitHistoryPanel({
   const sidebarTab = useUiStore(s => s.sidebarTab);
   const activePath = useRepoStore(s => s.activePath);
 
-  const bisect = useRepoStore(s => s.bisect[path]);
+  const bisectActive = useRepoStore(s => !!s.bisect[path]?.active);
   const bisectStart = useRepoStore(s => s.bisectStart);
   const reloadBisect = useRepoStore(s => s.reloadBisect);
   const bisectPending = useUiStore(s => s.bisectPending[path]);
@@ -102,11 +102,11 @@ export function CommitHistoryPanel({
   // Auto-start bisect when both pending bad + good are set
   useEffect(() => {
     if (!bisectPending?.bad || !bisectPending?.good) return;
-    if (bisect?.active) return;
+    if (bisectActive) return;
     const { bad, good } = bisectPending;
     clearBisectPending(path);
     void bisectStart(path, bad, good);
-  }, [bisectPending?.bad, bisectPending?.good, bisect?.active, path, bisectStart, clearBisectPending]);
+  }, [bisectPending?.bad, bisectPending?.good, bisectActive, path, bisectStart, clearBisectPending]);
   const requestCommitHistoryFocus = useUiStore(
     s => s.requestCommitHistoryFocus,
   );

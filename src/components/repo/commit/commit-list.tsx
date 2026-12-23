@@ -1,6 +1,7 @@
 import { historySectionTitleResolver } from "@/lib/commit-history-sections";
 import { useVirtualPoolSlots } from "@/lib/virtual-pool";
 import { useSteadyRange } from "@/lib/recycled-rows";
+import { rememberedViewport } from "@/lib/remembered-viewport";
 import { readRepoScroll } from "@/lib/repo-view-state";
 import { useRememberedRepoScroll } from "@/lib/use-remembered-repo-scroll";
 import {
@@ -44,6 +45,7 @@ import { toast } from "sonner";
 
 const EMPTY_HASHES: ReadonlySet<string> = new Set();
 const EMPTY_BRANCHES: Branch[] = [];
+const historyViewport = rememberedViewport();
 
 type FlatItem =
   | { kind: "header"; key: string; label: string }
@@ -347,6 +349,7 @@ export function CommitList({
   );
   const rangeExtractor = useSteadyRange();
   const virtualizer = useVirtualizer({
+    ...historyViewport,
     count: flatItems.length,
     rangeExtractor,
     initialOffset: () => readRepoScroll(path, "historyScroll", scrollContext),

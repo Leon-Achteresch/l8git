@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { PullRequest } from "@/lib/repo-store";
 
@@ -41,5 +41,5 @@ export function useDashboardPrs(path: string | null): DashboardPrs {
     };
   }, [path]);
 
-  return { data, loading, unavailable };
+  return useMemo(() => ({ data, loading, unavailable }), [data, loading, unavailable]);
 }

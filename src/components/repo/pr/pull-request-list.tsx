@@ -3,6 +3,7 @@ import { PanelEmptyHint } from "@/components/onboarding/panel-empty-hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useRecycledRows, useSteadyRange } from "@/lib/recycled-rows";
+import { rememberedViewport } from "@/lib/remembered-viewport";
 import type { Branch, PullRequest } from "@/lib/repo-store";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { useVirtualPoolSlots } from "@/lib/virtual-pool";
@@ -23,6 +24,7 @@ import {
 type Filter = "open" | "merged" | "closed" | "all";
 
 const FILTER_STORAGE_KEY = "l8git.pr-filter2.v1";
+const listViewport = rememberedViewport();
 
 function displayState(pr: PullRequest): "open" | "draft" | "merged" | "closed" {
   if (pr.state === "merged") return "merged";
@@ -359,6 +361,7 @@ function PrVirtualRows({
   const scale = workspaceScale(useWorkspacePrefs((state) => state.uiScale));
   const rangeExtractor = useSteadyRange();
   const virtualizer = useVirtualizer({
+    ...listViewport,
     count: flatItems.length,
     rangeExtractor,
     getScrollElement: () => scroller,

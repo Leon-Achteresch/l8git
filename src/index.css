@@ -39,6 +39,7 @@
 @source not "../src/components/ui/sidebar.tsx";
 @source not "../src/components/ui/spinner.tsx";
 @source not "../src/components/ui/status-indicator.tsx";
+@source not inline("{space-y-{px,0,0.5,1,1.5,2,3,3.5,4,5,6,8},-space-x-{1.5,2},divide-{x,y},divide-border/{30,40,50,60}}");
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
@@ -150,6 +151,7 @@
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-keycap: 'Geist Variable', ui-sans-serif, system-ui, sans-serif, 'Lucida Grande';
     --font-mono:
         'Geist Mono Variable', ui-monospace, 'SF Mono', 'Menlo', 'Monaco',
         'Cascadia Mono', monospace;
@@ -361,6 +363,71 @@
     --sidebar-ring: rgb(143 137 249 / 0.55);
 }
 
+@layer utilities {
+  :where(.space-y-px) > :where(:not(:last-child)) {
+    margin-block: 0 1px;
+  }
+  :where(.space-y-0) > :where(:not(:last-child)) {
+    margin-block: 0;
+  }
+  :where(.space-y-0\.5) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 0.5);
+  }
+  :where(.space-y-1) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 1);
+  }
+  :where(.space-y-1\.5) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 1.5);
+  }
+  :where(.space-y-2) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 2);
+  }
+  :where(.space-y-3) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 3);
+  }
+  :where(.space-y-3\.5) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 3.5);
+  }
+  :where(.space-y-4) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 4);
+  }
+  :where(.space-y-5) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 5);
+  }
+  :where(.space-y-6) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 6);
+  }
+  :where(.space-y-8) > :where(:not(:last-child)) {
+    margin-block: 0 calc(var(--spacing) * 8);
+  }
+  :where(.-space-x-1\.5) > :where(:not(:last-child)) {
+    margin-inline: 0 calc(var(--spacing) * -1.5);
+  }
+  :where(.-space-x-2) > :where(:not(:last-child)) {
+    margin-inline: 0 calc(var(--spacing) * -2);
+  }
+  :where(.divide-x) > :where(:not(:last-child)) {
+    border-inline-style: var(--tw-border-style);
+    border-inline-width: 0 1px;
+  }
+  :where(.divide-y) > :where(:not(:last-child)) {
+    border-block-style: var(--tw-border-style);
+    border-block-width: 0 1px;
+  }
+  :where(.divide-border\/30) > :where(:not(:last-child)) {
+    @apply border-border/30;
+  }
+  :where(.divide-border\/40) > :where(:not(:last-child)) {
+    @apply border-border/40;
+  }
+  :where(.divide-border\/50) > :where(:not(:last-child)) {
+    @apply border-border/50;
+  }
+  :where(.divide-border\/60) > :where(:not(:last-child)) {
+    @apply border-border/60;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -383,15 +450,13 @@
   :where([aria-busy="true"]) {
     cursor: progress;
   }
-  :where(
-    a[href], button, summary, select,
-    input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]),
-    [role="button"], [role="link"], [role="tab"], [role="option"], [role="treeitem"],
-    [role="checkbox"], [role="radio"], [role="switch"],
-    [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"],
-    label:has(input:is([type="checkbox"], [type="radio"], [type="file"]), [role="checkbox"], [role="radio"], [role="switch"]),
-    :is([type="checkbox"], [type="radio"], [role="checkbox"], [role="radio"], [role="switch"]) + label
-  ) {
+  :where(a[href]), :where(button), :where(summary), :where(select),
+  :where(input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"])),
+  :where([role="button"]), :where([role="link"]), :where([role="tab"]), :where([role="option"]), :where([role="treeitem"]),
+  :where([role="checkbox"]), :where([role="radio"]), :where([role="switch"]),
+  :where([role="menuitem"]), :where([role="menuitemcheckbox"]), :where([role="menuitemradio"]),
+  :where(label:has(input:is([type="checkbox"], [type="radio"], [type="file"]), [role="checkbox"], [role="radio"], [role="switch"])),
+  :where(:is([type="checkbox"], [type="radio"], [role="checkbox"], [role="radio"], [role="switch"]) + label) {
     cursor: pointer;
   }
   :where(button, input, select, textarea):disabled,
@@ -557,6 +622,16 @@
 .monaco-diff-viewer-root .monaco-scrollable-element > .scrollbar.horizontal > .slider {
   top: 0 !important;
   height: 3px !important;
+}
+
+[data-radix-scroll-area-viewport] {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-radix-scroll-area-viewport]::-webkit-scrollbar {
+  display: none;
 }
 
 .terminal-viewport .xterm {

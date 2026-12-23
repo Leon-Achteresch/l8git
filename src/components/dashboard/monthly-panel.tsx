@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DashedBarChart } from "@/components/dashboard/dashed-bar-chart";
@@ -16,7 +16,7 @@ function daysCoveringMonths(months: number): number {
   return Math.ceil((Date.now() - start) / DAY_MS) + 1;
 }
 
-export function MonthlyPanel({ path, className }: { path: string | null; className?: string }) {
+export const MonthlyPanel = memo(function MonthlyPanel({ path, className }: { path: string | null; className?: string }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
   const sinceDays = useMemo(() => daysCoveringMonths(MONTHS_SHOWN), []);
@@ -72,4 +72,4 @@ export function MonthlyPanel({ path, className }: { path: string | null; classNa
       </CardContent>
     </Card>
   );
-}
+});

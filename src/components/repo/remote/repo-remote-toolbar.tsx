@@ -24,7 +24,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { PopIn } from '@/components/motion/pop-in';
-import { useRepoToolsStore, type ToolAction } from '@/lib/repo-tools-store';
+import { useRepoToolsStore, type RepoTool, type ToolAction } from '@/lib/repo-tools-store';
 import { useTerminalStore } from '@/lib/terminal-store';
 import { Input } from '@/components/ui/input';
 import { toastError, toastGitError } from '@/lib/error-toast';
@@ -82,6 +82,7 @@ type GitRemoteRow = { name: string; url: string };
 const SPINNER_DELAY_MS = 200;
 const EMPTY_BRANCH_FILTER: ReadonlySet<string> = new Set();
 const EMPTY_BRANCHES: readonly Branch[] = [];
+const EMPTY_TOOLS: readonly RepoTool[] = [];
 
 export function RepoRemoteToolbar({ path }: { path: string }) {
   const { t } = useTranslation();
@@ -103,7 +104,9 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const branchFilter =
     useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_FILTER;
   const setBranchFilter = useUiStore(s => s.setBranchFilter);
-  const bisect = useRepoStore(s => s.bisect[path]);
+  const bisectActive = useRepoStore(s => !!s.bisect[path]?.active);
+  const bisectDone = useRepoStore(s => !!s.bisect[path]?.done);
+  const bisectSteps = useRepoStore(s => s.bisect[path]?.steps_remaining ?? null);
   const bisectVisible = useUiStore(s => s.bisectVisible);
   const setBisectVisible = useUiStore(s => s.setBisectVisible);
   const openBlameEditor = useUiStore(s => s.openBlameEditor);
@@ -115,7 +118,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const terminalVisible = useTerminalStore(s => !!s.visibleByPath[path]);
   const toggleTerminal = useTerminalStore(s => s.toggleVisible);
   const openTerminalTab = useTerminalStore(s => s.openTab);
-  const tools = useRepoToolsStore(s => s.toolsByPath[path]);
+  const tools = useRepoToolsStore(s => (s.toolsByPath[path]?.length ? s.toolsByPath[path] : EMPTY_TOOLS));
   const loadTools = useRepoToolsStore(s => s.loadTools);
   const [pendingTool, setPendingTool] = useState<{
     label: string;
@@ -154,7 +157,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
 
   useEffect(() => {
     let alive = true;
-    setRemotes([]);
+    setRemotes(current => (current.length ? [] : current));
     setPushRemote(null);
     void (async () => {
       try {
@@ -498,11 +501,10 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   ]);
 
   const bisectToolbarTitle = useMemo(() => {
-    if (!bisect?.active) return t("toolbar.bisectToggleTitle");
-    const stepsPart =
-      bisect.steps_remaining != null ? t("toolbar.bisectSteps", { count: bisect.steps_remaining }) : "";
+    if (!bisectActive) return t("toolbar.bisectToggleTitle");
+    const stepsPart = bisectSteps != null ? t("toolbar.bisectSteps", { count: bisectSteps }) : "";
     return t("toolbar.bisectRunningTitle", { steps: stepsPart });
-  }, [bisect?.active, bisect?.steps_remaining, t]);
+  }, [bisectActive, bisectSteps, t]);
 
   const terminalMenu = useMemo(
     () => (
@@ -539,7 +541,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   }, [path, loadTools]);
 
   const toolGroups = useMemo(
-    () => (tools ?? []).filter((tool) => tool.available && tool.actions.length > 0),
+    () => tools.filter((tool) => tool.available && tool.actions.length > 0),
     [tools],
   );
 
@@ -674,7 +676,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
             <ToolbarButton
               title={bisectToolbarTitle}
               isActive={bisectVisible}
-              badge={bisect?.active && !bisect?.done ? (bisect.steps_remaining ?? undefined) : undefined}
+              badge={bisectActive && !bisectDone ? (bisectSteps ?? undefined) : undefined}
               onClick={() => setBisectVisible(!bisectVisible)}
               icon={<ScanSearch className='h-3.5 w-3.5' />}
             />

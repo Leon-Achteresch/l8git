@@ -2176,6 +2176,7 @@ export const useRepoStore = create<RepoState>()(
         try {
           const status = await invoke<BisectStatus>('git_bisect_status', { path });
           if (!get().paths.includes(path)) return;
+          if (JSON.stringify(get().bisect[path]) === JSON.stringify(status)) return;
           set(s => ({ bisect: { ...s.bisect, [path]: status } }));
         } catch (e) {
           if (!get().paths.includes(path)) return;

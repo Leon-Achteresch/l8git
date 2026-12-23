@@ -1529,25 +1529,25 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
           <div className="flex flex-wrap items-center gap-3 border-t border-border/40 px-3 py-1.5 text-[0.625rem] text-muted-foreground/60">
             {activeStep ? (
               <>
-                <span><kbd className="font-sans">↵</kbd> {activeStep.kind === "confirm" ? t("palette.footerChoose") : activeStep.kind === "input" ? t("palette.footerSubmit") : t("palette.footerSelect")}</span>
+                <span><kbd className="font-keycap">↵</kbd> {activeStep.kind === "confirm" ? t("palette.footerChoose") : activeStep.kind === "input" ? t("palette.footerSubmit") : t("palette.footerSelect")}</span>
                 <span><kbd className="font-sans">⌫</kbd> / <kbd className="font-sans">Esc</kbd> {t("palette.footerBack")}</span>
                 {activeFlow?.altLabel && activeStep.kind !== "confirm" && (
-                  <span><kbd className="font-sans">{MOD_KEY}↵</kbd> {activeFlow.altLabel}</span>
+                  <span><kbd className="font-keycap">{MOD_KEY}↵</kbd> {activeFlow.altLabel}</span>
                 )}
               </>
             ) : commandsOnly ? (
               <>
-                <span><kbd className="font-sans">↵</kbd> {t("palette.footerRun")}</span>
-                <span><kbd className="font-sans">{MOD_KEY}↵</kbd> {t("palette.altMoreOptions")}</span>
+                <span><kbd className="font-keycap">↵</kbd> {t("palette.footerRun")}</span>
+                <span><kbd className="font-keycap">{MOD_KEY}↵</kbd> {t("palette.altMoreOptions")}</span>
                 <span className="ml-auto">{t("palette.footerFuzzy")}</span>
               </>
             ) : (
               <>
             <span>
-              <kbd className="font-sans">↵</kbd> {t("appSearch.footerJumpHistory")}
+              <kbd className="font-keycap">↵</kbd> {t("appSearch.footerJumpHistory")}
             </span>
             <span>
-              <kbd className="font-sans">{MOD_KEY}↵</kbd> {t("appSearch.footerCheckout")}
+              <kbd className="font-keycap">{MOD_KEY}↵</kbd> {t("appSearch.footerCheckout")}
             </span>
             {!query && (
               <span>

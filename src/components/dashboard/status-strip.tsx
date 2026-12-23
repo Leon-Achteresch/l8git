@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useBranchActivity } from "@/components/dashboard/use-branch-activity";
@@ -13,7 +13,7 @@ import {
 import { useRepoStore } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 
-export function StatusStrip({
+export const StatusStrip = memo(function StatusStrip({
   path,
   prs: prState,
   className,
@@ -168,7 +168,7 @@ export function StatusStrip({
       </StatusTile>
     </div>
   );
-}
+});
 
 function StatusTile({
   label,
