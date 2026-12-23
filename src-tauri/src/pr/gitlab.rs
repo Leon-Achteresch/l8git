@@ -1,5 +1,6 @@
 //! Provider-specific HTTP reads and response mapping. Shared IPC models live in the parent.
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub fn gitlab_api_base(host: &str) -> String {
     format!("https://{}/api/v4", host.trim().trim_end_matches('/'))
@@ -92,27 +93,28 @@ pub(super) async fn gl_get_json(
     gl_read_json(res, &h.host).await
 }
 
-pub(super) async fn gl_get_paginated(
+pub(super) async fn gl_list<T>(
     client: &reqwest::Client,
     cred: &HttpsCredential,
-    h: &RemoteHandle,
-    suffix: &str,
-    per_page: usize,
-    max_pages: u32,
-) -> Result<Vec<Value>, String> {
-    let sep = if suffix.contains('?') { '&' } else { '?' };
-    let mut out: Vec<Value> = Vec::new();
-    for page in 1..=max_pages {
-        let paged = format!("{suffix}{sep}per_page={per_page}&page={page}");
-        let v = gl_get_json(client, cred, h, &paged).await?;
-        let arr = into_array(v);
-        let len = arr.len();
-        out.extend(arr);
-        if len < per_page {
-            break;
+    host: &str,
+    list_url: &str,
+    max_pages: u64,
+    map: impl Fn(&Value) -> T,
+) -> Result<Vec<T>, String> {
+    let (map, last) = (&map, &AtomicU64::new(max_pages));
+    let pages = fetch_pages(max_pages, |page| async move {
+        if page > last.load(Relaxed) {
+            return Ok((Vec::new(), false));
         }
-    }
-    Ok(out)
+        let url = format!("{list_url}?per_page={LIST_PAGE_SIZE}&page={page}");
+        let res = gl_request(client, cred, reqwest::Method::GET, &url, None).await?;
+        last.fetch_min(header_value(&res, "x-total-pages").unwrap_or(max_pages), Relaxed);
+        let items = into_array(gl_read_json(res, host).await?);
+        let more = items.len() >= LIST_PAGE_SIZE && page < last.load(Relaxed);
+        Ok((items.iter().map(map).collect::<Vec<_>>(), more))
+    })
+    .await?;
+    Ok(pages.into_iter().flatten().collect())
 }
 
 pub(super) fn gl_user_name(v: &Value) -> String {
@@ -548,20 +550,12 @@ pub(super) async fn gl_commits(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<Vec<PrCommit>, String> {
-    let values = gl_get_paginated(
-        client,
-        cred,
-        h,
-        &format!("merge_requests/{number}/commits"),
-        100,
-        20,
-    )
-    .await?;
-    Ok(values.iter().map(gl_map_commit).collect())
+    let url = gitlab_project_url(h, &format!("merge_requests/{number}/commits"));
+    gl_list(client, cred, &h.host, &url, 20, gl_map_commit).await
 }
 
-const DIFFS_PER_PAGE: usize = 100;
-const MAX_DIFF_PAGES: usize = 20;
+const LIST_PAGE_SIZE: usize = 100;
+const MAX_DIFF_PAGES: u64 = 20;
 
 fn gl_cached_file(v: &Value) -> GhFile {
     let file = gl_map_file(v);
@@ -582,15 +576,16 @@ async fn gl_diff_page(
     host: &str,
     mr_url: &str,
     url: String,
-) -> Result<FilePage, String> {
+) -> Result<(FilePage, u64), String> {
     let cached = file_cache().page(&url).filter(|page| page.etag.is_some());
     let mut request = gl_builder(client, cred, reqwest::Method::GET, &url);
     if let Some(etag) = cached.as_ref().and_then(|page| page.etag.as_deref()) {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
     }
     let response = request.send().await.map_err(|e| format!("GitLab: {e}"))?;
+    let last = header_value(&response, "x-total-pages").unwrap_or(MAX_DIFF_PAGES);
     if let Some(page) = cached.filter(|_| response.status() == StatusCode::NOT_MODIFIED) {
-        return Ok(page);
+        return Ok((page, last));
     }
     let etag = response
         .headers()
@@ -600,29 +595,16 @@ async fn gl_diff_page(
     let body = gl_read_json(response, host).await?;
     let diffs = body.as_array().or_else(|| body["changes"].as_array());
     let files: Vec<_> = diffs.into_iter().flatten().map(gl_cached_file).collect();
-    let more = files.len() >= DIFFS_PER_PAGE;
+    let more = files.len() >= LIST_PAGE_SIZE;
     let page = FilePage { url, etag, pins: None, more, files: Arc::new(files) };
     if !page.files.is_empty() {
         file_cache().store(mr_url, page.clone());
     }
-    Ok(page)
+    Ok((page, last))
 }
 
-async fn gl_diff_pages(
-    client: &reqwest::Client,
-    cred: &HttpsCredential,
-    host: &str,
-    mr_url: &str,
-    mut visit: impl FnMut(&FilePage) -> bool,
-) -> Result<(), String> {
-    for number in 1..=MAX_DIFF_PAGES {
-        let url = format!("{mr_url}/diffs?per_page={DIFFS_PER_PAGE}&page={number}");
-        let page = gl_diff_page(client, cred, host, mr_url, url).await?;
-        if visit(&page) || !page.more {
-            break;
-        }
-    }
-    Ok(())
+fn diffs_url(mr_url: &str, page: u64) -> String {
+    format!("{mr_url}/diffs?per_page={LIST_PAGE_SIZE}&page={page}")
 }
 
 fn is_rate_limit(error: &str) -> bool {
@@ -644,17 +626,22 @@ async fn gl_files_at(
     host: &str,
     mr_url: &str,
 ) -> Result<Vec<PrFile>, String> {
-    let mut files = Vec::new();
-    let paged = gl_diff_pages(client, cred, host, mr_url, |page| {
-        files.extend(page.files.iter().map(GhFile::listed));
-        false
+    let last = &AtomicU64::new(MAX_DIFF_PAGES);
+    let paged = fetch_pages(MAX_DIFF_PAGES, |number| async move {
+        if number > last.load(Relaxed) {
+            return Ok((Vec::new(), false));
+        }
+        let (page, total) = gl_diff_page(client, cred, host, mr_url, diffs_url(mr_url, number)).await?;
+        last.fetch_min(total, Relaxed);
+        let more = page.more && number < last.load(Relaxed);
+        Ok((page.files.iter().map(GhFile::listed).collect::<Vec<_>>(), more))
     })
     .await;
     match paged {
-        Ok(()) => Ok(files),
+        Ok(pages) => Ok(pages.into_iter().flatten().collect()),
         Err(error) if is_rate_limit(&error) => Err(error),
         Err(_) => {
-            let page = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
+            let (page, _) = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
             Ok(page.files.iter().map(GhFile::listed).collect())
         }
     }
@@ -681,7 +668,7 @@ async fn gl_file_patch_at(
     let known = file_cache().page_with(mr_url, target_path);
     if let Some(known) = known {
         match gl_diff_page(client, cred, host, mr_url, known.url).await {
-            Ok(page) => {
+            Ok((page, _)) => {
                 if let Some(patch) = page.patch(target_path) {
                     return Ok(Some(patch));
                 }
@@ -690,19 +677,23 @@ async fn gl_file_patch_at(
             Err(_) => {}
         }
     }
-    let mut patch = None;
-    let paged = gl_diff_pages(client, cred, host, mr_url, |page| {
-        patch = page.patch(target_path);
-        patch.is_some()
-    })
+    let paged: Result<Option<String>, String> = async {
+        for number in 1..=MAX_DIFF_PAGES {
+            let (page, _) = gl_diff_page(client, cred, host, mr_url, diffs_url(mr_url, number)).await?;
+            let patch = page.patch(target_path);
+            if patch.is_some() || !page.more {
+                return Ok(patch);
+            }
+        }
+        Ok(None)
+    }
     .await;
     match paged {
-        Ok(()) => Ok(patch),
-        Err(error) if is_rate_limit(&error) => Err(error),
-        Err(_) => {
-            let page = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
+        Err(error) if !is_rate_limit(&error) => {
+            let (page, _) = gl_diff_page(client, cred, host, mr_url, format!("{mr_url}/changes")).await?;
             Ok(page.patch(target_path))
         }
+        known => known,
     }
 }
 
@@ -712,14 +703,13 @@ pub(super) async fn gl_conversation(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<PrConversation, String> {
-    let discussions_suffix = format!("merge_requests/{number}/discussions");
+    let discussions_url = gitlab_project_url(h, &format!("merge_requests/{number}/discussions"));
     let approvals_suffix = format!("merge_requests/{number}/approvals");
     let (discussions, approvals) = tokio::join!(
-        gl_get_paginated(client, cred, h, &discussions_suffix, 100, 10),
+        gl_list(client, cred, &h.host, &discussions_url, 10, gl_map_discussion),
         gl_get_json(client, cred, h, &approvals_suffix),
     );
-    let discussions = discussions?;
-    let mut comments: Vec<PrComment> = discussions.iter().flat_map(gl_map_discussion).collect();
+    let mut comments: Vec<PrComment> = discussions?.into_iter().flatten().collect();
     comments.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     let reviews = match approvals {
         Ok(v) => gl_approvals_to_reviews(&v),
@@ -734,28 +724,14 @@ pub(super) async fn gl_checks(
     h: &RemoteHandle,
     number: u64,
 ) -> Result<Vec<PrCheck>, String> {
-    let pipelines = gl_get_paginated(
-        client,
-        cred,
-        h,
-        &format!("merge_requests/{number}/pipelines"),
-        50,
-        2,
-    )
-    .await?;
-    let mut out: Vec<PrCheck> = pipelines.iter().map(gl_pipeline_to_pr_check).collect();
-    if let Some(latest) = pipelines.first().and_then(|p| p["id"].as_u64()) {
-        if let Ok(jobs) = gl_get_paginated(
-            client,
-            cred,
-            h,
-            &format!("pipelines/{latest}/jobs"),
-            100,
-            2,
-        )
-        .await
-        {
-            out.extend(jobs.iter().map(gl_job_to_pr_check));
+    let url = gitlab_project_url(h, &format!("merge_requests/{number}/pipelines"));
+    let pipelines = gl_list(client, cred, &h.host, &url, 1, |v| (v["id"].as_u64(), gl_pipeline_to_pr_check(v))).await?;
+    let latest = pipelines.first().and_then(|(id, _)| *id);
+    let mut out: Vec<PrCheck> = pipelines.into_iter().map(|(_, check)| check).collect();
+    if let Some(latest) = latest {
+        let url = gitlab_project_url(h, &format!("pipelines/{latest}/jobs"));
+        if let Ok(jobs) = gl_list(client, cred, &h.host, &url, 2, gl_job_to_pr_check).await {
+            out.extend(jobs);
         }
     }
     Ok(out)
@@ -768,16 +744,8 @@ pub(super) async fn gl_checks_for_commit(
     sha: &str,
 ) -> Result<Vec<PrCheck>, String> {
     let enc = encode_uri_component(sha);
-    let values = gl_get_paginated(
-        client,
-        cred,
-        h,
-        &format!("repository/commits/{enc}/statuses"),
-        100,
-        2,
-    )
-    .await?;
-    Ok(values.iter().map(gl_commit_status_to_pr_check).collect())
+    let url = gitlab_project_url(h, &format!("repository/commits/{enc}/statuses"));
+    gl_list(client, cred, &h.host, &url, 2, gl_commit_status_to_pr_check).await
 }
 
 #[cfg(test)]
@@ -803,12 +771,12 @@ mod tests {
             let revision = revision.load(std::sync::atomic::Ordering::SeqCst);
             let etag = format!("w/\"{revision}\"");
             if with_etag && headers.to_ascii_lowercase().contains(&format!("if-none-match: {etag}")) {
-                return reply(304, "", "");
+                return reply(304, "X-Total-Pages: 3\r\n", "");
             }
             let page: usize = line.split("&page=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
             let body = json!(diffs((page - 1) * 100..(page * 100).min(250), revision)).to_string();
             let header = if with_etag { format!("ETag: {etag}\r\n") } else { String::new() };
-            reply(200, &header, &body)
+            reply(200, &format!("X-Total-Pages: 3\r\n{header}"), &body)
         })
     }
 
@@ -817,6 +785,24 @@ mod tests {
             reqwest::Client::builder().no_proxy().build().unwrap(),
             HttpsCredential { username: None, password: "fixture".into() },
         )
+    }
+
+    #[tokio::test]
+    async fn lists_stop_at_the_reported_last_page() {
+        for (total, rows, requests) in [(Some(3), 300, 3), (Some(3), 250, 3), (Some(1), 100, 1), (None, 300, 4), (None, 40, 1)] {
+            let server = Fixture::start(move |line, _| {
+                let page: u64 = line.split("&page=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+                let header = total.map_or(String::new(), |total: u64| format!("X-Total-Pages: {total}\r\n"));
+                reply(200, &header, &json!(((page - 1) * 100..(page * 100).min(rows)).collect::<Vec<_>>()).to_string())
+            });
+            let (client, cred) = setup();
+            let url = format!("{}/rows", server.url);
+            let found = gl_list(&client, &cred, "fixture", &url, 10, |row| row.as_u64().unwrap()).await.unwrap();
+            assert_eq!(found, (0..rows).collect::<Vec<_>>());
+            assert_eq!(server.requests().len(), requests);
+            let capped = gl_list(&client, &cred, "fixture", &url, 2, |row| row.as_u64().unwrap()).await.unwrap();
+            assert_eq!(capped.len() as u64, rows.min(200));
+        }
     }
 
     #[tokio::test]
