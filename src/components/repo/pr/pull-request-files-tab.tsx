@@ -39,12 +39,14 @@ import { parseUnifiedDiff } from "@/lib/unified-diff";
 import { SuggestionBatchDialog } from "../github/suggestion-batch-dialog";
 import { PrPermalinkButton } from "../github/pr-permalink-button";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -200,14 +202,6 @@ function PullRequestFiles({
 
   const listRef = useRef<HTMLDivElement>(null);
   const visibleFiles = useMemo(() => filterChangedFiles(files ?? [], fileQuery), [files, fileQuery]);
-  const getItemKey = useCallback((i: number) => visibleFiles[i]?.path ?? i, [visibleFiles]);
-  const virtualizer = useVirtualizer({
-    count: visibleFiles.length,
-    getScrollElement: () => listRef.current,
-    estimateSize: () => 36,
-    overscan: 12,
-    getItemKey,
-  });
 
   useEffect(() => {
     let cancelled = false;
@@ -562,67 +556,14 @@ function PullRequestFiles({
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
           {visibleFiles.length === 0 && <p className="px-3 py-4 text-xs text-muted-foreground">{t("commitPanel.noMatchesTitle")}</p>}
-          <ul
-            style={{
-              height: virtualizer.getTotalSize(),
-              position: "relative",
-            }}
-          >
-            {virtualizer.getVirtualItems().map((vi) => {
-              const f = visibleFiles[vi.index];
-              if (!f) return null;
-              const status = STATUS_COLORS[f.status] ?? "text-muted-foreground";
-              const active = f.path === current.path;
-              return (
-                <li
-                  key={vi.key}
-                  data-index={vi.index}
-                  ref={virtualizer.measureElement}
-                  className="flex items-center gap-1 border-b border-border/40 pr-2"
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    transform: `translateY(${vi.start}px)`,
-                  }}
-                >
-                  <ListRow
-                    size="sm"
-                    active={active}
-                    aria-current={active ? "true" : undefined}
-                    onClick={() => selectFile(f.path)}
-                    className="w-auto min-w-0 flex-1 cursor-pointer rounded-none px-3 py-2 transition-colors"
-                    title={f.previous_path ? `${f.previous_path} → ${f.path}` : f.path}
-                  >
-                    <span
-                      className={`shrink-0 font-mono text-[0.6875rem] uppercase ${status}`}
-                      title={f.status}
-                    >
-                      {f.status[0]?.toUpperCase() ?? "?"}
-                    </span>
-                    <span className="min-w-0 flex-1 font-mono text-[0.75rem]">
-                      <span className="block truncate">{f.path}</span>
-                      {f.previous_path && <span className="block truncate text-[0.625rem] font-normal text-muted-foreground">{t("pr.previousPath", { path: f.previous_path })}</span>}
-                    </span>
-                    <span className="shrink-0 font-mono text-[0.625rem] tabular-nums font-semibold">
-                      <span className="text-emerald-400">+{f.additions}</span>{" "}
-                      <span className="text-rose-400">-{f.deletions}</span>
-                    </span>
-                  </ListRow>
-                  {headSha && memory.ready && (
-                    <ReviewedToggle
-                      state={memory.statusOf(f.path)}
-                      hadPrior={memory.hadPriorReview}
-                      // Marking requires the full patch to have been rendered (not a truncated/omitted one).
-                      patch={f.patch ?? patchCache.current.get(f.path)}
-                      onToggle={() => memory.toggle(f.path)}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          <PrFileRows
+            files={visibleFiles}
+            activePath={current.path}
+            scrollRef={listRef}
+            memory={headSha ? memory : null}
+            patchCache={patchCache}
+            onSelect={selectFile}
+          />
         </div>
       </ResizablePanel>
       <ResizableHandle withHandle className="bg-border/60 hover:bg-primary/30 transition-colors" />
@@ -700,7 +641,118 @@ function PullRequestFiles({
   );
 }
 
-function ReviewedToggle({ state, hadPrior, patch, onToggle }: { state: "reviewed" | "changed" | "unseen" | "unavailable" | null; hadPrior: boolean; patch: string | null | undefined; onToggle: () => void }) {
+type ReviewMemory = ReturnType<typeof usePrReviewMemory>;
+type ReviewState = ReturnType<ReviewMemory["statusOf"]>;
+
+function PrFileRows({ files, activePath, scrollRef, memory, patchCache, onSelect }: {
+  files: PrFile[];
+  activePath: string;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  memory: ReviewMemory | null;
+  patchCache: RefObject<Map<string, string | null>>;
+  onSelect: (path: string) => void;
+}) {
+  const getItemKey = useCallback((i: number) => files[i]?.path ?? i, [files]);
+  const virtualizer = useVirtualizer({
+    count: files.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 36,
+    overscan: 12,
+    getItemKey,
+  });
+  return (
+    <ul
+      style={{
+        height: virtualizer.getTotalSize(),
+        position: "relative",
+      }}
+    >
+      {virtualizer.getVirtualItems().map((vi) => {
+        const f = files[vi.index];
+        if (!f) return null;
+        return (
+          <PrFileRow
+            key={vi.key}
+            file={f}
+            index={vi.index}
+            start={vi.start}
+            active={f.path === activePath}
+            measure={virtualizer.measureElement}
+            onSelect={onSelect}
+            review={memory?.ready ? memory.statusOf(f.path) : null}
+            hadPrior={!!memory?.hadPriorReview}
+            // Marking requires the full patch to have been rendered (not a truncated/omitted one).
+            patch={f.patch ?? patchCache.current.get(f.path)}
+            onToggleReviewed={memory?.toggle}
+          />
+        );
+      })}
+    </ul>
+  );
+}
+
+const PrFileRow = memo(function PrFileRow({ file: f, index, start, active, measure, onSelect, review, hadPrior, patch, onToggleReviewed }: {
+  file: PrFile;
+  index: number;
+  start: number;
+  active: boolean;
+  measure: (node: Element | null) => void;
+  onSelect: (path: string) => void;
+  review: ReviewState;
+  hadPrior: boolean;
+  patch: string | null | undefined;
+  onToggleReviewed: ReviewMemory["toggle"] | undefined;
+}) {
+  const { t } = useTranslation();
+  return (
+    <li
+      data-index={index}
+      ref={measure}
+      className="flex items-center gap-1 border-b border-border/40 pr-2"
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        transform: `translateY(${start}px)`,
+      }}
+    >
+      <ListRow
+        size="sm"
+        active={active}
+        aria-current={active ? "true" : undefined}
+        onClick={() => onSelect(f.path)}
+        className="w-auto min-w-0 flex-1 cursor-pointer rounded-none px-3 py-2 transition-colors"
+        title={f.previous_path ? `${f.previous_path} → ${f.path}` : f.path}
+      >
+        <span
+          className={`shrink-0 font-mono text-[0.6875rem] uppercase ${STATUS_COLORS[f.status] ?? "text-muted-foreground"}`}
+          title={f.status}
+        >
+          {f.status[0]?.toUpperCase() ?? "?"}
+        </span>
+        <span className="min-w-0 flex-1 font-mono text-[0.75rem]">
+          <span className="block truncate">{f.path}</span>
+          {f.previous_path && <span className="block truncate text-[0.625rem] font-normal text-muted-foreground">{t("pr.previousPath", { path: f.previous_path })}</span>}
+        </span>
+        <span className="shrink-0 font-mono text-[0.625rem] tabular-nums font-semibold">
+          <span className="text-emerald-400">+{f.additions}</span>{" "}
+          <span className="text-rose-400">-{f.deletions}</span>
+        </span>
+      </ListRow>
+      {review !== null && onToggleReviewed && (
+        <ReviewedToggle
+          state={review}
+          hadPrior={hadPrior}
+          patch={patch}
+          onToggle={() => onToggleReviewed(f.path)}
+        />
+      )}
+    </li>
+  );
+});
+
+function ReviewedToggle({ state, hadPrior, patch, onToggle }: { state: ReviewState; hadPrior: boolean; patch: string | null | undefined; onToggle: () => void }) {
   const { t } = useTranslation();
   const on = state === "reviewed";
   const blocked = state === "unavailable" || (!on && !patch);
