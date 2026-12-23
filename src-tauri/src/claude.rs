@@ -1,6 +1,8 @@
 use crate::coded;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
+#[cfg(feature = "headless")]
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -402,6 +404,8 @@ fn text_from_content(content: &Value) -> Option<String> {
 
 const TRANSCRIPT_RESULT_KEYS: [&str; 6] =
     ["structuredPatch", "usage", "interrupted", "stdout", "stderr", "returnCode"];
+#[cfg(feature = "headless")]
+const COMPACT_RESULT_KEYS: [&str; 4] = ["structuredPatch", "usage", "interrupted", "returnCode"];
 const TRANSCRIPT_ENTRY_KEYS: [&str; 6] =
     ["type", "message", "toolUseResult", "uuid", "promptId", "timestamp"];
 const TRANSCRIPT_MESSAGE_KEYS: [&str; 2] = ["id", "content"];
@@ -409,9 +413,9 @@ const TRANSCRIPT_MESSAGE_KEYS: [&str; 2] = ["id", "content"];
 #[derive(serde::Deserialize)]
 struct FieldName<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
 
-struct PickFields<'a>(&'a [&'a str]);
+struct PickFields<F>(F);
 
-impl<'de> serde::de::Visitor<'de> for PickFields<'_> {
+impl<'de, F: Fn(&str) -> bool> serde::de::Visitor<'de> for PickFields<F> {
     type Value = Vec<(String, &'de RawValue)>;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -421,7 +425,7 @@ impl<'de> serde::de::Visitor<'de> for PickFields<'_> {
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut fields = Vec::new();
         while let Some(FieldName(name)) = map.next_key()? {
-            if self.0.contains(&name.as_ref()) {
+            if self.0(&name) {
                 fields.push((name.into_owned(), map.next_value()?));
             } else {
                 map.next_value::<serde::de::IgnoredAny>()?;
@@ -431,9 +435,12 @@ impl<'de> serde::de::Visitor<'de> for PickFields<'_> {
     }
 }
 
-fn pick_fields<'a>(raw: &'a str, keys: &[&str]) -> serde_json::Result<Vec<(String, &'a RawValue)>> {
+pub(crate) fn pick_fields(
+    raw: &str,
+    keep: impl Fn(&str) -> bool,
+) -> serde_json::Result<Vec<(String, &RawValue)>> {
     let mut deserializer = serde_json::Deserializer::from_str(raw);
-    let fields = serde::Deserializer::deserialize_map(&mut deserializer, PickFields(keys))?;
+    let fields = serde::Deserializer::deserialize_map(&mut deserializer, PickFields(keep))?;
     deserializer.end()?;
     Ok(fields)
 }
@@ -449,7 +456,7 @@ fn pick_entry(
     nested: &[(&str, &[&str])],
     accept: impl Fn(&[(String, &RawValue)]) -> bool,
 ) -> serde_json::Result<Option<Value>> {
-    let fields = pick_fields(line, keys)?;
+    let fields = pick_fields(line, |name| keys.contains(&name))?;
     if !accept(&fields) {
         return Ok(None);
     }
@@ -461,7 +468,7 @@ fn pick_entry(
         .map(|(name, raw)| {
             let inner = nested.iter().find(|(parent, _)| *parent == name && raw.get().starts_with('{'));
             let value = match inner {
-                Some((_, keys)) => pick_fields(raw.get(), keys)?
+                Some((_, keys)) => pick_fields(raw.get(), |name| keys.contains(&name))?
                     .into_iter()
                     .map(|(name, raw)| Ok((name, serde_json::from_str::<Value>(raw.get())?)))
                     .collect::<serde_json::Result<Value>>()?,
@@ -473,14 +480,14 @@ fn pick_entry(
         .map(Some)
 }
 
-fn transcript_entry(line: &str) -> Option<Box<RawValue>> {
+fn transcript_entry(line: &str, result_keys: &[&str]) -> Option<Box<RawValue>> {
     let is_message = |fields: &[(String, &RawValue)]| {
         fields
             .iter()
             .rfind(|(name, _)| name == "type")
             .is_some_and(|(_, kind)| matches!(kind.get(), r#""user""# | r#""assistant""#))
     };
-    let nested = [("toolUseResult", TRANSCRIPT_RESULT_KEYS.as_slice())];
+    let nested = [("toolUseResult", result_keys)];
     let entry = pick_entry(line, &TRANSCRIPT_ENTRY_KEYS, &nested, is_message).ok()??;
     serde_json::value::to_raw_value(&sanitize_entry(entry)).ok()
 }
@@ -821,6 +828,32 @@ pub async fn claude_list_sessions(
     .map_err(|error| error.to_string())?
 }
 
+fn session_summary(
+    path: String,
+    session_id: &str,
+    config_dir: Option<&str>,
+) -> Result<(PathBuf, ClaudeSessionSummary), String> {
+    let file_path = session_file(session_id, &path, config_dir)?;
+    let metadata = fs::metadata(&file_path).map_err(|error| error.to_string())?;
+    let summary = cached_summary(
+        &file_path,
+        unix_seconds(metadata.modified()),
+        metadata.len(),
+        &[path],
+        &mut Vec::new(),
+    )
+    .ok_or_else(|| coded!(AgentConversationReadFailed, agent = "Claude"))?;
+    Ok((file_path, summary))
+}
+
+fn read_lines(mut reader: impl BufRead, mut each: impl FnMut(&str)) {
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|length| length > 0) {
+        each(&line);
+        line.clear();
+    }
+}
+
 #[tauri::command]
 pub async fn claude_read_session(
     path: String,
@@ -828,25 +861,75 @@ pub async fn claude_read_session(
     config_dir: Option<String>,
 ) -> Result<ClaudeSessionTranscript, String> {
     tokio::task::spawn_blocking(move || {
-        let file_path = session_file(&session_id, &path, config_dir.as_deref())?;
-        let metadata = fs::metadata(&file_path).map_err(|error| error.to_string())?;
-        let summary = cached_summary(
-            &file_path,
-            unix_seconds(metadata.modified()),
-            metadata.len(),
-            &[path],
-            &mut Vec::new(),
-        )
-        .ok_or_else(|| coded!(AgentConversationReadFailed, agent = "Claude"))?;
+        let (file_path, summary) = session_summary(path, &session_id, config_dir.as_deref())?;
         let file = File::open(file_path).map_err(|error| error.to_string())?;
-        let mut reader = BufReader::new(file);
-        let mut line = String::new();
         let mut entries = Vec::new();
-        while reader.read_line(&mut line).is_ok_and(|length| length > 0) {
-            entries.extend(transcript_entry(&line));
-            line.clear();
-        }
+        read_lines(BufReader::new(file), |line| {
+            entries.extend(transcript_entry(line, &TRANSCRIPT_RESULT_KEYS))
+        });
         Ok(ClaudeSessionTranscript { summary, entries })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(feature = "headless")]
+#[derive(Serialize)]
+pub(crate) struct ClaudeTranscriptTail {
+    tag: String,
+    tail: bool,
+    summary: ClaudeSessionSummary,
+    entries: Vec<Box<RawValue>>,
+}
+
+#[cfg(feature = "headless")]
+fn skip_known(reader: &mut impl BufRead, known: &str) -> Option<(u64, DefaultHasher)> {
+    let length = known.split_once('-')?.0.parse().ok()?;
+    let mut hasher = DefaultHasher::new();
+    let mut prefix = reader.take(length);
+    loop {
+        let chunk = prefix.fill_buf().ok()?;
+        if chunk.is_empty() {
+            break;
+        }
+        let read = chunk.len();
+        hasher.write(chunk);
+        prefix.consume(read);
+    }
+    (transcript_tag(length, &hasher) == known).then_some((length, hasher))
+}
+
+#[cfg(feature = "headless")]
+fn transcript_tag(length: u64, hasher: &DefaultHasher) -> String {
+    format!("{length}-{:016x}", hasher.finish())
+}
+
+#[cfg(feature = "headless")]
+pub(crate) async fn claude_read_session_tail(
+    path: String,
+    session_id: String,
+    known: String,
+    config_dir: Option<String>,
+) -> Result<ClaudeTranscriptTail, String> {
+    tokio::task::spawn_blocking(move || {
+        let (file_path, summary) = session_summary(path, &session_id, config_dir.as_deref())?;
+        let mut reader = BufReader::new(File::open(file_path).map_err(|error| error.to_string())?);
+        let skipped = skip_known(&mut reader, &known);
+        let tail = skipped.is_some();
+        let (mut length, mut hasher) = skipped.unwrap_or_default();
+        if !tail {
+            reader.rewind().map_err(|error| error.to_string())?;
+        }
+        let mut entries = Vec::new();
+        let mut complete = true;
+        read_lines(reader, |line| {
+            entries.extend(transcript_entry(line, &COMPACT_RESULT_KEYS));
+            hasher.write(line.as_bytes());
+            length += line.len() as u64;
+            complete &= line.ends_with('\n');
+        });
+        let tag = if complete { transcript_tag(length, &hasher) } else { String::new() };
+        Ok(ClaudeTranscriptTail { tag, tail, summary, entries })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1794,12 +1877,15 @@ pub async fn claude_mcp_login(path: String, name: String) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "headless")]
+    use super::claude_read_session_tail;
     use super::{
         atomic_write, claude_install_owner_info, claude_list_sessions, claude_read_session,
         claude_version_status_from_output, classify_install_owner,
         fork_jsonl_contents, hooks_from_file, login_process_key, managed_path, merge_settings, parse_claude_version,
         project_dir_name, record_stderr, recent_stderr_snapshot, sanitize_entry, scan_skills, settings_scope_paths,
         summarize_file, summary_preview, transcript_entry, BARE_CAVEAT_PREFIX, PREVIEW_CHARS, SUMMARY_EDGE_BYTES,
+        TRANSCRIPT_RESULT_KEYS,
     };
     use serde_json::{json, Value};
     use std::fs;
@@ -2318,6 +2404,62 @@ mod tests {
         fs::remove_dir_all(&directory).ok();
     }
 
+    #[cfg(feature = "headless")]
+    #[tokio::test]
+    async fn transcript_tails_continue_a_known_prefix_and_restart_otherwise() {
+        let suffix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("l8git-claude-tail-{suffix}"));
+        let project = directory.join("projects/-work-tail");
+        fs::create_dir_all(&project).unwrap();
+        let file = project.join("one.jsonl");
+        let first = concat!(
+            "{\"type\":\"user\",\"uuid\":\"a\",\"cwd\":\"/work/tail\",\"message\":{\"content\":\"Grüße\"}}\n",
+            "{\"type\":\"user\",\"uuid\":\"b\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"out\"}]},",
+            "\"toolUseResult\":{\"stdout\":\"out\",\"stderr\":\"\",\"interrupted\":false,\"returnCode\":0,\"structuredPatch\":[]}}\n",
+        );
+        let more = "{\"type\":\"assistant\",\"uuid\":\"c\",\"message\":{\"id\":\"m\",\"content\":[]}}\n";
+        let config = Some(directory.to_str().unwrap().to_string());
+        let read = async |known: &str| {
+            let tail = claude_read_session_tail("/work/tail".into(), "one".into(), known.into(), config.clone());
+            serde_json::to_value(tail.await.unwrap()).unwrap()
+        };
+
+        fs::write(&file, first).unwrap();
+        let full = claude_read_session("/work/tail".into(), "one".into(), config.clone()).await.unwrap();
+        let mut full = serde_json::to_value(full).unwrap();
+        let start = read("").await;
+        assert_eq!(start["tail"], false);
+        assert_eq!(start["summary"], full["summary"]);
+        let result = full["entries"][1]["toolUseResult"].as_object_mut().unwrap();
+        assert!(result.remove("stdout").is_some() && result.remove("stderr").is_some());
+        assert_eq!(start["entries"], full["entries"]);
+
+        let tag = start["tag"].as_str().unwrap();
+        let unchanged = read(tag).await;
+        assert_eq!((&unchanged["tag"], &unchanged["tail"], &unchanged["entries"]), (&start["tag"], &json!(true), &json!([])));
+
+        fs::write(&file, format!("{first}{more}")).unwrap();
+        let grown = read(tag).await;
+        assert_eq!(grown["tail"], true);
+        assert_eq!(grown["entries"], json!([{"type": "assistant", "uuid": "c", "message": {"id": "m", "content": []}}]));
+        let whole = read("").await;
+        assert_eq!(whole["tag"], grown["tag"]);
+        for other in ["12", "0-", "999999999-0000000000000000", "-", "x-y"] {
+            assert_eq!(read(other).await, whole);
+        }
+
+        fs::write(&file, format!("{}{more}", first.replace("out", "OUT"))).unwrap();
+        let rewritten = read(tag).await;
+        assert_eq!(rewritten["tail"], false);
+        assert_eq!(rewritten["entries"].as_array().unwrap().len(), 3);
+
+        fs::write(&file, format!("{first}{}", more.trim_end())).unwrap();
+        let unfinished = read(tag).await;
+        assert_eq!((&unfinished["tag"], unfinished["entries"].as_array().unwrap().len()), (&json!(""), 1));
+
+        fs::remove_dir_all(&directory).ok();
+    }
+
     #[test]
     fn picked_transcript_entries_match_the_fully_parsed_ones() {
         let full = |line: &str| {
@@ -2342,7 +2484,7 @@ mod tests {
             "",
         ] {
             let line = line.replace("\\\\", "\\");
-            let picked = transcript_entry(&line).map(|entry| entry.get().to_owned());
+            let picked = transcript_entry(&line, &TRANSCRIPT_RESULT_KEYS).map(|entry| entry.get().to_owned());
             assert_eq!(picked, full(&line), "{line}");
         }
     }

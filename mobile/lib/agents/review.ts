@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient, type QueryFunctionContext } from '@tanstack/react-query';
 import type { Href } from 'expo-router';
 import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -124,6 +124,24 @@ async function hostInvoke<T>(
     throw new Error(`Host ${hostId} is not connected.`);
   }
   return client.request<T>(cmd, args);
+}
+
+export async function loadReview<T extends object>(
+  { client, queryKey }: Pick<QueryFunctionContext, 'client' | 'queryKey'>,
+  hostId: string,
+  cmd: string,
+  args: Record<string, unknown>
+): Promise<T & { tag?: string }> {
+  const previous = client.getQueryData<T & { tag?: string }>(queryKey);
+  const reply = await hostInvoke<T | { tag: string; data?: T }>(hostId, cmd, {
+    ...args,
+    view: 'compact',
+    known: previous?.tag ?? '',
+  });
+  if (!('tag' in reply)) {
+    return reply;
+  }
+  return reply.data ? { ...reply.data, tag: reply.tag } : previous!;
 }
 
 export function sessionFromWorktrees(
@@ -282,8 +300,8 @@ export function useReviewSummary(session: AgentReviewSession | null, enabled = t
       session?.basePath ?? ''
     ),
     enabled: enabled && Boolean(session),
-    queryFn: () =>
-      hostInvoke<AgentReviewSummary>(session!.hostId, 'agent_review_summary', {
+    queryFn: (context) =>
+      loadReview<AgentReviewSummary>(context, session!.hostId, 'agent_review_summary', {
         worktreePath: session!.worktreePath,
         basePath: session!.basePath,
       }),
@@ -310,7 +328,12 @@ export function useReviewFileDiff(
       worktreePath.length > 0 &&
       mergeBase.length > 0 &&
       file.length > 0,
-    queryFn: () => reviewFileDiff(hostId, worktreePath, mergeBase, file),
+    queryFn: (context) =>
+      loadReview<AgentReviewFileDiff>(context, hostId, 'agent_review_file_diff', {
+        worktreePath,
+        mergeBase,
+        file,
+      }),
   });
 }
 

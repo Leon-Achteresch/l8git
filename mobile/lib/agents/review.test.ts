@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const harness = vi.hoisted(() => ({ request: vi.fn() }));
@@ -32,6 +33,7 @@ vi.mock('./finish-storage', () => ({
 import {
   discardReviewFile,
   discardReviewFileWithPreview,
+  loadReview,
   reviewDiscardPreviewMessage,
   sessionFromWorktrees,
   type AgentReviewFile,
@@ -286,5 +288,35 @@ describe('review discard confirmation preview', () => {
     expect(message).toContain('Binary change');
     expect(message).not.toContain('binary secret');
     expect(message).not.toContain('review-v1:');
+  });
+});
+
+describe('loadReview', () => {
+  const queryKey = ['host-a', '/repos/app/agent', 'agent-review', 'file'];
+
+  it('keeps an unchanged preview, takes a changed one and reads older hosts in full', async () => {
+    const client = new QueryClient();
+    const load = () =>
+      client.fetchQuery({
+        queryKey,
+        queryFn: (context) => loadReview<AgentReviewFileDiff>(context, 'host-a', 'agent_review_file_diff', { file: 'f' }),
+      });
+    harness.request.mockReset();
+    harness.request
+      .mockResolvedValueOnce({ tag: 't1', data: snapshot })
+      .mockResolvedValueOnce({ tag: 't1' })
+      .mockResolvedValueOnce({ tag: 't2', data: { ...snapshot, diff: '+new\n' } })
+      .mockResolvedValueOnce({ ...snapshot })
+      .mockResolvedValueOnce({ ...snapshot });
+
+    const first = await load();
+    expect(first).toEqual({ ...snapshot, tag: 't1' });
+    expect(await load()).toBe(first);
+    expect(await load()).toEqual({ ...snapshot, diff: '+new\n', tag: 't2' });
+    expect(await load()).toEqual(snapshot);
+    expect(await load()).toEqual(snapshot);
+    expect(harness.request.mock.calls.map(([, args]) => args)).toEqual(
+      ['', 't1', 't1', 't2', ''].map((known) => ({ file: 'f', view: 'compact', known }))
+    );
   });
 });
