@@ -291,12 +291,14 @@ pub async fn open_repo_view(
         return open_repo(path, hide_t3_checkpoints).await.map(RepoView::Full);
     }
     let repo = PathBuf::from(&path);
-    let (info, (branch_rows, upstream_sync)) = tokio::join!(
+    let (info, rows) = tokio::join!(
         open_repo_target(path, hide_t3_checkpoints, None, true),
-        spawn_git(move || branch_rows(&repo).unwrap_or_default()),
+        spawn_git(move || branch_rows(&repo)),
     );
+    let info = info?;
+    let (branch_rows, upstream_sync) = rows?;
     Ok(RepoView::Refs(RepoRefs {
-        info: info?,
+        info,
         branch_rows,
         upstream_sync,
     }))

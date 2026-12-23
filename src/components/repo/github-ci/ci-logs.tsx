@@ -207,7 +207,7 @@ function LogViewer({ text, job, fetchedAt }: { text: string; job: CiJob; fetched
         {blocks.map((block) => {
           const from = Math.max(start, block * BLOCK_LINES), to = Math.min(end, (block + 1) * BLOCK_LINES);
           const pending = reached.has(block) ? undefined : block;
-          const mounted = pending === undefined || (focus !== null && focus >= from && focus < to);
+          const mounted = pending === undefined || block === blocks[blocks.length - 1] || (focus !== null && focus >= from && focus < to);
           return (
             <div key={block} data-pending-block={pending} style={mounted ? undefined : { height: `${(to - from) * LINE_REM}rem` }}>
               {mounted && lines.slice(from, to).map((line, k) => {
