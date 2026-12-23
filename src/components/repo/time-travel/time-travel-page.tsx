@@ -32,7 +32,7 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
   const [exportShare, setExportShare] = useState<number | null>(null);
   const cancelLoad = useRef<() => void>(() => {});
   const exporting = useRef<AbortController | null>(null);
-  const page = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLElement>(null);
   const requestCommitHistoryFocus = useUiStore((s) => s.requestCommitHistoryFocus);
   const setSidebarTab = useUiStore((s) => s.setSidebarTab);
   const inspectLoaded = useRepoStore((s) => !!inspect && !!s.repos[path]?.commits.some((commit) => commit.hash === inspect));
@@ -99,7 +99,7 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
   }
 
   return (
-    <div ref={page} tabIndex={-1} role="region" aria-label={t("timeTravel.title")} data-time-travel className="fixed inset-0 z-50 flex flex-col bg-background outline-none">
+    <section ref={page} tabIndex={-1} aria-label={t("timeTravel.title")} data-time-travel className="fixed inset-0 z-50 flex flex-col bg-background outline-none">
       <AppHeader />
       <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5">
         <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -162,7 +162,7 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
         <DialogContent showCloseButton={false} className="flex h-[90dvh] w-[calc(100vw-1.5rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl">
           <DialogHeader className="shrink-0 border-b border-border/50 px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <DialogTitle>{t("recovery.inspectTitle")}</DialogTitle>
+              <DialogTitle>{t("timeTravel.details")}</DialogTitle>
               {inspectLoaded && (
                 <Button
                   variant="outline"
@@ -190,6 +190,6 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 }

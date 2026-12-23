@@ -145,9 +145,9 @@ export function TimeTravelPlayer({
 
   const goTo = useCallback(
     (target: number) => {
+      live.current.direction = 0;
       setDirection(0);
       position.current = Math.max(0, Math.min(last, target));
-      setIndex(position.current);
       wake.current();
     },
     [last],

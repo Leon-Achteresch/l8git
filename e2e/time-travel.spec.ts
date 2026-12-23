@@ -78,7 +78,7 @@ test("slider, steps and playback show the commit at every position", async ({ pa
 test("a commit opens in the existing commit view and leads to the history", async ({ page }) => {
   await openTimeTravel(page);
   await page.getByRole("button", { name: /Open commit/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Inspect commit" });
+  const dialog = page.getByRole("dialog", { name: "Commit details" });
   await expect(dialog).toContainText(hash("b"));
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
