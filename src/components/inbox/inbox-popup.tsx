@@ -1,9 +1,11 @@
 import { Eye, GitPullRequest, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import type { TFunction } from "i18next";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
   NotificationAvatar,
+  NotificationCard,
   NotificationCenter,
   NotificationStatusVisual,
   type NotificationBadgeTone,
@@ -38,6 +40,82 @@ const SECTION_KEY: Record<InboxNotificationCategory, string> = {
   ci: "redRuns",
 };
 
+function toItem(notification: InboxNotification, unread: boolean, t: TFunction): NotificationCenterItem {
+  if (notification.kind === "pr") {
+    const pr = notification.pr;
+    return {
+      id: pr.key,
+      title: `#${pr.number} ${pr.title}`,
+      description: `${pr.author} · ${pr.sourceBranch} → ${pr.targetBranch}`,
+      timestamp: formatRelative(pr.updatedAt),
+      tooltip: `${pr.path} · #${pr.number}`,
+      unread,
+      visual: <NotificationAvatar name={pr.author} />,
+      badges: [
+        pr.isDraft ? { label: t("inbox.badges.draft") } : null,
+        pr.checks !== "unknown"
+          ? {
+              label: t(`inbox.checks.${pr.checks}`),
+              tone: (
+                pr.checks === "success" ? "success" : pr.checks === "failure" ? "danger" : "info"
+              ) as NotificationBadgeTone,
+            }
+          : null,
+        pr.reviewers.length > 0
+          ? {
+              label: t("inbox.badges.reviewers", { count: pr.reviewers.length }),
+              title: pr.reviewers.join(", "),
+            }
+          : null,
+      ].filter((badge): badge is NonNullable<typeof badge> => badge !== null),
+      externalUrl: pr.htmlUrl || undefined,
+      externalLabel: t("inbox.openExternal"),
+    };
+  }
+  const run = notification.ci;
+  return {
+    id: run.key,
+    title: run.name,
+    description: `${run.branch} · #${run.runNumber} · ${run.event}`,
+    timestamp: formatRelative(run.updatedAt),
+    tooltip: `${run.path} · #${run.runNumber}`,
+    unread,
+    visual: (
+      <NotificationStatusVisual
+        icon={TriangleAlert}
+        className="bg-red-500/10 text-red-600 dark:text-red-300"
+      />
+    ),
+    badges: [
+      {
+        label: t(`inbox.conclusion.${run.conclusion}`, { defaultValue: run.conclusion }),
+        tone: "danger" as const,
+      },
+    ],
+    externalUrl: run.htmlUrl || undefined,
+    externalLabel: t("inbox.openExternal"),
+  };
+}
+
+const InboxRow = memo(function InboxRow({ notification, index, unread, t, onOpen }: {
+  notification: InboxNotification;
+  index: number;
+  unread: boolean;
+  t: TFunction;
+  onOpen: (notification: InboxNotification) => void;
+}) {
+  const open = () => onOpen(notification);
+  return (
+    <NotificationCard
+      item={toItem(notification, unread, t)}
+      index={index}
+      unreadLabel={t("inbox.unreadLabel")}
+      onOpen={open}
+      onAction={open}
+    />
+  );
+});
+
 export function InboxPopup() {
   const { t } = useTranslation();
   const setInboxOpen = useUiStore((s) => s.setInboxOpen);
@@ -55,101 +133,30 @@ export function InboxPopup() {
   const [activeTab, setActiveTab] = useState<NotificationCenterTab>("all");
 
   const notifications = useMemo(() => buildInboxNotifications(sections), [sections]);
-  const byId = useMemo(() => new Map(notifications.map((n) => [n.key, n])), [notifications]);
   const tabCounts = useMemo(() => countInboxTabs(notifications), [notifications]);
   const unreadCount = useMemo(() => countUnread(notifications, readKeys), [notifications, readKeys]);
+  const read = useMemo(() => new Set(readKeys), [readKeys]);
   const visible = useMemo(() => filterInboxNotifications(notifications, activeTab), [notifications, activeTab]);
 
-  const openNotification = (notification: InboxNotification) => {
+  const openNotification = useCallback((notification: InboxNotification) => {
     markRead(notification.key);
     setInboxOpen(false);
     if (notification.kind === "pr") openPr(notification.pr.path, notification.pr.number);
     else openCi(notification.ci.path);
-  };
+  }, [markRead, setInboxOpen, openPr, openCi]);
 
-  const toItem = (notification: InboxNotification): NotificationCenterItem => {
-    const unread = !readKeys.includes(notification.key);
-    if (notification.kind === "pr") {
-      const pr = notification.pr;
-      return {
-        id: pr.key,
-        title: `#${pr.number} ${pr.title}`,
-        description: `${pr.author} · ${pr.sourceBranch} → ${pr.targetBranch}`,
-        timestamp: formatRelative(pr.updatedAt),
-        tooltip: `${pr.path} · #${pr.number}`,
-        unread,
-        visual: <NotificationAvatar name={pr.author} />,
-        badges: [
-          pr.isDraft ? { label: t("inbox.badges.draft") } : null,
-          pr.checks !== "unknown"
-            ? {
-                label: t(`inbox.checks.${pr.checks}`),
-                tone: (
-                  pr.checks === "success" ? "success" : pr.checks === "failure" ? "danger" : "info"
-                ) as NotificationBadgeTone,
-              }
-            : null,
-          pr.reviewers.length > 0
-            ? {
-                label: t("inbox.badges.reviewers", { count: pr.reviewers.length }),
-                title: pr.reviewers.join(", "),
-              }
-            : null,
-        ].filter((badge): badge is NonNullable<typeof badge> => badge !== null),
-        externalUrl: pr.htmlUrl || undefined,
-        externalLabel: t("inbox.openExternal"),
-      };
-    }
-    const run = notification.ci;
-    return {
-      id: run.key,
-      title: run.name,
-      description: `${run.branch} · #${run.runNumber} · ${run.event}`,
-      timestamp: formatRelative(run.updatedAt),
-      tooltip: `${run.path} · #${run.runNumber}`,
-      unread,
-      visual: (
-        <NotificationStatusVisual
-          icon={TriangleAlert}
-          className="bg-red-500/10 text-red-600 dark:text-red-300"
-        />
-      ),
-      badges: [
-        {
-          label: t(`inbox.conclusion.${run.conclusion}`, { defaultValue: run.conclusion }),
-          tone: "danger" as const,
-        },
-      ],
-      externalUrl: run.htmlUrl || undefined,
-      externalLabel: t("inbox.openExternal"),
-    };
-  };
-
-  const groups: NotificationCenterGroup[] = useMemo(() => {
-    const items = visible.map(toItem);
-    if (activeTab !== "all") {
-      const def = groupInboxNotifications(visible).find((group) => group.category === activeTab);
-      const category = (def?.category ?? activeTab) as InboxNotificationCategory;
-      return [
-        {
-          id: category,
-          title: t(`inbox.sections.${SECTION_KEY[category]}`),
-          icon: GROUP_ICON[category],
-          count: items.length,
-          items,
-        },
-      ];
-    }
-    const grouped = groupInboxNotifications(visible);
-    return grouped.map((group) => ({
-      id: group.category,
-      title: t(`inbox.sections.${SECTION_KEY[group.category]}`),
-      icon: GROUP_ICON[group.category],
-      count: group.items.length,
-      items: group.items.map(toItem),
-    }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, activeTab, readKeys, t]);
+  const groups = useMemo((): NotificationCenterGroup<InboxNotification>[] => {
+    const group = (category: InboxNotificationCategory, items: InboxNotification[]) => ({
+      id: category,
+      title: t(`inbox.sections.${SECTION_KEY[category]}`),
+      icon: GROUP_ICON[category],
+      count: items.length,
+      items,
+    });
+    return activeTab === "all"
+      ? groupInboxNotifications(visible).map(({ category, items }) => group(category, items))
+      : [group(activeTab, visible)];
+  }, [visible, activeTab, t]);
 
   const unreadHeadline =
     unreadCount === 0
@@ -176,13 +183,22 @@ export function InboxPopup() {
           activeTab={activeTab}
           onTabChange={setActiveTab}
           groups={groups}
+          renderItem={(notification, index) => (
+            <InboxRow
+              key={notification.key}
+              notification={notification}
+              index={index}
+              unread={!read.has(notification.key)}
+              t={t}
+              onOpen={openNotification}
+            />
+          )}
           markAllReadLabel={t("inbox.markAllRead")}
           onMarkAllRead={() => markAllRead(notifications.map((notification) => notification.key))}
           markAllReadDisabled={unreadCount === 0}
           refreshLabel={t("inbox.refresh")}
           onRefresh={() => void refresh(paths)}
           loading={loading}
-          unreadLabel={t("inbox.unreadLabel")}
           emptyTitle={t("inbox.allCaughtUp")}
           emptyHint={emptyHint}
           errorBanner={
@@ -201,14 +217,6 @@ export function InboxPopup() {
               </div>
             ) : undefined
           }
-          onOpen={(id) => {
-            const notification = byId.get(id);
-            if (notification) openNotification(notification);
-          }}
-          onAction={(id) => {
-            const notification = byId.get(id);
-            if (notification) openNotification(notification);
-          }}
         />
   );
 }
