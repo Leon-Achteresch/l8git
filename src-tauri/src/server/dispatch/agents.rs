@@ -55,6 +55,7 @@ fn ensure_option_paths_allowed(
 }
 
 const MAX_SENT_LISTS: usize = 8;
+const READ_RESULT_KEYS: [&str; 4] = ["structuredPatch", "usage", "interrupted", "returnCode"];
 
 static SENT_ROWS: once_cell::sync::Lazy<Mutex<HashMap<String, Vec<u64>>>> =
     once_cell::sync::Lazy::new(Default::default);
@@ -249,7 +250,10 @@ fn compact_payload(raw: &str) -> Option<String> {
             _ => Some(Cow::Borrowed(value)),
         }),
         (r#""user""#, _) => rewrite(payload, |name, value| match name {
-            "tool_use_result" => None,
+            "tool_use_result" | "toolUseResult" => rewrite(fields(value)?, |name, value| {
+                READ_RESULT_KEYS.contains(&name).then_some(Cow::Borrowed(value))
+            })
+            .map(Cow::Owned),
             "message" => or_raw(user_message(value), value),
             _ => Some(Cow::Borrowed(value)),
         }),
@@ -693,8 +697,12 @@ mod tests {
                 r#"{"type":"assistant","message":{"id":"m","model":"x","content":[{"type":"thinking","thinking":"t"},{"type":"tool_use","id":"1","name":"T","input":{"z":1,"signature":"kept","a":2}}]},"session_id":"s","uuid":"u"}"#,
             ),
             pair(
-                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"x"},{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"stdout":"o"},"uuid":"u"}"#,
-                r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"uuid":"u"}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"x"},{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"stdout":"o","structuredPatch":[{"lines":["+a"]}],"interrupted":true,"originalFile":"x"},"uuid":"u"}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"structuredPatch":[{"lines":["+a"]}],"interrupted":true},"uuid":"u"}"#,
+            ),
+            pair(
+                r#"{"type":"user","tool_use_result":"Error: no such file","toolUseResult":{"usage":{"input_tokens":1},"returnCode":2,"content":"x"}}"#,
+                r#"{"type":"user","toolUseResult":{"usage":{"input_tokens":1},"returnCode":2}}"#,
             ),
             pair(
                 r#"{"type":"user","message":{"role":"user","content":"hello"},"session_id":"s"}"#,
@@ -728,7 +736,7 @@ mod tests {
 
     #[test]
     fn event_channels_pass_frames_through_unless_compact() {
-        let event = json!({"payload": {"tool_use_result": {"payload": 1}, "type": "user"}});
+        let event = json!({"payload": {"tool_use_result": "x", "type": "user"}});
         for (compact, expected) in [(false, event.to_string()), (true, r#"{"payload":{"type":"user"}}"#.to_string())] {
             let (sender, sent) = std::sync::mpsc::channel();
             let on_event = Channel::new(move |body| {
