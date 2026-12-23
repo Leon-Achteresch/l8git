@@ -23,7 +23,7 @@ import { useRepoToolsStore, type ToolAction } from "@/lib/repo-tools-store";
 import { useTerminalStore } from "@/lib/terminal-store";
 import { useUiStore } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
-import { History, Play, ScrollText, Undo2, Wrench } from "lucide-react";
+import { History, Play, ScrollText, Undo2, Wrench, Telescope } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { WorkflowHelpLink } from '@/components/help/workflow-help-link';
@@ -34,6 +34,7 @@ export function ToolsPanel({ path }: { path: string }) {
   const loadTools = useRepoToolsStore((s) => s.loadTools);
   const openTab = useTerminalStore((s) => s.openTab);
   const openReflogView = useUiStore((s) => s.openReflogView);
+  const openTimeTravel = useUiStore((s) => s.openTimeTravel);
   const openCommandLog = useUiStore((s) => s.openCommandLog);
   const [pendingConfirm, setPendingConfirm] = useState<ToolAction | null>(null);
   const [undoOpen, setUndoOpen] = useState(false);
@@ -79,6 +80,16 @@ export function ToolsPanel({ path }: { path: string }) {
             >
               <History className="size-3.5" />
               {t("reflog.openTitle")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="justify-start gap-2"
+              onClick={() => openTimeTravel(path)}
+            >
+              <Telescope className="size-3.5" />
+              {t("timeTravel.openTitle")}
             </Button>
             <Button
               type="button"

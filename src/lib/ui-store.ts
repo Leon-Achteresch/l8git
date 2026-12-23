@@ -78,6 +78,9 @@ type UiState = {
   reflogViewPath: string | null;
   openReflogView: (path: string) => void;
   closeReflogView: () => void;
+  timeTravelPath: string | null;
+  openTimeTravel: (path: string) => void;
+  closeTimeTravel: () => void;
   commandLogOpen: boolean;
   openCommandLog: () => void;
   closeCommandLog: () => void;
@@ -175,6 +178,9 @@ export const useUiStore = create<UiState>()(
       reflogViewPath: null,
       openReflogView: path => set({ reflogViewPath: path }),
       closeReflogView: () => set({ reflogViewPath: null }),
+      timeTravelPath: null,
+      openTimeTravel: path => set({ timeTravelPath: path }),
+      closeTimeTravel: () => set({ timeTravelPath: null }),
       commandLogOpen: false,
       openCommandLog: () => set({ commandLogOpen: true }),
       closeCommandLog: () => set({ commandLogOpen: false }),

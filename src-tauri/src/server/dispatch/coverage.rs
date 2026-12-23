@@ -8,6 +8,7 @@ pub const LOCAL_ONLY_COMMANDS: &[&str] = &[
     "runtime_diagnostics",
     // Local commit details may display private annotations on the desktop.
     "repo_commit_note",
+    "repo_time_travel", "repo_time_travel_cancel",
     "fetch_claude_usage", "git_command_log_live", "read_image_data_url",
     "jira_credentials_status", "jira_delete_credentials", "jira_fetch_comments", "jira_fetch_issue",
     "jira_mcp_command", "jira_save_credentials", "jira_search_issues", "jira_sync_cursor_mcp",

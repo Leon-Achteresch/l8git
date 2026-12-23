@@ -492,6 +492,8 @@ pub fn run() {
             rebase::rebase_interactive,
             rebase::commit_fixup,
             git::git_remote_cancel,
+            git::repo_time_travel,
+            git::repo_time_travel_cancel,
             cmdlog::git_command_log,
             cmdlog::git_command_log_clear,
             cmdlog::git_command_log_live,

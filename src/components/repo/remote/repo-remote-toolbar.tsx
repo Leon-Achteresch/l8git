@@ -62,6 +62,7 @@ import {
   Undo2,
   Wrench,
   X,
+  Telescope,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -111,6 +112,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const setBisectVisible = useUiStore(s => s.setBisectVisible);
   const openBlameEditor = useUiStore(s => s.openBlameEditor);
   const openReflogView = useUiStore(s => s.openReflogView);
+  const openTimeTravel = useUiStore(s => s.openTimeTravel);
   const ideLaunchCommand = useWorkspacePrefs(s => s.ideLaunchCommand);
   const repoTerminalKind = useWorkspacePrefs(s => s.repoTerminalKind);
   const terminalButtonMode = useWorkspacePrefs(s => s.terminalButtonMode);
@@ -672,6 +674,11 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               title={t("reflog.openTitle")}
               onClick={() => openReflogView(path)}
               icon={<History className='h-3.5 w-3.5' />}
+            />
+            <ToolbarButton
+              title={t("timeTravel.openTitle")}
+              onClick={() => openTimeTravel(path)}
+              icon={<Telescope className='h-3.5 w-3.5' />}
             />
             <ToolbarButton
               title={bisectToolbarTitle}
