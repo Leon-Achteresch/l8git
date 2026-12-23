@@ -3,12 +3,14 @@ mod github;
 mod gitlab;
 mod bitbucket;
 mod guards;
+mod views;
 #[cfg(test)]
 pub(crate) mod http_fixture;
 use gitea::*;
 pub use github::*;
 pub use gitlab::*;
 pub use bitbucket::*;
+pub use views::*;
 
 use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
