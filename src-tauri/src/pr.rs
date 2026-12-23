@@ -37,6 +37,7 @@ pub(crate) fn sweep_patch_caches() -> bool {
         | sweep_revalidated(&WORKFLOW_JOBS)
         | sweep_revalidated(&PR_HEADS)
         | sweep_revalidated(&CHECK_PAGES)
+        | views::sweep_sent_rows()
 }
 
 fn into_array(value: Value) -> Vec<Value> {
