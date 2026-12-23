@@ -14,7 +14,7 @@ use crate::coded;
 use crate::error::{coded, required, ErrorCode, Label, Param};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
@@ -28,7 +28,7 @@ use crate::git::{run_git, run_git_merged_output};
 use crate::providers::{bitbucket_collect_pages, bitbucket_send_authed, http_client};
 
 pub(crate) fn sweep_patch_caches() -> bool {
-    sweep_file_cache() | sweep_diff_cache()
+    sweep_file_cache() | sweep_diff_cache() | sweep_revalidated(&PULL_REQUEST_PAGES) | sweep_revalidated(&WORKFLOW_RUNS)
 }
 
 fn into_array(value: Value) -> Vec<Value> {
@@ -1351,13 +1351,15 @@ pub async fn pr_default_branch(path: String) -> Result<Option<String>, String> {
     Ok(resolved)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct PullRequestPage {
     pub items: Vec<PullRequest>,
     pub next_page: Option<u64>,
     #[serde(skip)]
     last_page: u64,
 }
+
+static PULL_REQUEST_PAGES: LazyLock<Revalidated<PullRequestPage>> = LazyLock::new(Default::default);
 
 async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle, page: u64, history: bool) -> Result<PullRequestPage, String> {
     let (items, more, last_page): (Vec<PullRequest>, bool, u64) = match h.provider {
@@ -1366,13 +1368,16 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
             let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
             let size = if history || h.provider == Provider::Gitea { 50 } else { 100 };
             let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page={size}&limit={size}&page={page}&sort={sort}&direction=desc"));
-            let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
-            let linked = has_next_page(&res);
-            let last = linked_last_page(&res).unwrap_or(0);
-            let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
-            let more = linked || (h.provider == Provider::GitHub && prs.len() == size);
-            let provider = h.provider.as_str();
-            (prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect(), more, last)
+            return github_revalidated(client, cred, &url, &PULL_REQUEST_PAGES, async |res| {
+                let linked = has_next_page(&res);
+                let last_page = linked_last_page(&res).unwrap_or(0);
+                let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
+                let more = linked || (h.provider == Provider::GitHub && prs.len() == size);
+                let provider = h.provider.as_str();
+                let items = prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect();
+                Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
+            })
+            .await;
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
@@ -1401,40 +1406,41 @@ pub async fn pr_list_page(path: String, page: u64, history: bool) -> Result<Pull
     list_page(&http_client()?, &cred, &h, page, history).await
 }
 
+async fn open_pull_requests(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<PullRequest>, String> {
+    let first = list_page(client, cred, h, 1, false).await?;
+    let (mut out, mut next, last) = (first.items, first.next_page, first.last_page);
+    while let Some(page) = next {
+        let ahead = |page| async move {
+            match page <= last {
+                true => Some(list_page(client, cred, h, page, false).await),
+                false => None,
+            }
+        };
+        let (a, b, c) = tokio::join!(list_page(client, cred, h, page, false), ahead(page + 1), ahead(page + 2));
+        for result in [Some(a), b, c].into_iter().flatten() {
+            if next.is_none() {
+                break;
+            }
+            let result = result?;
+            out.extend(result.items);
+            next = result.next_page;
+        }
+    }
+    Ok(out)
+}
+
+async fn open_and_recent_pull_requests(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<PullRequest>, String> {
+    let (mut out, recent) = tokio::try_join!(open_pull_requests(client, cred, h), list_page(client, cred, h, 1, true))?;
+    let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
+    out.extend(recent.items.into_iter().filter(|pr| seen.insert(pr.number)));
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let h = parse_origin_url(&repo_path(&path))?;
     let cred = credential(&h).await?;
-    let client = http_client()?;
-    let open = async {
-        let first = list_page(&client, &cred, &h, 1, false).await?;
-        let (mut out, mut next, last) = (first.items, first.next_page, first.last_page);
-        while let Some(page) = next {
-            let ahead = |page| {
-                let (client, cred, h) = (&client, &cred, &h);
-                async move {
-                    match page <= last {
-                        true => Some(list_page(client, cred, h, page, false).await),
-                        false => None,
-                    }
-                }
-            };
-            let (a, b, c) = tokio::join!(list_page(&client, &cred, &h, page, false), ahead(page + 1), ahead(page + 2));
-            for result in [Some(a), b, c].into_iter().flatten() {
-                if next.is_none() {
-                    break;
-                }
-                let result = result?;
-                out.extend(result.items);
-                next = result.next_page;
-            }
-        }
-        Ok::<_, String>(out)
-    };
-    let (mut out, recent) = tokio::try_join!(open, list_page(&client, &cred, &h, 1, true))?;
-    let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
-    out.extend(recent.items.into_iter().filter(|pr| seen.insert(pr.number)));
-    Ok(out)
+    open_and_recent_pull_requests(&http_client()?, &cred, &h).await
 }
 
 #[tauri::command]
@@ -2107,7 +2113,7 @@ pub async fn pr_checkout(path: String, number: u64) -> Result<PrCheckoutResult, 
 
 // ========= GitHub Actions – Workflow Runs =========
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct WorkflowRun {
     id: u64,
     name: String,
@@ -2164,10 +2170,17 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
         return Err(github_only(Label::WorkflowRuns));
     }
     let cred = credential(&h).await?;
-    let client = http_client()?;
-    let url = github_repo_api_url(&h, "actions/runs?per_page=30");
-    let res = github_request(&client, &cred, reqwest::Method::GET, &url, None).await?;
-    let v = github_read_json(res, &h.host).await?;
+    workflow_runs(&http_client()?, &cred, &h).await
+}
+
+static WORKFLOW_RUNS: LazyLock<Revalidated<Vec<WorkflowRun>>> = LazyLock::new(Default::default);
+
+async fn workflow_runs(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle) -> Result<Vec<WorkflowRun>, String> {
+    let url = github_repo_api_url(h, "actions/runs?per_page=30");
+    github_revalidated(client, cred, &url, &WORKFLOW_RUNS, async |res| Ok(gh_map_workflow_runs(&github_read_json(res, &h.host).await?))).await
+}
+
+fn gh_map_workflow_runs(v: &Value) -> Vec<WorkflowRun> {
     let runs = v["workflow_runs"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut out = Vec::with_capacity(runs.len());
     for r in runs {
@@ -2213,7 +2226,7 @@ pub async fn list_workflow_runs(path: String) -> Result<Vec<WorkflowRun>, String
                 .map(|s| s.to_string()),
         });
     }
-    Ok(out)
+    out
 }
 
 #[tauri::command]
