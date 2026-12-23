@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Linking, ScrollView, View, type TextStyle } from 'react-native';
+import { Linking, ScrollView, Text as RNText, View, type TextStyle } from 'react-native';
 
 import {
   highlightCode,
@@ -21,21 +21,26 @@ const HEADING_CLASS: Record<number, string> = {
   6: 'text-xs font-medium uppercase tracking-widest',
 };
 
-const TONE_COLOR: Record<CodeTone, string> = {
-  plain: palette.foreground,
-  comment: palette.mutedForeground,
-  string: palette.git.added,
-  number: palette.git.tag,
-  keyword: palette.git.merge,
+const SPAN_CLASS = 'text-foreground text-base';
+
+const TONE_STYLE: Record<Exclude<CodeTone, 'plain'>, TextStyle> = {
+  comment: { color: palette.mutedForeground },
+  string: { color: palette.git.added },
+  number: { color: palette.git.tag },
+  keyword: { color: palette.git.merge },
 };
 
-const CODE_FONT: TextStyle = {
+const CODE_LINE: TextStyle = {
+  color: palette.foreground,
   fontFamily: fonts.mono,
   fontSize: 11,
   lineHeight: 17,
 };
 
-function spanStyle(span: MdSpan): TextStyle {
+function spanStyle(span: MdSpan): TextStyle | null {
+  if (!span.code && !span.bold && !span.italic && !span.strike && !span.href) {
+    return null;
+  }
   const style: TextStyle = {};
   if (span.code) {
     style.fontFamily = fonts.mono;
@@ -58,26 +63,45 @@ function spanStyle(span: MdSpan): TextStyle {
   return style;
 }
 
-function Spans({
-  spans,
-  onLinkPress,
-}: {
-  spans: readonly MdSpan[];
-  onLinkPress: (href: string) => void;
-}) {
-  return (
-    <>
-      {spans.map((span, index) => (
-        <Text
-          key={index}
-          style={spanStyle(span)}
-          onPress={span.href ? () => onLinkPress(span.href as string) : undefined}>
-          {span.text}
-        </Text>
-      ))}
-    </>
-  );
+function spanNodes(spans: readonly MdSpan[], onLinkPress: (href: string) => void) {
+  return spans.map((span, index) => {
+    const { href, text } = span;
+    const style = spanStyle(span);
+    return style ? (
+      <RNText key={index} style={style} onPress={href ? () => onLinkPress(href) : undefined}>
+        {text}
+      </RNText>
+    ) : (
+      text
+    );
+  });
 }
+
+function textClass(spans: readonly MdSpan[], ...classes: (string | undefined)[]): string {
+  return cn(...classes, spans.length > 0 && SPAN_CLASS);
+}
+
+const CHUNK_LINES = 12;
+
+const CodeLine = React.memo(function CodeLine({ line }: { line: string }) {
+  return (
+    <RNText numberOfLines={1} style={CODE_LINE}>
+      {highlightCode(line).map(({ text, tone }, index) =>
+        tone === 'plain' ? (
+          text
+        ) : (
+          <RNText key={index} style={TONE_STYLE[tone]}>
+            {text}
+          </RNText>
+        )
+      )}
+    </RNText>
+  );
+});
+
+const CodeChunk = React.memo(function CodeChunk({ code }: { code: string }) {
+  return code.split('\n').map((line, index) => <CodeLine key={index} line={line} />);
+});
 
 function CodeBlock({ lang, lines }: { lang: string | null; lines: readonly string[] }) {
   return (
@@ -93,14 +117,11 @@ function CodeBlock({ lang, lines }: { lang: string | null; lines: readonly strin
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ minWidth: '100%', paddingHorizontal: 16, paddingVertical: 12 }}>
         <View>
-          {lines.map((line, index) => (
-            <Text key={index} numberOfLines={1} style={CODE_FONT}>
-              {highlightCode(line).map((token, tokenIndex) => (
-                <Text key={tokenIndex} style={{ ...CODE_FONT, color: TONE_COLOR[token.tone] }}>
-                  {token.text}
-                </Text>
-              ))}
-            </Text>
+          {Array.from({ length: Math.ceil(lines.length / CHUNK_LINES) }, (_, index) => (
+            <CodeChunk
+              key={index}
+              code={lines.slice(index * CHUNK_LINES, (index + 1) * CHUNK_LINES).join('\n')}
+            />
           ))}
         </View>
       </ScrollView>
@@ -127,8 +148,13 @@ function Block({
 
   if (block.type === 'heading') {
     return (
-      <Text className={cn('text-foreground', HEADING_CLASS[block.level] ?? HEADING_CLASS[6])}>
-        <Spans spans={block.spans} onLinkPress={onLinkPress} />
+      <Text
+        className={textClass(
+          block.spans,
+          'text-foreground',
+          HEADING_CLASS[block.level] ?? HEADING_CLASS[6]
+        )}>
+        {spanNodes(block.spans, onLinkPress)}
       </Text>
     );
   }
@@ -136,8 +162,13 @@ function Block({
   if (block.type === 'quote') {
     return (
       <View className="border-white/15 border-l-2 pl-3">
-        <Text className={cn('text-muted-foreground text-sm leading-5', textClassName)}>
-          <Spans spans={block.spans} onLinkPress={onLinkPress} />
+        <Text
+          className={textClass(
+            block.spans,
+            'text-muted-foreground text-sm leading-5',
+            textClassName
+          )}>
+          {spanNodes(block.spans, onLinkPress)}
         </Text>
       </View>
     );
@@ -161,12 +192,13 @@ function Block({
                   : '○'}
             </Text>
             <Text
-              className={cn(
+              className={textClass(
+                item.spans,
                 'text-foreground flex-1 text-sm leading-5',
                 item.checked ? 'text-muted-foreground line-through' : undefined,
                 textClassName
               )}>
-              <Spans spans={item.spans} onLinkPress={onLinkPress} />
+              {spanNodes(item.spans, onLinkPress)}
             </Text>
           </View>
         ))}
@@ -175,8 +207,8 @@ function Block({
   }
 
   return (
-    <Text className={cn('text-foreground text-sm leading-5', textClassName)}>
-      <Spans spans={block.spans} onLinkPress={onLinkPress} />
+    <Text className={textClass(block.spans, 'text-foreground text-sm leading-5', textClassName)}>
+      {spanNodes(block.spans, onLinkPress)}
     </Text>
   );
 }

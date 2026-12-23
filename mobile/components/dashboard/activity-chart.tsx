@@ -31,7 +31,7 @@ export type ActivityChartProps = {
   onScrub?: (index: number | null) => void;
 };
 
-export function ActivityChart({
+export const ActivityChart = React.memo(function ActivityChart({
   points,
   grouping,
   accent,
@@ -225,7 +225,7 @@ export function ActivityChart({
       </View>
     </View>
   );
-}
+});
 
 function nearestIndex(xs: readonly number[], x: number): number {
   'worklet';

@@ -21,6 +21,11 @@ import { palette } from '~/lib/theme';
 import { cn } from '~/lib/utils';
 
 import {
+  loadAgentComposerDraft,
+  saveAgentComposerDraft,
+} from '@desktop/lib/agents/composer-drafts';
+
+import {
   approvalPolicyLabel,
   providerCapabilities,
   providerLabel,
@@ -58,10 +63,15 @@ function Chip({
   );
 }
 
+export interface AgentComposerHandle {
+  setDraft: (text: string) => void;
+}
+
 export function AgentComposer({
+  ref,
   provider,
-  value,
-  onChangeText,
+  path,
+  threadId,
   onSend,
   onInterrupt,
   onOpenSettings,
@@ -71,10 +81,11 @@ export function AgentComposer({
   sending,
   repoLabel,
 }: {
+  ref?: React.Ref<AgentComposerHandle>;
   provider: NativeAgentProvider;
-  value: string;
-  onChangeText: (next: string) => void;
-  onSend: () => void;
+  path: string;
+  threadId: string | null;
+  onSend: (text: string) => void;
   onInterrupt: () => void;
   onOpenSettings: () => void;
   settings: AgentSettingsSummary;
@@ -83,11 +94,24 @@ export function AgentComposer({
   sending: boolean;
   repoLabel: string;
 }) {
+  const [draft, setDraft] = React.useState(
+    () => loadAgentComposerDraft(provider, path, threadId).text
+  );
   const [height, setHeight] = React.useState(MIN_HEIGHT);
   const bottomInset = useBottomInset(8);
   const capabilities = providerCapabilities(provider);
-  const trimmed = value.trim();
+  const trimmed = draft.trim();
   const canSend = trimmed.length > 0 && !disabled && !sending;
+
+  React.useImperativeHandle(ref, () => ({ setDraft }), []);
+
+  React.useEffect(() => {
+    const timer = setTimeout(
+      () => saveAgentComposerDraft(provider, path, threadId, { text: draft, attachments: [] }),
+      300
+    );
+    return () => clearTimeout(timer);
+  }, [draft, path, provider, threadId]);
 
   return (
     <Animated.View
@@ -132,10 +156,10 @@ export function AgentComposer({
           intensity={40}
           style={{ flex: 1, minWidth: 0, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 4, opacity: disabled ? 0.6 : 1 }}>
           <TextInput
-            value={value}
+            value={draft}
             editable={!disabled}
             multiline
-            onChangeText={onChangeText}
+            onChangeText={setDraft}
             onContentSizeChange={(event) =>
               setHeight(
                 Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, event.nativeEvent.contentSize.height + 16))
@@ -165,7 +189,7 @@ export function AgentComposer({
           size="icon"
           accessibilityLabel={busy ? 'Steer the agent' : 'Send message'}
           disabled={!canSend}
-          onPress={onSend}
+          onPress={() => onSend(trimmed)}
           className="h-11 w-11 rounded-full">
           {sending ? (
             <Spinner size={15} className="text-primary-foreground" />
