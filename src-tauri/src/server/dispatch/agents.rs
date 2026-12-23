@@ -1,3 +1,14 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Mutex;
+
+use serde::Serialize;
+use serde_json::value::{to_raw_value, RawValue};
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+use crate::claude::pick_fields;
+
 static SESSION_OWNERS: once_cell::sync::Lazy<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
@@ -43,6 +54,229 @@ fn ensure_option_paths_allowed(
     Ok(())
 }
 
+const MAX_SENT_LISTS: usize = 8;
+
+static SENT_ROWS: once_cell::sync::Lazy<Mutex<HashMap<String, Vec<u64>>>> =
+    once_cell::sync::Lazy::new(Default::default);
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reply<F, C> {
+    Full(F),
+    Compact(C),
+}
+
+#[derive(Serialize)]
+struct Tagged<T> {
+    tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<T>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Row {
+    Known(usize),
+    Changed(Box<RawValue>),
+}
+
+fn is_compact(view: &Option<String>) -> bool {
+    view.as_deref() == Some("compact")
+}
+
+fn hash_of(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn raw_json(value: impl Serialize) -> Result<Box<RawValue>, String> {
+    to_raw_value(&value).map_err(|error| error.to_string())
+}
+
+fn tagged_value<T: Serialize>(
+    value: T,
+    view: &Option<String>,
+    known: Option<String>,
+) -> Result<Reply<T, Tagged<Box<RawValue>>>, String> {
+    if !is_compact(view) {
+        return Ok(Reply::Full(value));
+    }
+    let data = raw_json(value)?;
+    let tag = format!("{:016x}", hash_of(data.get()));
+    let data = (known.as_ref() != Some(&tag)).then_some(data);
+    Ok(Reply::Compact(Tagged { tag, data }))
+}
+
+fn tagged_rows<T: Serialize>(
+    rows: Vec<T>,
+    view: &Option<String>,
+    known: Option<String>,
+) -> Result<Reply<Vec<T>, Tagged<Vec<Row>>>, String> {
+    if !is_compact(view) {
+        return Ok(Reply::Full(rows));
+    }
+    let rows = rows.into_iter().map(raw_json).collect::<Result<Vec<_>, _>>()?;
+    let hashes: Vec<u64> = rows.iter().map(|row| hash_of(row.get())).collect();
+    let tag = format!("{:016x}", hash_of(&hashes));
+    if known.as_ref() == Some(&tag) {
+        return Ok(Reply::Compact(Tagged { tag, data: None }));
+    }
+    let mut sent = SENT_ROWS.lock().unwrap_or_else(|error| error.into_inner());
+    let previous: HashMap<u64, usize> = known
+        .and_then(|known| sent.get(&known))
+        .map(|hashes| hashes.iter().enumerate().map(|(at, hash)| (*hash, at)).collect())
+        .unwrap_or_default();
+    if sent.len() >= MAX_SENT_LISTS {
+        sent.clear();
+    }
+    let data = rows
+        .into_iter()
+        .zip(&hashes)
+        .map(|(row, hash)| previous.get(hash).map_or(Row::Changed(row), |at| Row::Known(*at)))
+        .collect();
+    sent.insert(tag.clone(), hashes);
+    Ok(Reply::Compact(Tagged { tag, data: Some(data) }))
+}
+
+type Fields<'a> = Vec<(String, &'a RawValue)>;
+
+fn fields(raw: &str) -> Option<Fields<'_>> {
+    pick_fields(raw, |_| true).ok()
+}
+
+fn field<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
+    Some(pick_fields(raw, |candidate| candidate == name).ok()?.pop()?.1.get())
+}
+
+fn rewrite<'a>(fields: Fields<'a>, mut edit: impl FnMut(&str, &'a str) -> Option<Cow<'a, str>>) -> Option<String> {
+    let mut object = String::from("{");
+    for (name, value) in fields {
+        let Some(value) = edit(&name, value.get()) else {
+            continue;
+        };
+        if object.len() > 1 {
+            object.push(',');
+        }
+        object.push_str(&serde_json::to_string(&name).ok()?);
+        object.push(':');
+        object.push_str(&value);
+    }
+    object.push('}');
+    Some(object)
+}
+
+fn or_raw(rewritten: Option<String>, raw: &str) -> Option<Cow<'_, str>> {
+    Some(rewritten.map_or(Cow::Borrowed(raw), Cow::Owned))
+}
+
+fn without(fields: Fields, unread: &[&str]) -> Option<String> {
+    rewrite(fields, |name, value| (!unread.contains(&name)).then_some(Cow::Borrowed(value)))
+}
+
+fn rewrite_items(raw: &str, edit: impl Fn(&str) -> Option<Cow<'_, str>>) -> Option<String> {
+    let items: Vec<&RawValue> = serde_json::from_str(raw).ok()?;
+    let items: Vec<Cow<str>> = items.into_iter().filter_map(|item| edit(item.get())).collect();
+    Some(format!("[{}]", items.join(",")))
+}
+
+fn without_inline_data(part: &str) -> Option<String> {
+    rewrite(fields(part)?, |name, value| {
+        if name == "source" && field(value, "type") == Some(r#""base64""#) {
+            return or_raw(without(fields(value)?, &["data"]), value);
+        }
+        Some(Cow::Borrowed(value))
+    })
+}
+
+fn tool_result(block: &str) -> Option<Cow<'_, str>> {
+    if field(block, "type") != Some(r#""tool_result""#) {
+        return None;
+    }
+    if !block.contains(r#""base64""#) {
+        return Some(Cow::Borrowed(block));
+    }
+    let rewritten = rewrite(fields(block)?, |name, value| match name {
+        "content" => or_raw(rewrite_items(value, |part| or_raw(without_inline_data(part), part)), value),
+        _ => Some(Cow::Borrowed(value)),
+    });
+    or_raw(rewritten, block)
+}
+
+fn unsigned_block(block: &str) -> Option<Cow<'_, str>> {
+    if !block.contains(r#""signature""#) || field(block, "type") != Some(r#""thinking""#) {
+        return Some(Cow::Borrowed(block));
+    }
+    or_raw(without(fields(block)?, &["signature"]), block)
+}
+
+fn is_read_stream_event(event: &str) -> bool {
+    match field(event, "type") {
+        Some(r#""content_block_start""# | r#""content_block_stop""#) => true,
+        Some(r#""content_block_delta""#) => {
+            !event.contains(r#""signature_delta""#)
+                || field(event, "delta").and_then(|delta| field(delta, "type")) != Some(r#""signature_delta""#)
+        }
+        _ => false,
+    }
+}
+
+fn assistant_message(message: &str) -> Option<String> {
+    rewrite(fields(message)?, |name, value| match name {
+        "content" => or_raw(rewrite_items(value, unsigned_block), value),
+        "id" | "model" => Some(Cow::Borrowed(value)),
+        _ => None,
+    })
+}
+
+fn user_message(message: &str) -> Option<String> {
+    rewrite(fields(message)?, |name, value| match name {
+        "content" => Some(rewrite_items(value, tool_result).unwrap_or_else(|| "[]".into()).into()),
+        _ => Some(Cow::Borrowed(value)),
+    })
+}
+
+fn compact_payload(raw: &str) -> Option<String> {
+    let payload = fields(raw)?;
+    let value = |name: &str| payload.iter().rfind(|(field, _)| field == name).map(|(_, value)| value.get());
+    match (value("type")?, value("subtype")) {
+        (r#""stream_event""#, _) => Some(match value("event").filter(|event| is_read_stream_event(event)) {
+            Some(event) => format!(r#"{{"type":"stream_event","event":{event}}}"#),
+            None => r#"{"type":"stream_event"}"#.into(),
+        }),
+        (r#""assistant""#, _) => rewrite(payload, |name, value| match name {
+            "message" => or_raw(assistant_message(value), value),
+            _ => Some(Cow::Borrowed(value)),
+        }),
+        (r#""user""#, _) => rewrite(payload, |name, value| match name {
+            "tool_use_result" => None,
+            "message" => or_raw(user_message(value), value),
+            _ => Some(Cow::Borrowed(value)),
+        }),
+        (r#""result""#, Some(r#""success""#)) if value("is_error") == Some("false") => {
+            without(payload, &["result", "modelUsage", "permission_denials"])
+        }
+        (r#""system""#, Some(r#""init""#)) => without(payload, &["tools", "slash_commands", "plugins"]),
+        (r#""system""#, Some(r#""hook_response""#)) => without(payload, &["output", "stdout", "stderr"]),
+        _ => None,
+    }
+}
+
+fn compact_event(raw: &str) -> Option<String> {
+    let (head, payload) = raw.split_once(r#""payload":"#)?;
+    let payload = compact_payload(payload.strip_suffix('}')?)?;
+    Some(format!(r#"{head}"payload":{payload}}}"#))
+}
+
+fn event_channel<T>(on_event: Channel<InvokeResponseBody>, compact: bool) -> Channel<T> {
+    Channel::new(move |body| {
+        on_event.send(match body {
+            InvokeResponseBody::Json(raw) if compact => InvokeResponseBody::Json(compact_event(&raw).unwrap_or(raw)),
+            body => body,
+        })
+    })
+}
+
 pub async fn dispatch(
     cmd: &str,
     args: impl std::borrow::Borrow<serde_json::Value>,
@@ -67,8 +301,10 @@ pub async fn dispatch(
             provider: String,
             session_id: String,
             options: Option<crate::agent_transport::AgentTransportOptions>,
-            on_event: chan crate::agent_transport::AgentStreamEvent
+            view: Option<String>,
+            on_event: chan InvokeResponseBody
         ) => {
+            let on_event = event_channel(on_event, is_compact(&view) && provider.trim().eq_ignore_ascii_case("claude"));
             match ensure_option_paths_allowed(ctx, options.as_ref()) {
                 Err(error) => Err(error),
                 Ok(()) => {
@@ -131,12 +367,20 @@ pub async fn dispatch(
             crate::agent_transport::opencode_delete_session(path, session_id).await
         }
 
-        "claude_list_sessions" (paths: Vec<String>) => {
-            crate::claude::claude_list_sessions(paths, None).await
+        "claude_list_sessions" (paths: Vec<String>, view: Option<String>, known: Option<String>) => {
+            crate::claude::claude_list_sessions(paths, None)
+                .await
+                .and_then(|sessions| tagged_rows(sessions, &view, known))
         }
 
-        "claude_read_session" (path: String, session_id: String) => {
-            crate::claude::claude_read_session(path, session_id, None).await
+        "claude_read_session" (path: String, session_id: String, view: Option<String>, known: Option<String>) => {
+            if is_compact(&view) {
+                crate::claude::claude_read_session_tail(path, session_id, known.unwrap_or_default(), None)
+                    .await
+                    .map(Reply::Compact)
+            } else {
+                crate::claude::claude_read_session(path, session_id, None).await.map(Reply::Full)
+            }
         }
 
         "claude_rename_session" (path: String, session_id: String, title: String) => {
@@ -326,8 +570,10 @@ pub async fn dispatch(
             crate::capability_market::agent_market_target_path(path, target, kind).await
         }
 
-        "cursor_list_sessions" (paths: Vec<String>) => {
-            crate::cursor::cursor_list_sessions(paths).await
+        "cursor_list_sessions" (paths: Vec<String>, view: Option<String>, known: Option<String>) => {
+            crate::cursor::cursor_list_sessions(paths)
+                .await
+                .and_then(|sessions| tagged_rows(sessions, &view, known))
         }
 
         "cursor_delete_session" (session_id: String) => {
@@ -346,12 +592,28 @@ pub async fn dispatch(
             crate::cursor::cursor_cli(args, cwd).await
         }
 
-        "agent_review_summary" (worktree_path: String, base_path: String, include_fingerprint: Option<bool>) => {
-            crate::agent_review::agent_review_summary(worktree_path, base_path, include_fingerprint).await
+        "agent_review_summary" (
+            worktree_path: String,
+            base_path: String,
+            include_fingerprint: Option<bool>,
+            view: Option<String>,
+            known: Option<String>
+        ) => {
+            crate::agent_review::agent_review_summary(worktree_path, base_path, include_fingerprint)
+                .await
+                .and_then(|summary| tagged_value(summary, &view, known))
         }
 
-        "agent_review_file_diff" (worktree_path: String, merge_base: String, file: String) => {
-            crate::agent_review::agent_review_file_diff(worktree_path, merge_base, file).await
+        "agent_review_file_diff" (
+            worktree_path: String,
+            merge_base: String,
+            file: String,
+            view: Option<String>,
+            known: Option<String>
+        ) => {
+            crate::agent_review::agent_review_file_diff(worktree_path, merge_base, file)
+                .await
+                .and_then(|diff| tagged_value(diff, &view, known))
         }
 
         "agent_review_commit_checked" (
@@ -410,6 +672,98 @@ mod tests {
         .await
         .expect("the command is dispatched");
         assert!(result.unwrap_err().contains("not shared"));
+    }
+
+    #[test]
+    fn compact_claude_frames_lose_only_what_the_phone_never_reads() {
+        let same = |frame: &str| (frame.to_string(), frame.to_string());
+        let pair = |full: &str, compact: &str| (full.to_string(), compact.to_string());
+        let cases = [
+            pair(
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a \"b\" ü"}},"session_id":"s","parent_tool_use_id":null,"uuid":"u"}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a \"b\" ü"}}}"#,
+            ),
+            pair(
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"x"}},"uuid":"u"}"#,
+                r#"{"type":"stream_event"}"#,
+            ),
+            pair(r#"{"type":"stream_event","event":{"type":"message_start","message":{"usage":{}}}}"#, r#"{"type":"stream_event"}"#),
+            pair(
+                r#"{"type":"assistant","message":{"id":"m","type":"message","model":"x","content":[{"type":"thinking","thinking":"t","signature":"s"},{"type":"tool_use","id":"1","name":"T","input":{"z":1,"signature":"kept","a":2}}],"usage":{"input_tokens":1}},"session_id":"s","uuid":"u"}"#,
+                r#"{"type":"assistant","message":{"id":"m","model":"x","content":[{"type":"thinking","thinking":"t"},{"type":"tool_use","id":"1","name":"T","input":{"z":1,"signature":"kept","a":2}}]},"session_id":"s","uuid":"u"}"#,
+            ),
+            pair(
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"x"},{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":"AAAA","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"tool_use_result":{"stdout":"o"},"uuid":"u"}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png"}},{"type":"image","source":{"type":"url","data":"kept"}}]},{"type":"tool_result","tool_use_id":"2","is_error":true,"content":"no"}]},"uuid":"u"}"#,
+            ),
+            pair(
+                r#"{"type":"user","message":{"role":"user","content":"hello"},"session_id":"s"}"#,
+                r#"{"type":"user","message":{"role":"user","content":[]},"session_id":"s"}"#,
+            ),
+            pair(
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"text","usage":{"input_tokens":1},"modelUsage":{},"permission_denials":[],"session_id":"s"}"#,
+                r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1},"session_id":"s"}"#,
+            ),
+            pair(
+                r#"{"type":"system","subtype":"init","tools":["Bash"],"mcp_servers":[],"slash_commands":["x"],"skills":["y"],"plugins":[]}"#,
+                r#"{"type":"system","subtype":"init","mcp_servers":[],"skills":["y"]}"#,
+            ),
+            pair(
+                r#"{"type":"system","subtype":"hook_response","hook_id":"h","output":"o","stdout":"o","stderr":"","exit_code":0}"#,
+                r#"{"type":"system","subtype":"hook_response","hook_id":"h","exit_code":0}"#,
+            ),
+            same(r#"{"type":"result","subtype":"success","is_error":true,"result":"limit reached"}"#),
+            same(r#"{"type":"result","subtype":"error_during_execution","is_error":false,"result":"x"}"#),
+            same(r#"{"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","input":{"tool_use_result":1}}}"#),
+            same(r#"{"type":"control_response","response":{"commands":[{"name":"x"}]}}"#),
+            same(r#"{"type":"system","subtype":"task_progress","output":"kept"}"#),
+            same(r#""a diagnostic line""#),
+            same("0"),
+        ];
+        for (full, compact) in cases {
+            let frame = |payload: &str| format!(r#"{{"sessionId":"s","sequence":7,"stream":"json","payload":{payload}}}"#);
+            assert_eq!(compact_event(&frame(&full)).unwrap_or(frame(&full)), frame(&compact));
+        }
+    }
+
+    #[test]
+    fn event_channels_pass_frames_through_unless_compact() {
+        let event = json!({"payload": {"tool_use_result": {"payload": 1}, "type": "user"}});
+        for (compact, expected) in [(false, event.to_string()), (true, r#"{"payload":{"type":"user"}}"#.to_string())] {
+            let (sender, sent) = std::sync::mpsc::channel();
+            let on_event = Channel::new(move |body| {
+                let InvokeResponseBody::Json(raw) = body else { unreachable!() };
+                sender.send(raw).unwrap();
+                Ok(())
+            });
+            event_channel(on_event, compact).send(event.clone()).unwrap();
+            assert_eq!(sent.recv().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn tagged_replies_send_changed_rows_only_and_stay_plain_without_the_view() {
+        let compact = Some("compact".to_string());
+        let list = |rows: Vec<&str>, view: &Option<String>, known: Option<&str>| {
+            serde_json::to_value(tagged_rows(rows, view, known.map(str::to_owned)).ok().unwrap()).unwrap()
+        };
+        assert_eq!(list(vec!["a", "b"], &None, Some("x")), json!(["a", "b"]));
+
+        let first = list(vec!["a", "b", "c"], &compact, Some(""));
+        assert_eq!(first["data"], json!(["a", "b", "c"]));
+        let tag = first["tag"].as_str().unwrap();
+        assert_eq!(list(vec!["a", "b", "c"], &compact, Some(tag)), json!({ "tag": tag }));
+        assert_eq!(list(vec!["B", "c", "a"], &compact, Some(tag))["data"], json!(["B", 2, 0]));
+        assert_eq!(list(vec!["a", "z"], &compact, Some("unknown"))["data"], json!(["a", "z"]));
+
+        let value = |known: Option<&str>, view: &Option<String>| {
+            serde_json::to_string(&tagged_value(json!({"diff": "+a"}), view, known.map(str::to_owned)).ok().unwrap()).unwrap()
+        };
+        assert_eq!(value(Some("x"), &None), r#"{"diff":"+a"}"#);
+        let reply: serde_json::Value = serde_json::from_str(&value(None, &compact)).unwrap();
+        assert_eq!(reply["data"], json!({"diff": "+a"}));
+        let tag = reply["tag"].as_str().unwrap();
+        assert_eq!(value(Some(tag), &compact), format!(r#"{{"tag":"{tag}"}}"#));
     }
 
     #[test]
