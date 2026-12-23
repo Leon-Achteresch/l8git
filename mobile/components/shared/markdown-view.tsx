@@ -81,6 +81,8 @@ function textClass(spans: readonly MdSpan[], ...classes: (string | undefined)[])
   return cn(...classes, spans.length > 0 && SPAN_CLASS);
 }
 
+const CHUNK_LINES = 12;
+
 const CodeLine = React.memo(function CodeLine({ line }: { line: string }) {
   return (
     <RNText numberOfLines={1} style={CODE_LINE}>
@@ -97,6 +99,10 @@ const CodeLine = React.memo(function CodeLine({ line }: { line: string }) {
   );
 });
 
+const CodeChunk = React.memo(function CodeChunk({ code }: { code: string }) {
+  return code.split('\n').map((line, index) => <CodeLine key={index} line={line} />);
+});
+
 function CodeBlock({ lang, lines }: { lang: string | null; lines: readonly string[] }) {
   return (
     <View className="bg-card overflow-hidden rounded-3xl">
@@ -111,8 +117,11 @@ function CodeBlock({ lang, lines }: { lang: string | null; lines: readonly strin
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ minWidth: '100%', paddingHorizontal: 16, paddingVertical: 12 }}>
         <View>
-          {lines.map((line, index) => (
-            <CodeLine key={index} line={line} />
+          {Array.from({ length: Math.ceil(lines.length / CHUNK_LINES) }, (_, index) => (
+            <CodeChunk
+              key={index}
+              code={lines.slice(index * CHUNK_LINES, (index + 1) * CHUNK_LINES).join('\n')}
+            />
           ))}
         </View>
       </ScrollView>
