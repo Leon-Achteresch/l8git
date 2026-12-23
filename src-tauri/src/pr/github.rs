@@ -28,6 +28,51 @@ pub(super) async fn github_request(
     req.send().await.map_err(|e| format!("GitHub: {e}"))
 }
 
+pub(super) type Revalidated<T> = Mutex<HashMap<String, (String, Instant, T)>>;
+
+const MAX_REVALIDATED: usize = 64;
+
+pub(super) async fn github_revalidated<T: Clone>(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    url: &str,
+    cache: &Revalidated<T>,
+    read: impl AsyncFnOnce(reqwest::Response) -> Result<T, String>,
+) -> Result<T, String> {
+    let entries = || cache.lock().unwrap_or_else(|error| error.into_inner());
+    let known = entries().get(url).map(|(etag, _, value)| (etag.clone(), value.clone()));
+    let mut request = github_builder(client, cred, reqwest::Method::GET, url);
+    if let Some((etag, _)) = &known {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+    let res = request.send().await.map_err(|e| format!("GitHub: {e}"))?;
+    let (etag, value) = match known {
+        Some(known) if res.status() == StatusCode::NOT_MODIFIED => known,
+        _ => {
+            let etag = header_value::<String>(&res, reqwest::header::ETAG.as_str());
+            let value = read(res).await?;
+            let Some(etag) = etag else { return Ok(value) };
+            (etag, value)
+        }
+    };
+    let mut entries = entries();
+    if entries.len() >= MAX_REVALIDATED && !entries.contains_key(url) {
+        entries.clear();
+    }
+    entries.insert(url.to_string(), (etag, Instant::now(), value.clone()));
+    crate::cache_sweep::schedule();
+    Ok(value)
+}
+
+pub(super) fn sweep_revalidated<T>(cache: &Revalidated<T>) -> bool {
+    let mut entries = cache.lock().unwrap_or_else(|error| error.into_inner());
+    entries.retain(|_, (_, used, _)| used.elapsed() < crate::cache_sweep::UNUSED_FOR);
+    if entries.is_empty() {
+        entries.shrink_to_fit();
+    }
+    !entries.is_empty()
+}
+
 pub(super) async fn github_read_json(res: reqwest::Response, host: &str) -> Result<Value, String> {
     github_read(res, host).await
 }
@@ -667,7 +712,7 @@ pub(super) async fn gh_checks(
     Ok(out)
 }
 
-fn gh_map_check_run(c: &Value) -> PrCheck {
+pub(super) fn gh_map_check_run(c: &Value) -> PrCheck {
     let outv = &c["output"];
     let text_raw = outv["text"].as_str().unwrap_or("");
     let output_text = if text_raw.is_empty() {
@@ -766,6 +811,48 @@ mod tests {
             reqwest::Client::builder().no_proxy().build().unwrap(),
             HttpsCredential { username: None, password: "fixture".into() },
         )
+    }
+
+    #[tokio::test]
+    async fn unchanged_lists_are_revalidated_and_never_outlive_access() {
+        use std::sync::atomic::{AtomicU16, AtomicU32, Ordering::SeqCst};
+        let (revision, status) = (Arc::new(AtomicU32::new(1)), Arc::new(AtomicU16::new(200)));
+        let (served, code) = (revision.clone(), status.clone());
+        let server = Fixture::start(move |line, headers| {
+            if code.load(SeqCst) != 200 {
+                return reply(code.load(SeqCst), "", "gone");
+            }
+            let etag = format!("\"{}\"", served.load(SeqCst));
+            if line.contains("/plain") {
+                return reply(200, "", "1");
+            }
+            if headers.to_ascii_lowercase().contains(&format!("if-none-match: {etag}")) {
+                return reply(304, "", "");
+            }
+            reply(200, &format!("ETag: {etag}\r\n"), &served.load(SeqCst).to_string())
+        });
+        let (client, cred) = setup();
+        let cache = Revalidated::<u64>::default();
+        let parsed = AtomicU32::new(0);
+        let read = async |path: &str| {
+            github_revalidated(&client, &cred, &format!("{}/{path}", server.url), &cache, async |res| {
+                parsed.fetch_add(1, SeqCst);
+                github_read::<u64>(res, "fixture").await
+            })
+            .await
+        };
+        assert_eq!((read("list").await, read("list").await, parsed.load(SeqCst)), (Ok(1), Ok(1), 1));
+        revision.store(2, SeqCst);
+        assert_eq!((read("list").await, read("list").await, parsed.load(SeqCst)), (Ok(2), Ok(2), 2));
+        assert_eq!((read("plain").await, cache.lock().unwrap().len()), (Ok(1), 1));
+        status.store(404, SeqCst);
+        assert!(read("list").await.unwrap_err().contains("404"));
+        assert!(sweep_revalidated(&cache));
+        for n in 0..MAX_REVALIDATED * 2 {
+            status.store(200, SeqCst);
+            read(&format!("list-{n}")).await.unwrap();
+        }
+        assert!(cache.lock().unwrap().len() <= MAX_REVALIDATED);
     }
 
     #[tokio::test]

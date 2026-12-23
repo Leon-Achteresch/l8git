@@ -35,7 +35,7 @@ export function usePrList(scope: RepoScope) {
     queryKey: hostQueryKey(hostId, repoPath, PR_DOMAIN, 'list'),
     enabled,
     staleTime: 30_000,
-    queryFn: () => invoke<PullRequest[]>('pr_list', { path: repoPath }),
+    queryFn: () => invoke<PullRequest[]>('pr_list', { path: repoPath, view: 'compact' }),
   });
 }
 
@@ -53,7 +53,8 @@ export function usePrConversation(scope: RepoScope, number: number) {
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, PR_DOMAIN, number, 'conversation'),
     enabled: enabled && Number.isFinite(number) && number > 0,
-    queryFn: () => invoke<PrConversation>('pr_conversation', { path: repoPath, number }),
+    queryFn: () =>
+      invoke<PrConversation>('pr_conversation', { path: repoPath, number, view: 'compact' }),
   });
 }
 
@@ -69,7 +70,8 @@ export function usePrChecks(scope: RepoScope, number: number) {
       )
         ? 15_000
         : false,
-    queryFn: () => invoke<RemoteCiCheck[]>('pr_checks', { path: repoPath, number }),
+    queryFn: () =>
+      invoke<RemoteCiCheck[]>('pr_checks', { path: repoPath, number, view: 'compact' }),
   });
 }
 

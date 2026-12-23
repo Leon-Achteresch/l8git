@@ -21,7 +21,6 @@ export type ProviderCapabilities = {
 
 export type PrReviewer = {
   login: string;
-  avatar: string | null;
 };
 
 export type PullRequest = {
@@ -30,19 +29,17 @@ export type PullRequest = {
   state: string;
   is_draft: boolean;
   author: string;
-  author_avatar: string | null;
   source_branch: string;
   target_branch: string;
-  html_url: string;
-  created_at: string;
   updated_at: string;
   labels: string[];
   reviewers: PrReviewer[];
-  provider: string;
-  node_id?: string | null;
 };
 
 export type PullRequestDetail = PullRequest & {
+  html_url: string;
+  created_at: string;
+  node_id?: string | null;
   body_markdown: string;
   mergeable: boolean | null;
   merge_commit_sha: string | null;
@@ -53,20 +50,15 @@ export type PullRequestDetail = PullRequest & {
 export type PrComment = {
   id: string;
   author: string;
-  author_avatar: string | null;
   created_at: string;
   body: string;
-  kind: string;
-  file_path: string | null;
-  line: number | null;
-  in_reply_to?: string | null;
-  thread_id?: string | null;
+  file_path?: string | null;
+  line?: number | null;
 };
 
 export type PrReview = {
   id: string;
   author: string;
-  author_avatar: string | null;
   state: string;
   submitted_at: string;
   body: string;

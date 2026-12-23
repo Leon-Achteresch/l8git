@@ -18,15 +18,12 @@ function pr(overrides: Partial<InboxPullRequest> & { number: number }): InboxPul
     state: 'open',
     is_draft: false,
     author: 'someone',
-    author_avatar: null,
     source_branch: 'feature',
     target_branch: 'main',
     html_url: '',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-02T00:00:00Z',
-    labels: [],
     reviewers: [],
-    provider: 'github',
     ...overrides,
   };
 }
@@ -38,7 +35,6 @@ function run(overrides: Partial<InboxWorkflowRun> & { id: number }): InboxWorkfl
     conclusion: 'success',
     workflow_id: 1,
     head_branch: 'main',
-    head_sha: 'abc',
     run_number: overrides.id,
     event: 'push',
     created_at: '2026-01-01T00:00:00Z',
@@ -69,7 +65,7 @@ describe('inbox aggregation', () => {
           pr({ number: 1, author: 'me', updated_at: '2026-01-05T00:00:00Z' }),
           pr({ number: 2, author: 'me', updated_at: `2026-01-0${6 + index}T00:00:00Z` }),
           pr({ number: 3, author: 'me', updated_at: 'invalid' }),
-          pr({ number: 4, reviewers: [{ login: 'Me', avatar: null }] }),
+          pr({ number: 4, reviewers: [{ login: 'Me' }] }),
         ],
         runs: [run({ id: index + 1, conclusion: 'failure' })],
       })
@@ -102,8 +98,8 @@ describe('inbox aggregation', () => {
         viewerLogin: 'Leon',
         prs: [
           pr({ number: 1, author: 'leon' }),
-          pr({ number: 2, author: 'mara', reviewers: [{ login: 'leon', avatar: null }] }),
-          pr({ number: 3, author: 'mara', reviewers: [{ login: 'kai', avatar: null }] }),
+          pr({ number: 2, author: 'mara', reviewers: [{ login: 'leon' }] }),
+          pr({ number: 3, author: 'mara', reviewers: [{ login: 'kai' }] }),
           pr({ number: 4, author: 'leon', state: 'closed' }),
         ],
       }),

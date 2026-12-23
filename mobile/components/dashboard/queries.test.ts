@@ -20,7 +20,12 @@ vi.mock('~/lib/repo/registry', () => ({
 
 import { hostQueryKey } from '~/lib/query';
 
-import { OVERVIEW_DOMAIN, wireOverviewRefresh, type RepoOverview } from './queries';
+import {
+  OVERVIEW_DOMAIN,
+  openPullRequestCount,
+  wireOverviewRefresh,
+  type RepoOverview,
+} from './queries';
 
 const HOST = 'host-a';
 const PATHS = ['/a', '/b', '/c'];
@@ -131,4 +136,11 @@ describe('wireOverviewRefresh', () => {
     expect(asked()).toEqual([['/b'], PATHS, ['/b'], PATHS]);
     expect(rows()).toEqual([0, 0, 0]);
   });
+});
+
+it('counts open pull requests from current and older hosts alike', () => {
+  const older = ['open', 'OPEN', 'draft', 'merged', 'closed', ''].map((state) => ({ state }));
+  expect(openPullRequestCount(older)).toBe(3);
+  expect(openPullRequestCount(3)).toBe(3);
+  expect(openPullRequestCount(0)).toBe(0);
 });

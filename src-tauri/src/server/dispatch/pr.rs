@@ -33,8 +33,8 @@ pub async fn dispatch(
             crate::pr::pr_list_page(path, page, history).await
         }
 
-        "pr_list" (path: String) => {
-            crate::pr::pr_list(path).await
+        "pr_list" (path: String, view: Option<String>, known: Option<String>) => {
+            crate::pr::pr_list_view(path, view, known).await
         }
 
         "pr_detail" (path: String, number: u64) => {
@@ -53,16 +53,16 @@ pub async fn dispatch(
             crate::pr::pr_file_patch(path, number, file, expected_head_sha, expected_base_sha).await
         }
 
-        "pr_conversation" (path: String, number: u64) => {
-            crate::pr::pr_conversation(path, number).await
+        "pr_conversation" (path: String, number: u64, view: Option<String>) => {
+            crate::pr::pr_conversation_view(path, number, view).await
         }
 
-        "pr_checks" (path: String, number: u64) => {
-            crate::pr::pr_checks(path, number).await
+        "pr_checks" (path: String, number: u64, view: Option<String>) => {
+            crate::pr::pr_checks_view(path, number, view).await
         }
 
-        "repo_commit_checks" (path: String) => {
-            crate::pr::repo_commit_checks(path).await
+        "repo_commit_checks" (path: String, view: Option<String>) => {
+            crate::pr::repo_commit_checks_view(path, view).await
         }
 
         "pr_add_comment" (
@@ -101,12 +101,12 @@ pub async fn dispatch(
             crate::pr::pr_checkout(path, number).await
         }
 
-        "list_workflow_runs" (path: String) => {
-            crate::pr::list_workflow_runs(path).await
+        "list_workflow_runs" (path: String, view: Option<String>) => {
+            crate::pr::list_workflow_runs_view(path, view).await
         }
 
-        "get_workflow_jobs" (path: String, run_id: u64) => {
-            crate::pr::get_workflow_jobs(path, run_id).await
+        "get_workflow_jobs" (path: String, run_id: u64, view: Option<String>) => {
+            crate::pr::get_workflow_jobs_view(path, run_id, view).await
         }
 
         "rerun_workflow" (path: String, run_id: u64) => {
@@ -162,8 +162,8 @@ pub async fn dispatch(
             crate::pr::save_workflow_file(path, filename, content).await
         }
 
-        "pr_provider_capabilities" (path: String) => {
-            crate::pr::pr_provider_capabilities(path).await
+        "pr_provider_capabilities" (path: String, view: Option<String>) => {
+            crate::pr::pr_provider_capabilities_view(path, view).await
         }
 
         "create_remote_repo" (
@@ -252,6 +252,25 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(err.err(), Some(crate::coded!(WorkflowExtension)));
+    }
+
+    #[tokio::test]
+    async fn only_the_inbox_view_shortens_the_provider_capabilities() {
+        let (ctx, _rx) = ctx();
+        let repo = std::env::temp_dir().join(format!("l8gitd-dispatch-pr-view-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/acme/app.git"]] {
+            assert!(crate::cmd::git_command().arg("-C").arg(&repo).args(args).status().unwrap().success());
+        }
+        let read = async |view: serde_json::Value| {
+            let args = json!({ "path": repo.to_string_lossy(), "view": view });
+            super::dispatch("pr_provider_capabilities", args, &ctx).await.unwrap().unwrap()
+        };
+        let full = serde_json::to_vec(&crate::pr::pr_provider_capabilities(repo.to_string_lossy().into()).await.unwrap()).unwrap();
+        let (missing, unknown, inbox) = (read(json!(null)).await, read(json!("other")).await, read(json!("inbox")).await);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert_eq!((missing, unknown), (full.clone(), full));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&inbox).unwrap(), json!({ "host": "github.com", "inbox": true }));
     }
 
     #[tokio::test]

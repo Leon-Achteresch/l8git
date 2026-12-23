@@ -11,7 +11,7 @@ import { LanguagesCard } from '~/components/dashboard/languages-card';
 import { PanelError } from '~/components/dashboard/panel';
 import {
   useBranchActivity,
-  useOpenPullRequests,
+  useOpenPullRequestCount,
   type RepoOverview,
 } from '~/components/dashboard/queries';
 import { RepoChips } from '~/components/dashboard/repo-chips';
@@ -70,7 +70,7 @@ export function HostSection({
   const selected = selectedPath ? (byPath.get(selectedPath) ?? null) : null;
 
   const branches = useBranchActivity(hostId, selectedPath);
-  const prs = useOpenPullRequests(hostId, selectedPath);
+  const prs = useOpenPullRequestCount(hostId, selectedPath);
 
   const activeBranches = React.useMemo(() => {
     if (!branches.data) {
@@ -85,12 +85,7 @@ export function HostSection({
     }).length;
   }, [branches.data]);
 
-  const openPrs = React.useMemo(() => {
-    if (!prs.data) {
-      return null;
-    }
-    return prs.data.filter((pr) => (pr.state ? pr.state.toLowerCase() === 'open' : true)).length;
-  }, [prs.data]);
+  const openPrs = prs.data ?? null;
 
   return (
     <Animated.View

@@ -1,4 +1,4 @@
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQueryClient, type QueryFunctionContext } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { getClient, useOnlineHostIds } from '~/lib/connections';
@@ -9,14 +9,11 @@ import {
 import {
   inboxBadgeCount,
   inboxSectionsForRepo,
+  loadRepoInbox,
   mergeInboxSections,
-  normalizeHost,
-  type InboxProviderCapabilities,
-  type InboxPullRequest,
-  type InboxRepoBase,
   type InboxRepoError,
   type InboxSections,
-  type InboxWorkflowRun,
+  type RepoInbox,
 } from '~/lib/inbox';
 import { hostQueryKey } from '~/lib/query';
 import { usePendingApprovalCount, usePendingApprovals } from '~/lib/agents/approvals';
@@ -40,76 +37,12 @@ export type InboxAgentItem = {
   updatedAt: string;
 };
 
-type RepoInboxPayload = {
-  input: InboxRepoBase | null;
-  providerHost: string | null;
-  error: InboxRepoError | null;
-};
-
-async function loadRepoInbox(
-  hostId: string,
-  path: string,
-  repoName: string
-): Promise<RepoInboxPayload> {
-  const client = getClient(hostId);
-  if (!client) {
-    throw new Error('host is offline');
-  }
-
-  let caps: InboxProviderCapabilities;
-  try {
-    caps = await client.request<InboxProviderCapabilities>('pr_provider_capabilities', { path });
-  } catch {
-    return { input: null, providerHost: null, error: null };
-  }
-
-  const providerHost = normalizeHost(caps.host) || null;
-
-  const [prsResult, defaultBranchResult, runsResult] = await Promise.all([
-    client.request<InboxPullRequest[]>('pr_list', { path }).then(
-      (value) => ({ ok: true as const, value }),
-      (cause) => ({ ok: false as const, cause })
-    ),
-    client.request<string | null>('pr_default_branch', { path }).catch(() => null),
-    caps.can_workflows
-      ? client.request<InboxWorkflowRun[]>('list_workflow_runs', { path }).catch(() => [])
-      : Promise.resolve<InboxWorkflowRun[]>([]),
-  ]);
-
-  let prs: InboxPullRequest[] = [];
-  let error: InboxRepoError | null = null;
-  if (prsResult.ok) {
-    prs = prsResult.value;
-  } else {
-    error = {
-      hostId,
-      path,
-      repoName,
-      message:
-        prsResult.cause instanceof Error ? prsResult.cause.message : String(prsResult.cause),
-    };
-  }
-
-  const defaultBranch = defaultBranchResult;
-  const runs = runsResult;
-
-  if (error && prs.length === 0 && runs.length === 0) {
-    return { input: null, providerHost, error };
-  }
-
-  return {
-    input: { hostId, path, repoName, prs, runs, defaultBranch },
-    providerHost,
-    error,
-  };
-}
-
 export type InboxState = {
   sections: InboxSections;
   agents: InboxAgentItem[];
   errors: InboxRepoError[];
   loading: boolean;
-  fetching: boolean;
+  retrying: boolean;
   failed: boolean;
   repoCount: number;
   hostCount: number;
@@ -169,7 +102,17 @@ export function useInboxRepos(): InboxRepoTarget[] {
 
 const inboxQuery = (repo: InboxRepoTarget) => ({
   queryKey: hostQueryKey(repo.hostId, repo.path, INBOX_DOMAIN),
-  queryFn: () => loadRepoInbox(repo.hostId, repo.path, repo.name),
+  queryFn: ({ client, queryKey }: QueryFunctionContext) => {
+    const host = getClient(repo.hostId);
+    if (!host) {
+      throw new Error('host is offline');
+    }
+    return loadRepoInbox(
+      (cmd, args) => host.request(cmd, args),
+      repo,
+      client.getQueryData<RepoInbox>(queryKey)
+    );
+  },
   staleTime: INBOX_STALE_MS,
   refetchInterval: INBOX_REFETCH_MS,
   retry: 1,
@@ -221,7 +164,7 @@ export function useInbox(): InboxState & { refresh: () => Promise<void> } {
         sections: mergeInboxSections(repoSections),
         errors,
         loading: results.some((result) => result.isPending),
-        fetching: results.some((result) => result.isFetching),
+        retrying: errors.length > 0 && results.some((result) => result.isFetching),
         failed,
         repoCount: repos.length,
         hostCount: new Set(repos.map((repo) => repo.hostId)).size,
