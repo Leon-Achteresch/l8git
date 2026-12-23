@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CalendarHeatmap } from "@/components/dashboard/calendar-heatmap";
@@ -10,7 +10,7 @@ import { buildDailySeries, selectStreaks } from "@/lib/dashboard-aggregations";
 
 const HEATMAP_DAYS = 364;
 
-export function HeatmapPanel({ path, className }: { path: string | null; className?: string }) {
+export const HeatmapPanel = memo(function HeatmapPanel({ path, className }: { path: string | null; className?: string }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
   const { data, loading, error } = useActivityBuckets(path, HEATMAP_DAYS, "day");
@@ -73,7 +73,7 @@ export function HeatmapPanel({ path, className }: { path: string | null; classNa
       </CardContent>
     </Card>
   );
-}
+});
 
 function HeatStat({ label, value }: { label: string; value: string }) {
   return (

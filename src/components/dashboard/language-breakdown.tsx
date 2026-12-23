@@ -1,6 +1,6 @@
 import { formatBackendError } from '@/lib/backend-error';
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,7 +24,7 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[idx]}`;
 }
 
-export function LanguageBreakdown({ path }: { path: string | null }) {
+export const LanguageBreakdown = memo(function LanguageBreakdown({ path }: { path: string | null }) {
   const { t } = useTranslation();
   const [stats, setStats] = useState<LanguageStat[]>([]);
   const [loading, setLoading] = useState(false);
@@ -102,4 +102,4 @@ export function LanguageBreakdown({ path }: { path: string | null }) {
       </ul>
     </div>
   );
-}
+});
