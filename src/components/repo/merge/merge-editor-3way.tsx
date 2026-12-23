@@ -15,6 +15,7 @@ import { resolveTheme, getStoredTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Save } from "lucide-react";
 import { applyConflictSuggestion } from "@/lib/ai/conflict-suggest";
+import { useDiffModels } from "@/lib/use-diff-models";
 import { useMergeDecorations } from "./use-merge-decorations";
 import { useResultEditor } from "./use-result-editor";
 import { useConflictAi } from "./use-conflict-ai";
@@ -109,6 +110,8 @@ export function MergeEditor3Way({
   const { t } = useTranslation();
   const sideLabels = conflictSideLabels(t, rebaseState);
   const theme = useMonacoTheme();
+  const oursModels = useDiffModels();
+  const theirsModels = useDiffModels();
   const { text: resultText, setText: setResultText, editor, monaco, onChange, onMount } = useResultEditor(versions.current);
   const [activeBlockIdx, setActiveBlockIdx] = useState(0);
   const initialScrollDone = useRef(false);
@@ -224,6 +227,7 @@ export function MergeEditor3Way({
               modified={versions.ours}
               theme={theme}
               options={BASE_DIFF_OPTIONS}
+              {...oursModels}
             />
           </div>
         </div>
@@ -239,6 +243,7 @@ export function MergeEditor3Way({
               modified={versions.theirs}
               theme={theme}
               options={BASE_DIFF_OPTIONS}
+              {...theirsModels}
             />
           </div>
         </div>
