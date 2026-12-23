@@ -3,7 +3,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 const { withNativeWind } = require('nativewind/metro');
 
 const { writeMobileLocale } = require('./metro-locale');
-const { isPrunedModule } = require('./metro-prune');
+const { isPrunedModule, isPrunedPolyfill } = require('./metro-prune');
 
 const projectRoot = __dirname;
 const repoRoot = path.resolve(projectRoot, '..');
@@ -17,6 +17,8 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(repoRoot, 'node_modules'),
 ];
+
+config.serializer.processModuleFilter = (module) => !isPrunedPolyfill(module.path);
 
 const aliases = [
   ['@desktop/', desktopSrc],
