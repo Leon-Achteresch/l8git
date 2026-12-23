@@ -258,7 +258,7 @@ export function PaletteShortcut({ title, children }: { title: string; children: 
     <span
       data-slot="command-shortcut"
       title={title}
-      className="ml-auto text-xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground"
+      className="ml-auto font-keycap text-xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground"
     >
       {children}
     </span>

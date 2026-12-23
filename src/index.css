@@ -151,6 +151,7 @@
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-keycap: 'Geist Variable', ui-sans-serif, system-ui, sans-serif, 'Lucida Grande';
     --font-mono:
         'Geist Mono Variable', ui-monospace, 'SF Mono', 'Menlo', 'Monaco',
         'Cascadia Mono', monospace;
