@@ -17,7 +17,7 @@ import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Save } from "lu
 import { applyConflictSuggestion } from "@/lib/ai/conflict-suggest";
 import { useDiffModels } from "@/lib/use-diff-models";
 import { useMergeDecorations } from "./use-merge-decorations";
-import { useResultEditor } from "./use-result-editor";
+import { isTyping, useResultEditor } from "./use-result-editor";
 import { useConflictAi } from "./use-conflict-ai";
 import { ConflictAiPreview, ConflictAiToolbar } from "./conflict-ai-panel";
 
@@ -125,11 +125,6 @@ export function MergeEditor2Way({
     baseFile: versions.base,
   });
 
-  useEffect(() => {
-    setResultText(versions.current);
-    setActiveBlockIdx(0);
-  }, [versions.current]);
-
   const hasConflicts = hasUnresolvedConflicts(resultText);
   const activeBlock: ConflictBlock | undefined = blocks[activeBlockIdx];
 
@@ -188,8 +183,7 @@ export function MergeEditor2Way({
   useEffect(() => {
     if (!hasConflicts) return;
     function onKey(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (isTyping(e)) return;
       if (e.key === "ArrowLeft") { e.preventDefault(); prevBlock(); }
       else if (e.key === "ArrowRight") { e.preventDefault(); nextBlock(); }
       else if (e.key === "1") accept("ours");

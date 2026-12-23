@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 declare global {
   interface Window {
     __overrides: Record<string, (args: Record<string, unknown>) => unknown>;
+    __copied: string[];
   }
 }
 
@@ -296,4 +297,135 @@ test('settings search filters sections, survives fast retyping and clears', asyn
   await clear.click();
   await expect(search).toHaveValue('');
   await expect(headings).toHaveText([single!]);
+});
+
+test('a large CI log mounts nearby lines only and stays searchable, selectable and scrollable to its end', async ({ page }) => {
+  await overrideCommands(page);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.addInitScript(() => {
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { window.__copied.push(text); } } });
+    const lines = Array.from({ length: 2500 }, (_, i) =>
+      `2026-11-01T10:00:00.0000000Z ${i === 40 ? '##[error]first failure' : `line ${i}${i === 700 ? ' needle' : ''}${i === 900 ? ' wide'.repeat(80) : ''}${i === 2300 ? ' needle' : ''}`}`);
+    window.__overrides.hub_download = () => ({ base64: btoa(lines.join('\n')), content_type: 'text/plain', file_name: 'log.txt', size: 1 });
+  });
+  await page.goto('/?scene=ghfx-ci&lang=en');
+  await expect(page.locator('#ghci-run')).toHaveValue('1', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Load log' }).click();
+  const log = page.getByRole('log');
+  const line = (i: number) => log.locator(`[data-line="${i}"]`);
+  await expect(line(0)).toBeVisible();
+  expect(await log.locator('[data-line]').count()).toBeLessThan(250);
+  const width = await log.evaluate(element => element.scrollWidth);
+  expect(width).toBeGreaterThan(2000);
+
+  await page.getByRole('textbox', { name: 'Search log' }).fill('needle');
+  await page.keyboard.press('Enter');
+  await expect(line(700)).toBeInViewport();
+  await expect(line(690)).toBeInViewport();
+  await expect(line(700)).toHaveClass(/outline-primary/);
+  await page.keyboard.press('Enter');
+  await expect(line(2300)).toBeInViewport();
+  await page.keyboard.press('Shift+Enter');
+  await expect(line(700)).toBeInViewport();
+
+  await line(700).getByRole('button').click();
+  await line(704).getByRole('button').click({ modifiers: ['Shift'] });
+  await expect(log.locator('.bg-primary\\/20')).toHaveCount(5);
+  await page.getByRole('button', { name: 'Copy selection' }).click();
+  await expect.poll(() => page.evaluate(() => window.__copied)).toEqual(['line 700 needle\nline 701\nline 702\nline 703\nline 704']);
+
+  await page.getByRole('switch', { name: 'Timestamps' }).click();
+  await expect(line(700)).toContainText('2026-11-01T10:00:00');
+  await page.getByRole('switch', { name: 'Timestamps' }).click();
+
+  for (let i = 0; i < 3; i++) {
+    const earlier = page.getByRole('button', { name: 'Earlier' });
+    if (await earlier.isEnabled()) await earlier.click();
+  }
+  await log.evaluate(element => { element.scrollTop = 0; });
+  await expect(line(0)).toBeInViewport();
+  expect(await log.evaluate(element => element.scrollWidth)).toBe(width);
+  await log.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(line(999)).toBeInViewport();
+  await page.getByRole('button', { name: 'Later' }).click();
+  await log.evaluate(element => { element.scrollTop = 0; });
+  await expect(line(1000)).toBeInViewport();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('ControlOrMeta+a');
+  const selected = await page.evaluate(() => getSelection()!.toString());
+  for (const i of [1000, 1300, 1600, 1999]) expect(selected).toContain(`line ${i}\n`);
+  await log.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(line(1999)).toBeInViewport();
+  await page.getByRole('button', { name: 'Later' }).click();
+  await expect(line(2499)).toBeInViewport();
+});
+
+test('submodule rows keep selection, menus and the problem filter in a large list', async ({ page }) => {
+  await overrideCommands(page);
+  await openApp(page);
+  await page.evaluate(() => {
+    window.__overrides.list_submodules = () => Array.from({ length: 200 }, (_, i) => ({
+      name: `lib-${i}`, path: `vendor/lib-${String(i).padStart(3, '0')}`, url: `https://example.com/lib-${i}.git`, commit: 'a'.repeat(40),
+      status: i % 50 === 49 ? 'uninitialized' : 'initialized', branch: 'main', description: null, remote_commit: null, behind_count: i % 10 === 1 ? 2 : 0, local_changes: 0, is_detached: false, gitmodules_raw: '',
+    }));
+  });
+  await setTab(page, 'submodules');
+  const row = (i: number) => page.locator('button', { hasText: `lib-${String(i).padStart(3, '0')}` });
+  const rows = page.locator('button', { hasText: /lib-\d{3}/ });
+  await expect(row(0)).toBeVisible();
+
+  await row(0).evaluate(element => { const scroller = element.closest('[data-radix-scroll-area-viewport]')!; scroller.scrollTop = scroller.scrollHeight; });
+  await expect(row(199)).toBeInViewport();
+  await row(198).click();
+  await expect(row(198).and(page.locator('[data-active=true]'))).toBeVisible();
+  await row(197).click();
+  await expect(row(197).and(page.locator('[data-active=true]'))).toBeVisible();
+  await expect(row(198).and(page.locator('[data-active=true]'))).toHaveCount(0);
+  await row(196).first().click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Copy URL' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: /with issues/ }).click();
+  await expect(rows.first()).toContainText('lib-001');
+  await expect(row(11).first()).toBeVisible();
+  await expect(row(2)).toHaveCount(0);
+});
+
+test('worktree cards keep selection, menus and a locked state after a refresh', async ({ page }) => {
+  await overrideCommands(page);
+  await openApp(page);
+  await page.evaluate(() => {
+    const entries = Array.from({ length: 80 }, (_, i) => ({
+      path: `/tmp/worktrees/card-${String(i).padStart(2, '0')}`, branch: `topic/${i}`, head: 'b'.repeat(40), head_oid: 'b'.repeat(40),
+      is_main: i === 0, is_bare: false, is_locked: false, lock_reason: null as string | null, is_prunable: false, prunable_reason: null,
+    }));
+    window.__overrides.list_worktrees = () => entries.map(entry => ({ ...entry }));
+    window.__overrides.git_worktree_unlock = () => { entries[2].is_locked = false; return ''; };
+    window.__overrides.lock_card = () => { entries[2].is_locked = true; entries[2].lock_reason = 'busy'; return ''; };
+  });
+  await setTab(page, 'worktrees');
+  const card = (i: number) => page.locator(`[data-worktree-path="/tmp/worktrees/card-${String(i).padStart(2, '0')}"]`);
+  await expect(card(0)).toBeVisible();
+  await card(1).click();
+  await expect(card(1)).toHaveAttribute('aria-pressed', 'true');
+  await card(2).click();
+  await expect(card(1)).toHaveAttribute('aria-pressed', 'false');
+  await card(2).click();
+  await expect(card(2)).toHaveAttribute('aria-pressed', 'false');
+
+  await card(2).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Lock…' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem')).toHaveCount(0);
+  await page.evaluate(() => window.__overrides.lock_card({}));
+  await page.getByRole('button', { name: 'Refresh', exact: true }).last().click();
+  await expect(card(2)).toContainText('Locked');
+  await card(2).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Unlock' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Show more entries' }).click();
+  await expect(card(60)).toBeFocused();
+  await expect(card(79)).toBeAttached();
 });
