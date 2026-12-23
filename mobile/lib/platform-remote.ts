@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { setPlatform, type PlatformIpc, type PlatformSecrets } from '@desktop/lib/platform';
 
 import { useAgentBinding } from './agents/binding';
-import { agentHostRequest } from './agents/compact-host';
+import { agentHostRequest, withKeptRows } from './agents/compact-host';
 import { getClient, requireActiveClient, requireClient, useConnections } from './connections';
 import { channelArg } from './protocol/client';
 
@@ -44,7 +44,8 @@ export const remotePlatform: PlatformIpc = {
     const client = hostId ? requireClient(hostId) : requireActiveClient();
     return agentHostRequest(client, cmd, args) as Promise<T>;
   },
-  channel: <T,>(onMessage: (message: T) => void) => channelArg(onMessage),
+  channel: <T,>(onMessage: (message: T) => void) =>
+    channelArg<T>((message) => onMessage(withKeptRows(message))),
   listen: (event, callback) => {
     let boundTo = targetHostId();
     let boundEpoch = useConnections.getState().clientEpoch;
