@@ -1,7 +1,26 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, type FetchQueryOptions } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const request = vi.fn();
+const hooks = vi.hoisted(() => ({
+  client: undefined as unknown,
+  queries: [] as unknown[],
+  effects: [] as (() => unknown)[],
+}));
+
+vi.mock('react', async (load) => ({
+  ...(await load<typeof import('react')>()),
+  useCallback: (callback: unknown) => callback,
+  useEffect: (effect: () => void) => void hooks.effects.push(effect),
+}));
+vi.mock('@tanstack/react-query', async (load) => ({
+  ...(await load<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => hooks.client,
+  useQuery: (options: unknown) => {
+    hooks.queries.push(options);
+    return { data: undefined, dataUpdatedAt: 0 };
+  },
+}));
 
 vi.mock('~/lib/connections', () => ({
   getClient: () => ({ request }),
@@ -11,7 +30,7 @@ vi.mock('~/lib/connections', () => ({
 }));
 vi.mock('~/lib/repo/registry', () => ({ useRepoRegistry: () => undefined }));
 
-import { changeCountKey, changeCountQuery, repoStatusKey } from './queries';
+import { changeCountKey, changeCountQuery, repoStatusKey, useChangeCount } from './queries';
 import type { RepoFullStatus } from './types';
 
 const HOST = 'host-a';
@@ -44,6 +63,7 @@ const load = () => client.fetchQuery({ ...changeCountQuery(client, HOST, REPO), 
 beforeEach(() => {
   request.mockReset();
   client = new QueryClient();
+  hooks.client = client;
 });
 
 afterEach(() => client.clear());
@@ -110,5 +130,36 @@ describe('changeCountQuery', () => {
   it('reports host errors', async () => {
     request.mockRejectedValue(new Error('not a git repository'));
     await expect(load()).rejects.toThrow('not a git repository');
+  });
+});
+
+function ChangesStat(statusOpen: boolean) {
+  hooks.queries.length = 0;
+  hooks.effects.length = 0;
+  useChangeCount(HOST, REPO, true, statusOpen);
+  const [status, count] = hooks.queries as FetchQueryOptions[];
+  return { status, count, cleanup: hooks.effects[0]() as (() => void) | undefined };
+}
+
+describe('useChangeCount', () => {
+  it('drops a file list that is still loading when the status tab closes', async () => {
+    let answer: (status: RepoFullStatus) => void = () => undefined;
+    request.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const open = ChangesStat(true);
+    const loading = client.fetchQuery(open.status).catch(() => undefined);
+
+    open.cleanup?.();
+    request.mockResolvedValue(7);
+    expect(await client.fetchQuery(ChangesStat(false).count)).toBe(7);
+
+    answer(fullStatus(3));
+    await loading;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.getQueryData(repoStatusKey(HOST, REPO))).toBeUndefined();
+    expect(client.getQueryData(changeCountKey(HOST, REPO))).toBe(7);
+  });
+
+  it('has nothing to cancel while another tab is open', () => {
+    expect(ChangesStat(false).cleanup).toBeUndefined();
   });
 });
