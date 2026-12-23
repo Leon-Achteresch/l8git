@@ -91,7 +91,7 @@ strip = true
 panic = "abort"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
