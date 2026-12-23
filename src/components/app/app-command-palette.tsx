@@ -51,6 +51,7 @@ import {
   Wrench,
   Link2,
   ChevronRight,
+  Telescope,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -321,6 +322,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
     void router.navigate({ to: "/" });
   }, [router, setRepoSidebarTab]);
   const openReflogView = useUiStore((s) => s.openReflogView);
+  const openTimeTravel = useUiStore((s) => s.openTimeTravel);
   const openCommandLog = useUiStore((s) => s.openCommandLog);
   const openBlameEditor = useUiStore((s) => s.openBlameEditor);
   const toggleTerminal = useTerminalStore((s) => s.toggleVisible);
@@ -675,6 +677,17 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             },
           },
           {
+            id: "action:time-travel",
+            group: "views",
+            label: t("timeTravel.openTitle"),
+            icon: <Telescope className="size-3.5" />,
+            keywords: "time travel zeitreise history timeline hotspots authors autoren video",
+            onSelect: () => {
+              setOpen(false);
+              openTimeTravel(activePath);
+            },
+          },
+          {
             id: "action:command-log",
             group: "views",
             label: t("appSearch.actionCommandLog"),
@@ -962,6 +975,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
     openPaths,
     recentPaths,
     openReflogView,
+    openTimeTravel,
     openTerminalTab,
     pickRepo,
     repoTerminalKind,

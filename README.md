@@ -61,6 +61,7 @@ Instead of switching between windows or terminals, l8git puts every repository o
 - **Universal undo** — reverse the last merge, rebase, reset, cherry-pick, revert, commit or amend; never uses `--hard`
 - **Reflog view** — inspect previous commits, create rescue branches without checkout, and confirm resets against pinned target and HEAD hashes
 - **Activity and recovery** — running operations, cancellation, recent failures, fetch retry, Undo and Reflog in one place
+- **Repo time travel** — scrub, play or rewind through the main line as an animated file tree with authors and hotspots, and save the ride as a local video
 - **Git command log** — every git command l8git runs, with duration and exit status
 
 ### Stacked Branches

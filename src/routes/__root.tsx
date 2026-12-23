@@ -25,6 +25,12 @@ const ReflogPage = lazy(() =>
   })),
 );
 
+const TimeTravelPage = lazy(() =>
+  import("@/components/repo/time-travel/time-travel-page").then((m) => ({
+    default: m.TimeTravelPage,
+  })),
+);
+
 const GitCommandLogPage = lazy(() =>
   import("@/components/repo/cmdlog/git-command-log-page").then((m) => ({
     default: m.GitCommandLogPage,
@@ -96,6 +102,8 @@ function RootFrame({ children }: { children: ReactNode }) {
   const uiScale = useWorkspacePrefs((s) => s.uiScale);
   const reflogViewPath = useUiStore((s) => s.reflogViewPath);
   const closeReflogView = useUiStore((s) => s.closeReflogView);
+  const timeTravelPath = useUiStore((s) => s.timeTravelPath);
+  const closeTimeTravel = useUiStore((s) => s.closeTimeTravel);
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const closeCommandLog = useUiStore((s) => s.closeCommandLog);
   const updateDialogRequested = useAppUpdateDialogRequested();
@@ -130,13 +138,18 @@ function RootFrame({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <ContextReviewDialog open={contextReviewPending} />
-      {children}
+      <div id="app-content" className="contents">{children}</div>
       <div aria-live="off" className="contents">
         <Toaster />
       </div>
       {reflogViewPath && (
         <Suspense fallback={null}>
           <ReflogPage path={reflogViewPath} onClose={closeReflogView} />
+        </Suspense>
+      )}
+      {timeTravelPath && (
+        <Suspense fallback={null}>
+          <TimeTravelPage path={timeTravelPath} onClose={closeTimeTravel} />
         </Suspense>
       )}
       {commandLogOpen && (

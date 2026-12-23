@@ -560,6 +560,7 @@ export function CommitList({
       matchIndices.length > 0;
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useUiStore.getState().timeTravelPath) return;
       if (e.defaultPrevented) return;
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
