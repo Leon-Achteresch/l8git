@@ -86,6 +86,7 @@ type ChunkedListBaseProps = {
   /** `div` for rows that are not list items. */
   as?: "ul" | "div";
   deferred?: boolean;
+  renderAll?: boolean;
 };
 
 export type ChunkedListProps<T = never> =
@@ -109,6 +110,7 @@ export function ChunkedList<T = never>({
   rowRem,
   as: List = "ul",
   deferred,
+  renderAll = false,
   children,
   items,
   getKey,
@@ -155,7 +157,7 @@ export function ChunkedList<T = never>({
   const reveal = (ids: number[]) =>
     setRendered((prev) => (ids.every((id) => prev.has(id)) ? prev : new Set([...prev, ...ids])));
   // Without IntersectionObserver (tests, old engines) every chunk renders.
-  const isRendered = (id: number) => !hasObserver || rendered.has(id);
+  const isRendered = (id: number) => renderAll || !hasObserver || rendered.has(id);
   // Sizes too: a filter that shrinks chunks without changing their ids slides others into view.
   const chunkIds = chunks.map((c) => `${c.id}:${c.keys.length}`).join(",");
   const observer = useRef<{ io: IntersectionObserver; root: HTMLElement | null; watched: WeakSet<Element> } | null>(null);
