@@ -101,23 +101,28 @@ export const ChangeRow = React.memo(function ChangeRow({
   onLongPress,
 }: ChangeRowProps) {
   const ref = React.useRef<SwipeableMethods | null>(null);
+  const [touched, setTouched] = React.useState(Platform.OS === 'web');
+  const markTouched = React.useCallback(() => setTouched(true), []);
 
   const renderActions = React.useCallback(
-    (progress: SharedValue<number>) => (
-      <View className="flex-row">
-        {actions.map((action, index) => (
-          <ActionButton
-            key={action.key}
-            action={action}
-            index={index}
-            count={actions.length}
-            progress={progress}
-            close={() => ref.current?.close()}
-          />
-        ))}
-      </View>
-    ),
-    [actions]
+    (progress: SharedValue<number>) =>
+      touched ? (
+        <View className="flex-row">
+          {actions.map((action, index) => (
+            <ActionButton
+              key={action.key}
+              action={action}
+              index={index}
+              count={actions.length}
+              progress={progress}
+              close={() => ref.current?.close()}
+            />
+          ))}
+        </View>
+      ) : (
+        <View style={{ width: ACTION_WIDTH * actions.length }} />
+      ),
+    [actions, touched]
   );
 
   const row = (
@@ -146,13 +151,14 @@ export const ChangeRow = React.memo(function ChangeRow({
       rightThreshold={ACTION_WIDTH * 0.55}
       overshootRight={false}
       enableTrackpadTwoFingerGesture
+      onSwipeableOpenStartDrag={markTouched}
       onSwipeableWillOpen={() => {
         if (Platform.OS !== 'web') {
           void Haptics.selectionAsync();
         }
       }}
       renderRightActions={renderActions}>
-      {row}
+      <View onTouchStart={markTouched}>{row}</View>
     </ReanimatedSwipeable>
   );
 });
