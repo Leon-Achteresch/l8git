@@ -66,3 +66,35 @@ export async function typeInPrompt(page: Page, text: string) {
   await expect(prompt(page)).toBeFocused();
   await prompt(page).pressSequentially(text);
 }
+
+type Fiber = { alternate: Fiber | null; child: Fiber | null; sibling: Fiber | null; flags: number; type: unknown };
+
+export async function countRenders(page: Page) {
+  await page.addInitScript(() => {
+    const work = { renders: 0 };
+    Object.assign(window, { __renderWork: work });
+    const walk = (fiber: Fiber, previous: Fiber | null) => {
+      if (typeof fiber.type !== 'string' && fiber.flags & 1) work.renders += 1;
+      if (previous && fiber.child === previous.child) return;
+      for (let child = fiber.child; child; child = child.sibling) walk(child, child.alternate);
+    };
+    Object.assign(window, {
+      __REACT_DEVTOOLS_GLOBAL_HOOK__: {
+        renderers: new Map(),
+        supportsFiber: true,
+        inject: () => 1,
+        onScheduleFiberRoot() {},
+        onCommitFiberUnmount() {},
+        onPostCommitFiberRoot() {},
+        onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+          walk(root.current, root.current.alternate);
+        },
+      },
+    });
+  });
+}
+
+export const resetRenders = (page: Page) =>
+  page.evaluate(() => { (window as unknown as { __renderWork: { renders: number } }).__renderWork.renders = 0; });
+export const renders = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __renderWork: { renders: number } }).__renderWork.renders);
