@@ -238,7 +238,7 @@ export default function RepoCiScreen() {
             />
           }>
           <ChecksSummary checks={commitChecks.data?.checks ?? []} />
-          <ChecksList checks={commitChecks.data?.checks ?? []} />
+          <ChecksList scope={scope} checks={commitChecks.data?.checks ?? []} />
         </ScrollView>
       ) : (runs.data?.length ?? 0) === 0 ? (
         <Animated.View entering={FadeIn.duration(180)} className="flex-1">

@@ -3,6 +3,7 @@ import * as React from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
+import { useCheckSummary } from '~/components/repo/ci/ci-queries';
 import { CiStatusIcon } from '~/components/repo/ci/ci-status-icon';
 import {
   CI_LABEL,
@@ -14,6 +15,8 @@ import {
   type CiState,
   type RemoteCiCheck,
 } from '~/components/repo/ci/ci-types';
+import type { RepoScope } from '~/components/repo/git-queries';
+import { errorMessage } from '~/components/repo/git-types';
 import { Spinner } from '~/components/shared/spinner';
 import { relativeTime } from '~/components/shared/format';
 import { StatusPill } from '~/components/shared/status-pill';
@@ -74,12 +77,30 @@ export function ChecksSummary({ checks }: { checks: readonly RemoteCiCheck[] }) 
   );
 }
 
+function SummaryText({ children }: { children: string }) {
+  return <Text className="text-muted-foreground text-2xs leading-4">{children}</Text>;
+}
+
+function LongSummary({ scope, check }: { scope: RepoScope; check: RemoteCiCheck }) {
+  const summary = useCheckSummary(scope, check);
+  if (summary.isPending) {
+    return <Spinner size={13} className="text-muted-foreground" />;
+  }
+  return (
+    <SummaryText>
+      {summary.isError ? errorMessage(summary.error) : (summary.data ?? '').trim()}
+    </SummaryText>
+  );
+}
+
 function CheckRow({
+  scope,
   check,
   first,
   rerunning,
   onRerun,
 }: {
+  scope: RepoScope;
   check: RemoteCiCheck;
   first: boolean;
   rerunning: boolean;
@@ -99,7 +120,7 @@ function CheckRow({
     .filter(Boolean)
     .join(' · ');
   const summary = check.output_summary?.trim() || null;
-  const expandable = Boolean(summary);
+  const expandable = Boolean(summary || check.output_summary_tag);
 
   return (
     <Animated.View
@@ -155,10 +176,14 @@ function CheckRow({
         ) : null}
       </Pressable>
 
-      {expanded && summary ? (
+      {expanded && expandable ? (
         <Animated.View entering={FadeIn.duration(140)} className="px-4 pb-3.5">
           <View className="bg-white/5 rounded-2xl px-3.5 py-2.5">
-            <Text className="text-muted-foreground text-2xs leading-4">{summary}</Text>
+            {summary ? (
+              <SummaryText>{summary}</SummaryText>
+            ) : (
+              <LongSummary scope={scope} check={check} />
+            )}
           </View>
         </Animated.View>
       ) : null}
@@ -167,10 +192,12 @@ function CheckRow({
 }
 
 export function ChecksList({
+  scope,
   checks,
   onRerun,
   rerunningKey,
 }: {
+  scope: RepoScope;
   checks: readonly RemoteCiCheck[];
   onRerun?: ((check: RemoteCiCheck) => void) | null;
   rerunningKey?: string | null;
@@ -211,6 +238,7 @@ export function ChecksList({
       {sorted.map((check, index) => (
         <CheckRow
           key={check.check_run_id ?? check.status_uuid ?? `${check.name}-${index}`}
+          scope={scope}
           check={check}
           first={index === 0}
           rerunning={Boolean(rerunningKey) && rerunningKey === (check.check_run_id ?? check.name)}
