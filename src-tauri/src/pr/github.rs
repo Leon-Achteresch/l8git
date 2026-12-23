@@ -182,6 +182,11 @@ pub(crate) fn has_next_page(response: &reqwest::Response) -> bool {
         .is_some_and(|links| links.contains("rel=\"next\""))
 }
 
+pub(super) fn linked_last_page(response: &reqwest::Response) -> Option<u64> {
+    let links = response.headers().get(reqwest::header::LINK)?.to_str().ok()?;
+    crate::providers::last_page(links).map(u64::from)
+}
+
 pub(super) fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) -> Option<T> {
     response.headers().get(name)?.to_str().ok()?.parse().ok()
 }

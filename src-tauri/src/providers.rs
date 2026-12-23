@@ -140,7 +140,7 @@ pub(crate) async fn bitbucket_collect_paginated_values(
     bitbucket_collect_pages(client, cred, start_url, host, Some).await
 }
 
-async fn bitbucket_collect_pages<T>(
+pub(crate) async fn bitbucket_collect_pages<T>(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     start_url: &str,
@@ -152,42 +152,98 @@ async fn bitbucket_collect_pages<T>(
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
         .ok_or_else(|| coded!(BitbucketInvalidApiUrl))?;
+    let (expected_host, keep) = (expected_host.as_str(), &keep);
+    let fetch = |url: Option<String>| async move {
+        match url {
+            Some(url) => {
+                let page = bitbucket_page(client, cred, &url, host, expected_host, keep).await;
+                Some((url, page))
+            }
+            None => None,
+        }
+    };
     let mut out = Vec::new();
     let mut next: Option<String> = Some(start_url.to_string());
+    let mut last_page = 0;
     let mut pages = 0usize;
-    while let Some(url) = next.take() {
-        pages += 1;
-        if pages > MAX_PAGES {
-            return Err(coded!(BitbucketPageLimit));
-        }
-        let page_host = reqwest::Url::parse(&url)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
-        if page_host.as_deref() != Some(expected_host.as_str()) {
-            return Err(coded!(BitbucketForeignHost));
-        }
-        let res = bitbucket_send_authed(client, &url, cred, host).await?;
-        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(coded!(BitbucketCredentialsRejected, host = host));
-        }
-        if !res.status().is_success() {
-        if let Some(error) = crate::provider_rate_limit::response_error(&res) { return Err(error); }
-            let response_status = res.status();
-        let body = res.text().await.unwrap_or_default();
-        if let Some(error) = crate::provider_rate_limit::body_error(response_status, &body) { return Err(error); }
-            return Err(format!("Bitbucket: {}", body.trim()));
-        }
-        let mut root: Value = res.json().await.map_err(|e| format!("Bitbucket: {e}"))?;
-        if let Some(Value::Array(values)) = root.get_mut("values").map(Value::take) {
-            out.extend(values.into_iter().filter_map(&keep));
-        }
-        if let Some(n) = root["next"].as_str() {
-            if !n.is_empty() {
-                next = Some(n.to_string());
+    while let Some(url) = next.clone() {
+        let [ahead, further] = pages_ahead(&url, last_page);
+        let (a, b, c) = tokio::join!(fetch(Some(url)), fetch(ahead), fetch(further));
+        for (url, page) in [a, b, c].into_iter().flatten() {
+            if next.as_ref() != Some(&url) {
+                last_page = 0;
+                break;
             }
+            pages += 1;
+            if pages > MAX_PAGES {
+                return Err(coded!(BitbucketPageLimit));
+            }
+            let page = page?;
+            if pages == 1 && page.rows > 0 {
+                last_page = page.size.unwrap_or(0).div_ceil(page.rows);
+            }
+            out.extend(page.values);
+            next = page.next;
         }
     }
     Ok(out)
+}
+
+fn pages_ahead(url: &str, last_page: u64) -> [Option<String>; 2] {
+    let numbered = url
+        .rsplit_once("page=")
+        .filter(|(base, _)| base.ends_with(['?', '&']))
+        .and_then(|(base, page)| Some((base, page.parse::<u64>().ok()?)));
+    [1, 2].map(|step| {
+        let (base, page) = numbered?;
+        let page = page.checked_add(step).filter(|page| *page <= last_page)?;
+        Some(format!("{base}page={page}"))
+    })
+}
+
+struct BitbucketPage<T> {
+    values: Vec<T>,
+    rows: u64,
+    size: Option<u64>,
+    next: Option<String>,
+}
+
+async fn bitbucket_page<T>(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    url: &str,
+    host: &str,
+    expected_host: &str,
+    keep: &impl Fn(Value) -> Option<T>,
+) -> Result<BitbucketPage<T>, String> {
+    let page_host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+    if page_host.as_deref() != Some(expected_host) {
+        return Err(coded!(BitbucketForeignHost));
+    }
+    let res = bitbucket_send_authed(client, url, cred, host).await?;
+    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(coded!(BitbucketCredentialsRejected, host = host));
+    }
+    if !res.status().is_success() {
+        if let Some(error) = crate::provider_rate_limit::response_error(&res) { return Err(error); }
+        let response_status = res.status();
+        let body = res.text().await.unwrap_or_default();
+        if let Some(error) = crate::provider_rate_limit::body_error(response_status, &body) { return Err(error); }
+        return Err(format!("Bitbucket: {}", body.trim()));
+    }
+    let mut root: Value = res.json().await.map_err(|e| format!("Bitbucket: {e}"))?;
+    let rows = match root.get_mut("values").map(Value::take) {
+        Some(Value::Array(rows)) => rows,
+        _ => Vec::new(),
+    };
+    Ok(BitbucketPage {
+        rows: rows.len() as u64,
+        size: root["size"].as_u64(),
+        next: root["next"].as_str().filter(|next| !next.is_empty()).map(str::to_string),
+        values: rows.into_iter().filter_map(keep).collect(),
+    })
 }
 
 fn bitbucket_remote_repo_from_value(v: &Value) -> Option<RemoteRepo> {
@@ -246,7 +302,7 @@ struct GithubRepoPage {
     last: u32,
 }
 
-fn last_page(links: &str) -> Option<u32> {
+pub(crate) fn last_page(links: &str) -> Option<u32> {
     let link = links.split(',').find(|link| link.contains("rel=\"last\""))?;
     let url = link.split_once('<')?.1.split_once('>')?.0;
     let url = reqwest::Url::parse(url).ok()?;
@@ -729,7 +785,63 @@ pub async fn list_remote_repos(host: String) -> Result<Vec<RemoteRepo>, String> 
 
 #[cfg(test)]
 mod tests {
-    use super::last_page;
+    use super::{bitbucket_collect_pages, last_page};
+    use crate::credentials::HttpsCredential;
+    use crate::pr::http_fixture::{reply, Fixture};
+    use serde_json::{json, Value};
+
+    async fn collect(server: &Fixture) -> Result<Vec<u64>, String> {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let cred = HttpsCredential { username: Some("user".into()), password: "fixture".into() };
+        let url = format!("{}/rows?pagelen=2", server.url);
+        bitbucket_collect_pages(&client, &cred, &url, "fixture", |row: Value| row.as_u64()).await
+    }
+
+    fn page_of(line: &str) -> u64 {
+        line.split("&page=").nth(1).map_or(1, |rest| rest.split(' ').next().unwrap().parse().unwrap())
+    }
+
+    #[tokio::test]
+    async fn bitbucket_pages_follow_the_links_and_only_read_known_pages_ahead() {
+        for (size, requests) in [(json!(9), 5), (json!(100), 7), (Value::Null, 5)] {
+            let server = Fixture::start(move |line, headers| {
+                let page = page_of(line);
+                if page > 5 {
+                    return reply(500, "", "beyond the last page");
+                }
+                let host = headers.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("host: ").map(str::to_owned)).unwrap();
+                let next = (page < 5).then(|| format!("http://{host}/rows?pagelen=2&page={}", page + 1));
+                let rows = if page == 5 { vec![9] } else { vec![page * 2 - 1, page * 2] };
+                reply(200, "", &json!({ "size": size, "next": next, "values": rows }).to_string())
+            });
+            assert_eq!(collect(&server).await.unwrap(), (1..=9).collect::<Vec<_>>());
+            assert_eq!(server.requests().len(), requests);
+        }
+    }
+
+    #[tokio::test]
+    async fn bitbucket_pages_with_other_links_are_read_one_by_one() {
+        let server = Fixture::start(|line, headers| {
+            let host = headers.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("host: ").map(str::to_owned)).unwrap();
+            let (row, next) = match line.split(' ').nth(1).unwrap() {
+                "/rows?pagelen=2" => (1, Some("?page=ab12")),
+                "/rows?page=ab12" => (2, Some("?token=x&page=3")),
+                "/rows?token=x&page=3" => (3, Some("?page=last")),
+                "/rows?page=last" => (4, None),
+                _ => return reply(500, "", "guessed"),
+            };
+            let next = next.map(|query| format!("http://{host}/rows{query}"));
+            reply(200, "", &json!({ "size": 40, "next": next, "values": [row] }).to_string())
+        });
+        assert_eq!(collect(&server).await.unwrap(), [1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn bitbucket_pages_never_leave_the_host() {
+        let server = Fixture::start(|_, _| reply(200, "", &json!({ "size": 9, "next": "http://other.invalid/rows?page=2", "values": [1, 2] }).to_string()));
+        assert!(collect(&server).await.unwrap_err().contains("bitbucketForeignHost"));
+        assert_eq!(server.requests().len(), 1);
+    }
 
     #[test]
     fn last_page_comes_from_the_link_header() {

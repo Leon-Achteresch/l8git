@@ -25,7 +25,7 @@ use tokio::task::JoinSet;
 
 use crate::credentials::{read_https_credential, HttpsCredential};
 use crate::git::{run_git, run_git_merged_output};
-use crate::providers::{bitbucket_collect_paginated_values, bitbucket_send_authed, http_client};
+use crate::providers::{bitbucket_collect_pages, bitbucket_send_authed, http_client};
 
 pub(crate) fn sweep_patch_caches() -> bool {
     sweep_file_cache() | sweep_diff_cache()
@@ -1312,10 +1312,12 @@ pub async fn pr_default_branch(path: String) -> Result<Option<String>, String> {
 pub struct PullRequestPage {
     pub items: Vec<PullRequest>,
     pub next_page: Option<u64>,
+    #[serde(skip)]
+    last_page: u64,
 }
 
 async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle, page: u64, history: bool) -> Result<PullRequestPage, String> {
-    let (items, more): (Vec<PullRequest>, bool) = match h.provider {
+    let (items, more, last_page): (Vec<PullRequest>, bool, u64) = match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
             let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
@@ -1323,29 +1325,28 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
             let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page={size}&limit={size}&page={page}&sort={sort}&direction=desc"));
             let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
             let linked = has_next_page(&res);
+            let last = linked_last_page(&res).unwrap_or(0);
             let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
             let more = linked || (h.provider == Provider::GitHub && prs.len() == size);
             let provider = h.provider.as_str();
-            (prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect(), more)
+            (prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect(), more, last)
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
-            let val = gl_get_json(client, cred, h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}")).await?;
+            let url = gitlab_project_url(h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}"));
+            let res = gl_request(client, cred, reqwest::Method::GET, &url, None).await?;
+            let last = header_value(&res, "x-total-pages").unwrap_or(0);
+            let val = gl_read_json(res, &h.host).await?;
             let arr = val.as_array().ok_or("Invalid merge request response")?;
-            (arr.iter().map(gl_map_mr).collect(), arr.len() == 50)
+            (arr.iter().map(gl_map_mr).collect(), arr.len() == 50, last)
         }
         Provider::Bitbucket => {
-            let api = bitbucket_api_base(&h.host)?;
             let state = if history { "state=MERGED&state=DECLINED&state=SUPERSEDED" } else { "state=OPEN" };
-            let url = format!("{api}/repositories/{}/{}/pullrequests?pagelen=50&page={page}&{state}&sort=-updated_on", h.owner, h.repo);
-            let res = bitbucket_send_authed(client, &url, cred, &h.host).await?;
-            let val = bb_read_json(res, &h.host).await?;
-            let arr = val["values"].as_array().ok_or("Invalid pull request response")?;
-            (arr.iter().map(bb_map_pr).collect(), val["next"].as_str().is_some_and(|s| !s.is_empty()))
+            bb_list_page(client, cred, h, page, state).await?
         }
         Provider::Unsupported => return Err(unsupported_provider_err(&h.host)),
     };
-    Ok(PullRequestPage { items, next_page: more.then_some(page + 1) })
+    Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
 }
 
 /// Explicit history pagination; no silent 500-entry cutoff or speculative requests.
@@ -1363,13 +1364,29 @@ pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let cred = credential(&h).await?;
     let client = http_client()?;
     let open = async {
-        let mut out = Vec::new();
-        let mut page = 1;
-        loop {
-            let result = list_page(&client, &cred, &h, page, false).await?;
-            out.extend(result.items);
-            match result.next_page { Some(next) => page = next, None => return Ok::<_, String>(out) }
+        let first = list_page(&client, &cred, &h, 1, false).await?;
+        let (mut out, mut next, last) = (first.items, first.next_page, first.last_page);
+        while let Some(page) = next {
+            let ahead = |page| {
+                let (client, cred, h) = (&client, &cred, &h);
+                async move {
+                    match page <= last {
+                        true => Some(list_page(client, cred, h, page, false).await),
+                        false => None,
+                    }
+                }
+            };
+            let (a, b, c) = tokio::join!(list_page(&client, &cred, &h, page, false), ahead(page + 1), ahead(page + 2));
+            for result in [Some(a), b, c].into_iter().flatten() {
+                if next.is_none() {
+                    break;
+                }
+                let result = result?;
+                out.extend(result.items);
+                next = result.next_page;
+            }
         }
+        Ok::<_, String>(out)
     };
     let (mut out, recent) = tokio::try_join!(open, list_page(&client, &cred, &h, 1, true))?;
     let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
