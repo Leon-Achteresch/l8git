@@ -204,6 +204,7 @@ fn numstat(repo: &PathBuf, args: &[&str]) -> HashMap<String, NumStat> {
 }
 
 const NUMSTAT_PATHSPEC_BYTES: usize = 12 * 1024;
+const NUMSTAT_PATHSPECS: usize = 256;
 
 fn unstaged_numstat(repo: &PathBuf, paths: &[String]) -> HashMap<String, NumStat> {
     if paths.is_empty() {
@@ -211,7 +212,8 @@ fn unstaged_numstat(repo: &PathBuf, paths: &[String]) -> HashMap<String, NumStat
     }
     // Skip literal pathspecs for non-ASCII paths: on macOS, git status may emit
     // precomposed/decomposed Unicode forms that do not byte-match literal pathspecs.
-    let pathspecs: Vec<String> = if paths.iter().map(String::len).sum::<usize>() <= NUMSTAT_PATHSPEC_BYTES
+    let pathspecs: Vec<String> = if paths.len() <= NUMSTAT_PATHSPECS
+        && paths.iter().map(String::len).sum::<usize>() <= NUMSTAT_PATHSPEC_BYTES
         && paths.iter().all(|path| path.is_ascii())
     {
         paths.iter().map(|path| format!(":(top,literal){path}")).collect()
