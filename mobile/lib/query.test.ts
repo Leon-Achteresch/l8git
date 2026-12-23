@@ -22,6 +22,7 @@ const REPO = '/repos/app';
 
 const KEYS = {
   status: hostQueryKey(HOST, REPO, 'status'),
+  changeCount: hostQueryKey(HOST, REPO, 'status', 'count'),
   summary: hostQueryKey(HOST, REPO, 'summary'),
   overview: hostQueryKey(HOST, REPO, 'overview'),
   fileDiff: hostQueryKey(HOST, REPO, 'file-diff', 'a.ts', false),
@@ -40,8 +41,17 @@ const KEYS = {
   otherHost: hostQueryKey('host-b', REPO, 'status'),
 };
 
-const WORKTREE = ['fileDiff', 'overview', 'review', 'stagedDiff', 'status', 'summary'];
-const GIT = [...WORKTREE, 'branches', 'headCommit', 'history', 'remotes', 'stash'].sort();
+const WORKTREE = ['changeCount', 'fileDiff', 'review', 'stagedDiff', 'status'];
+const GIT = [
+  ...WORKTREE,
+  'branches',
+  'headCommit',
+  'history',
+  'overview',
+  'remotes',
+  'stash',
+  'summary',
+].sort();
 
 let client: QueryClient;
 let stop: () => void;
@@ -76,13 +86,13 @@ afterEach(() => {
 });
 
 describe('wireHostInvalidation', () => {
-  it('refreshes only status, diffs and overviews when files change', () => {
+  it('refreshes only status and diffs when files change', () => {
     emit('repo-changed', REPO);
     vi.advanceTimersByTime(REPO_EVENT_BATCH_MS);
     expect(invalidated()).toEqual(WORKTREE);
   });
 
-  it('also refreshes history, branches and stash when git metadata changes', () => {
+  it('also refreshes overviews, history, branches and stash when git metadata changes', () => {
     emit('repo-git-changed', REPO);
     vi.advanceTimersByTime(REPO_EVENT_BATCH_MS);
     expect(invalidated()).toEqual(GIT);

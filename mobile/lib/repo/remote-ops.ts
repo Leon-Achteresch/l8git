@@ -213,7 +213,10 @@ export function useRemoteOpRunner(hostId: string, repoPath: string): RemoteOpRun
       } finally {
         useRemoteOps.getState().finish(opId);
         setBusy(null);
-        void queryClient.invalidateQueries({ queryKey: hostScopeKey(hostId, repoPath) });
+        void queryClient.invalidateQueries(
+          { queryKey: hostScopeKey(hostId, repoPath) },
+          { cancelRefetch: false }
+        );
       }
     },
     [defaults, hostId, invoke, queryClient, repoPath]

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildSections, commitMessageOf, isConflict, type StatusEntry } from '~/lib/repo/types';
+import {
+  buildSections,
+  commitMessageOf,
+  expandStatus,
+  isConflict,
+  type StatusEntry,
+} from '~/lib/repo/types';
 
 function entry(patch: Partial<StatusEntry> & { path: string }): StatusEntry {
   return {
@@ -90,5 +96,55 @@ describe('commitMessageOf', () => {
       'feat: x'
     );
     expect(commitMessageOf(null)).toBe('');
+  });
+});
+
+describe('expandStatus', () => {
+  const upstream = { upstream_sync: { ahead: 1, behind: 2 }, has_upstream: true };
+
+  it('restores the full entries from compact rows', () => {
+    expect(
+      expandStatus({
+        rows: [
+          ['kept.txt', 'MM', 2, 1, 0, 2, 3],
+          ['new.bin', '??', 0, 0, 0, 0, 12],
+          ['nested/', '??', 0, 0, 0, 0, 20],
+        ],
+        ...upstream,
+      })
+    ).toEqual({
+      entries: [
+        entry({
+          path: 'kept.txt',
+          index_status: 'M',
+          worktree_status: 'M',
+          staged: true,
+          unstaged: true,
+          additions_staged: 2,
+          deletions_staged: 1,
+          deletions_unstaged: 2,
+        }),
+        entry({
+          path: 'new.bin',
+          index_status: '?',
+          worktree_status: '?',
+          untracked: true,
+          binary: true,
+        }),
+        entry({
+          path: 'nested/',
+          index_status: '?',
+          worktree_status: '?',
+          untracked: true,
+          embedded_repo: true,
+        }),
+      ],
+      ...upstream,
+    });
+  });
+
+  it('passes the reply of an older host through', () => {
+    const status = { entries: [entry({ path: 'a.ts' })], ...upstream };
+    expect(expandStatus(status)).toBe(status);
   });
 });
