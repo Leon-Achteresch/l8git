@@ -162,3 +162,48 @@ it("removes all per-path slices when a repository is closed", () => {
   expect(s.submodules["/r"]).toBeUndefined();
   expect(s.rebaseState["/r"]).toBeUndefined();
 });
+
+it("keeps nothing for a repository that is closed while its reads are running", async () => {
+  const answers: (() => void)[] = [];
+  invoke.mockImplementation((cmd: string) => {
+    const value = cmd === "repo_full_status" ? { ...FULL, entries: [{ path: "a.ts" }] } : cmd === "read_repo_favicon" ? "data:icon" : [{ index: 0 }];
+    return new Promise((resolve) => { answers.push(() => resolve(value)); });
+  });
+  useRepoStore.setState({ paths: ["/r", "/other"], activePath: "/other", status: {}, stashes: {}, stashesLoading: {}, prs: {}, prsLoading: {}, upstreamSync: {}, hasUpstream: {} });
+  const { reloadStatus, reloadLocalStatus, reloadStashes, loadPRs, removeRepo } = useRepoStore.getState();
+  const reads = [reloadStatus("/r"), reloadStashes("/r"), loadPRs("/r")];
+  await vi.advanceTimersByTimeAsync(200);
+  reads.push(reloadLocalStatus("/r"));
+  await vi.advanceTimersByTimeAsync(200);
+  removeRepo("/r");
+  for (const answer of answers) answer();
+  await vi.advanceTimersByTimeAsync(0);
+  await Promise.all(reads);
+  const { status, stashes, stashesLoading, prs, prsLoading, upstreamSync, hasUpstream } = useRepoStore.getState();
+  expect(answers).toHaveLength(4);
+  expect({ status, stashes, stashesLoading, prs, prsLoading, upstreamSync, hasUpstream })
+    .toEqual({ status: {}, stashes: {}, stashesLoading: {}, prs: {}, prsLoading: {}, upstreamSync: {}, hasUpstream: {} });
+});
+
+it("answers a reopened repository from its new status read only", async () => {
+  const answers: ((path: string) => void)[] = [];
+  invoke.mockImplementation((cmd: string) => cmd === "repo_full_status"
+    ? new Promise((resolve) => { answers.push((path) => resolve({ ...FULL, entries: [{ path }] })); })
+    : Promise.resolve([]));
+  useRepoStore.setState({ paths: ["/r", "/other"], activePath: "/other", status: {} });
+  const old = useRepoStore.getState().reloadStatus("/r");
+  await vi.advanceTimersByTimeAsync(200);
+  useRepoStore.getState().removeRepo("/r");
+  useRepoStore.setState({ paths: ["/other", "/r"] });
+  const fresh = useRepoStore.getState().reloadStatus("/r");
+  await vi.advanceTimersByTimeAsync(200);
+  answers[0]("old.ts");
+  await old;
+  const shared = useRepoStore.getState().reloadStatus("/r");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(answers).toHaveLength(2);
+  expect(useRepoStore.getState().status["/r"]).toBeUndefined();
+  answers[1]("new.ts");
+  await Promise.all([fresh, shared]);
+  expect(useRepoStore.getState().status["/r"].map((entry) => entry.path)).toEqual(["new.ts"]);
+});

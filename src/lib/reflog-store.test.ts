@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReflogEntry, UndoResult } from './reflog-format';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), refresh: vi.fn(), close: (_path: string) => {} }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
-vi.mock('@/lib/repo-store', () => ({ useRepoStore: { getState: () => ({ refreshOpenRepo: mocks.refresh }) } }));
+vi.mock('@/lib/repo-store', () => ({
+  useRepoStore: { getState: () => ({ refreshOpenRepo: mocks.refresh }) },
+  onRepoClosed: (close: (path: string) => void) => { mocks.close = close; },
+}));
 import { REFLOG_PAGE_SIZE, useReflogStore } from './reflog-store';
 
 function entry(index: number, hash = `hash${index}`): ReflogEntry {
@@ -27,6 +30,18 @@ describe('reflog loading', () => {
     await oldRequest;
     expect(useReflogStore.getState().entries['/repo'][0].hash).toBe('new');
     expect(useReflogStore.getState().loading['/repo']).toBe(false);
+  });
+
+  it('drops the entries of a closed repository and ignores its late answer', async () => {
+    let resolveLate!: (entries: ReflogEntry[]) => void;
+    mocks.invoke.mockResolvedValueOnce([entry(0)]).mockReturnValueOnce(new Promise<ReflogEntry[]>((resolve) => { resolveLate = resolve; }));
+    await useReflogStore.getState().load('/repo');
+    const late = useReflogStore.getState().load('/repo');
+    mocks.close('/repo');
+    resolveLate([entry(1)]);
+    await late;
+    const { entries, loading, exhausted, error } = useReflogStore.getState();
+    expect({ entries, loading, exhausted, error }).toEqual({ entries: {}, loading: {}, exhausted: {}, error: {} });
   });
 
   it('does not replace a fresh result with an older request error', async () => {

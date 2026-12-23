@@ -989,12 +989,14 @@ export const useRepoStore = create<RepoState>()(
         set(s => ({ prsLoading: { ...s.prsLoading, [path]: true } }));
         try {
           const list = await readPullRequests(path, force);
+          if (!(path in get().prsLoading)) return;
           void import('@/lib/notifications').then((m) => m.trackPullRequests(path, list)).catch(() => {});
           set(s => ({
             prs: { ...s.prs, [path]: list },
             prsLoading: { ...s.prsLoading, [path]: false },
           }));
         } catch (e) {
+          if (!(path in get().prsLoading)) return;
           const msg = String(e);
           toastError(msg);
           set(s => ({ prsLoading: { ...s.prsLoading, [path]: false } }));
@@ -1028,7 +1030,7 @@ export const useRepoStore = create<RepoState>()(
           });
           scheduleRemoteCommitAvatars(opened.path, opened.commits);
           void loadFavicon(opened.path).then(icon => {
-            set(s => ({ favicons: { ...s.favicons, [opened.path]: icon } }));
+            set(s => (opened.path in s.repos ? { favicons: { ...s.favicons, [opened.path]: icon } } : s));
           });
           await get().reloadStashes(opened.path);
           return opened.path;
@@ -1314,7 +1316,7 @@ export const useRepoStore = create<RepoState>()(
               scheduleRemoteCommitAvatars(opened.path, opened.commits);
               if (!(path in get().favicons)) {
                 void loadFavicon(path).then(icon => {
-                  set(s => ({ favicons: { ...s.favicons, [path]: icon } }));
+                  set(s => (path in s.repos ? { favicons: { ...s.favicons, [path]: icon } } : s));
                 });
               }
               await get().reloadStashes(path);
@@ -1390,6 +1392,7 @@ export const useRepoStore = create<RepoState>()(
         const delay = path in get().status ? RELOAD_COALESCE_MS : 0;
         const promise = new Promise<void>(resolve => {
           const handle = window.setTimeout(async () => {
+            const current = () => statusInFlight.get(path) === promise;
             statusPending.delete(path);
             try {
               const full = await invoke<{
@@ -1397,6 +1400,7 @@ export const useRepoStore = create<RepoState>()(
                 upstream_sync: UpstreamSyncCounts;
                 has_upstream: boolean;
               }>('repo_full_status', { path });
+              if (!current()) return;
               set(s => {
                 const statusSame = sameStatusEntries(s.status[path], full.entries);
                 const syncSame = sameUpstreamSync(
@@ -1419,9 +1423,9 @@ export const useRepoStore = create<RepoState>()(
                 };
               });
             } catch (e) {
-              toastError(String(e));
+              if (current()) toastError(String(e));
             } finally {
-              statusInFlight.delete(path);
+              if (current()) statusInFlight.delete(path);
               resolve();
             }
           }, delay);
@@ -1445,6 +1449,7 @@ export const useRepoStore = create<RepoState>()(
         const delay = path in get().status ? RELOAD_COALESCE_MS : 0;
         const promise = new Promise<void>(resolve => {
           const handle = window.setTimeout(async () => {
+            const current = () => localStatusInFlight.get(path) === promise;
             localStatusPending.delete(path);
             try {
               const full = statusPending.has(path) ? statusInFlight.get(path) : undefined;
@@ -1452,15 +1457,16 @@ export const useRepoStore = create<RepoState>()(
               const entries = await invoke<StatusEntry[]>('repo_status', {
                 path,
               });
+              if (!current()) return;
               set(s =>
                 sameStatusEntries(s.status[path], entries)
                   ? s
                   : { status: { ...s.status, [path]: entries } },
               );
             } catch (e) {
-              toastError(String(e));
+              if (current()) toastError(String(e));
             } finally {
-              localStatusInFlight.delete(path);
+              if (current()) localStatusInFlight.delete(path);
               resolve();
             }
           }, delay);
@@ -1867,6 +1873,7 @@ export const useRepoStore = create<RepoState>()(
         const delay = path in get().stashes ? RELOAD_COALESCE_MS : 0;
         const promise = new Promise<void>(resolve => {
           const handle = window.setTimeout(async () => {
+            const current = () => stashesInFlight.get(path) === promise;
             stashesPending.delete(path);
             set(s => ({
               stashesLoading: { ...s.stashesLoading, [path]: true },
@@ -1875,6 +1882,7 @@ export const useRepoStore = create<RepoState>()(
               const list = await invoke<StashEntry[]>('list_stashes', {
                 path,
               });
+              if (!current()) return;
               set(s => ({
                 stashes: sameStashes(s.stashes[path], list)
                   ? s.stashes
@@ -1882,13 +1890,14 @@ export const useRepoStore = create<RepoState>()(
                 stashesLoading: { ...s.stashesLoading, [path]: false },
               }));
             } catch (e) {
+              if (!current()) return;
               const msg = String(e);
               toastError(msg);
               set(s => ({
                 stashesLoading: { ...s.stashesLoading, [path]: false },
               }));
             } finally {
-              stashesInFlight.delete(path);
+              if (current()) stashesInFlight.delete(path);
               resolve();
             }
           }, delay);
@@ -2288,6 +2297,13 @@ function scheduleRemoteCommitAvatars(repoPath: string, commits: Commit[]) {
 export function repoLabel(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
+}
+
+export function onRepoClosed(close: (path: string) => void): void {
+  useRepoStore.subscribe((next, previous) => {
+    if (previous.paths === next.paths) return;
+    for (const path of previous.paths) if (!next.paths.includes(path)) close(path);
+  });
 }
 
 useRepoStore.subscribe((next, previous) => {
