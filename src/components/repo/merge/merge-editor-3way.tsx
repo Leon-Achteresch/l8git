@@ -126,11 +126,6 @@ export function MergeEditor3Way({
     baseFile: versions.base,
   });
 
-  useEffect(() => {
-    setResultText(versions.current);
-    setActiveBlockIdx(0);
-  }, [versions.current]);
-
   const hasConflicts = hasUnresolvedConflicts(resultText);
   const activeBlock: ConflictBlock | undefined = blocks[activeBlockIdx];
 

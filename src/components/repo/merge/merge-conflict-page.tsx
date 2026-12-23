@@ -158,26 +158,28 @@ export function MergeConflictPage({
   const handleSave = useCallback(
     async (content: string) => {
       if (!selectedFile) return;
+      const versions = fileStates[selectedFile]?.versions;
       setSaving(true);
       try {
         await useRepoStore
           .getState()
           .mergeSaveResolved(path, selectedFile, content);
         toast.success(t("mergeConflictPage.toastFileSaved"));
-        setFileStates((prev) => ({
-          ...prev,
-          [selectedFile]: {
-            ...prev[selectedFile],
-            resolved: true,
-          },
-        }));
+        setFileStates((prev) => {
+          const state = prev[selectedFile];
+          if (!versions || state?.versions !== versions) return prev;
+          return {
+            ...prev,
+            [selectedFile]: { ...state, versions: { ...versions, current: content }, resolved: true },
+          };
+        });
       } catch (err) {
         toastError(String(err));
       } finally {
         setSaving(false);
       }
     },
-    [selectedFile, path, t],
+    [selectedFile, fileStates, path, t],
   );
 
   async function handleCommit() {
