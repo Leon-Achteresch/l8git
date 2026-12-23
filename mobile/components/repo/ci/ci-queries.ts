@@ -16,7 +16,7 @@ export const CI_DOMAIN = 'ci';
 const ACTIVE_POLL_MS = 15_000;
 
 function anyActive(
-  entries: readonly { status: string; conclusion: string | null }[] | undefined
+  entries: readonly { status?: string; conclusion?: string | null }[] | undefined
 ): boolean {
   return (entries ?? []).some((entry) => isCiActive(ciState(entry.status, entry.conclusion)));
 }
@@ -28,7 +28,7 @@ export function useWorkflowRuns(scope: RepoScope, supported: boolean) {
     enabled: enabled && supported,
     staleTime: 20_000,
     refetchInterval: (query) => (anyActive(query.state.data) ? ACTIVE_POLL_MS : false),
-    queryFn: () => invoke<WorkflowRun[]>('list_workflow_runs', { path: repoPath }),
+    queryFn: () => invoke<WorkflowRun[]>('list_workflow_runs', { path: repoPath, view: 'compact' }),
   });
 }
 
@@ -48,7 +48,8 @@ export function useWorkflowJobs(scope: RepoScope, runId: number, supported: bool
     enabled: enabled && supported && Number.isFinite(runId) && runId > 0,
     staleTime: 10_000,
     refetchInterval: (query) => (anyActive(query.state.data) ? ACTIVE_POLL_MS : false),
-    queryFn: () => invoke<WorkflowJob[]>('get_workflow_jobs', { path: repoPath, runId }),
+    queryFn: () =>
+      invoke<WorkflowJob[]>('get_workflow_jobs', { path: repoPath, runId, view: 'compact' }),
   });
 }
 
@@ -58,7 +59,8 @@ export function useRepoCommitChecks(scope: RepoScope) {
     queryKey: hostQueryKey(hostId, repoPath, CI_DOMAIN, 'commit-checks'),
     enabled,
     staleTime: 20_000,
-    queryFn: () => invoke<RepoCommitChecks>('repo_commit_checks', { path: repoPath }),
+    queryFn: () =>
+      invoke<RepoCommitChecks>('repo_commit_checks', { path: repoPath, view: 'compact' }),
   });
 }
 

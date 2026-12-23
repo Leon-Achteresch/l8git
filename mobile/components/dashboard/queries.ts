@@ -45,11 +45,8 @@ export interface BranchActivityEntry {
   last_commit_at: string;
 }
 
-export interface PullRequestSummary {
-  number: number;
-  title: string;
+interface PullRequestSummary {
   state: string;
-  is_draft: boolean;
 }
 
 export const OVERVIEW_DOMAIN = 'dashboard-overview';
@@ -153,17 +150,26 @@ export function useBranchActivity(
   });
 }
 
-export function useOpenPullRequests(
+export function openPullRequestCount(reply: number | PullRequestSummary[]): number {
+  return typeof reply === 'number'
+    ? reply
+    : reply.filter((pr) => (pr.state ? pr.state.toLowerCase() === 'open' : true)).length;
+}
+
+export function useOpenPullRequestCount(
   hostId: string,
   repoPath: string | null
-): UseQueryResult<PullRequestSummary[]> {
+): UseQueryResult<number> {
   const invoke = useHostInvoke(hostId);
   return useQuery({
     queryKey: hostQueryKey(hostId, repoPath, PRS_DOMAIN),
     enabled: Boolean(repoPath),
     staleTime: 2 * 60_000,
     retry: false,
-    queryFn: () => invoke<PullRequestSummary[]>('pr_list', { path: repoPath }),
+    queryFn: () =>
+      invoke<number | PullRequestSummary[]>('pr_list', { path: repoPath, view: 'count' }).then(
+        openPullRequestCount
+      ),
   });
 }
 
