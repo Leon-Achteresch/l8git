@@ -1,14 +1,15 @@
 import type * as Monaco from "monaco-editor";
 import { useEffect, useRef } from "react";
-import { parseConflictBlocks } from "@/lib/conflict-parser";
+import type { ConflictBlock } from "@/lib/conflict-parser";
 
 export function useMergeDecorations(
   editor: Monaco.editor.IStandaloneCodeEditor | null,
   monaco: typeof Monaco | null,
-  text: string,
+  blocks: ConflictBlock[],
   activeBlockIdx: number,
 ) {
   const collectionRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  const shownKinds = useRef("");
 
   useEffect(() => {
     if (!editor || !monaco) return;
@@ -16,7 +17,6 @@ export function useMergeDecorations(
       collectionRef.current = editor.createDecorationsCollection([]);
     }
 
-    const blocks = parseConflictBlocks(text);
     const decorations: Monaco.editor.IModelDeltaDecoration[] = [];
 
     const oursRulerColor = "rgba(34, 197, 94, 0.7)";
@@ -111,13 +111,19 @@ export function useMergeDecorations(
       });
     }
 
+    const kinds = decorations.map((decoration) => decoration.options.className).join("|");
+    const shown = collectionRef.current.getRanges();
+    if (kinds === shownKinds.current && shown.length === decorations.length
+      && shown.every((range, i) => range.equalsRange(decorations[i].range))) return;
+    shownKinds.current = kinds;
     collectionRef.current.set(decorations);
-  }, [editor, monaco, text, activeBlockIdx]);
+  }, [editor, monaco, blocks, activeBlockIdx]);
 
   useEffect(() => {
     return () => {
       collectionRef.current?.clear();
       collectionRef.current = null;
+      shownKinds.current = "";
     };
   }, []);
 }
