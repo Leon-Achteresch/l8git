@@ -32,6 +32,36 @@ fn indexed_entries(repo: &PathBuf, files: &[&str]) -> Result<String, String> {
     run_git(repo, &args)
 }
 
+fn index_contains(repo: &PathBuf, files: &HashSet<&str>) -> Result<bool, String> {
+    stream_git(repo, &["ls-files", "--cached", "-z"], |mut input| {
+        let (mut record, mut found) = (Vec::new(), false);
+        while let Some(path) = next_field(&mut input, &mut record)? {
+            found = found || may_select(files, path);
+        }
+        Ok(found)
+    })
+}
+
+fn none_indexed(repo: &PathBuf, mut files: Vec<&str>) -> bool {
+    if scans_whole_index(repo, files.len()) {
+        let mut plain = HashSet::new();
+        for file in std::mem::take(&mut files) {
+            let name = file.strip_suffix('/').unwrap_or(file);
+            if file_snapshot::is_plain(name) {
+                plain.insert(name);
+            } else {
+                files.push(file);
+            }
+        }
+        if index_contains(repo, &plain) != Ok(false) {
+            return false;
+        }
+    }
+    file_snapshot::path_batches(&files)
+        .into_iter()
+        .all(|batch| indexed_entries(repo, batch).is_ok_and(|entries| entries.is_empty()))
+}
+
 fn discard_files_impl(
     repo: &PathBuf,
     files: &[String],
@@ -65,9 +95,7 @@ fn discard_files_impl(
         .filter(|(file, untracked)| **untracked && !file.is_empty())
         .map(|(file, _)| file.as_str())
         .collect::<Vec<_>>();
-    let none_indexed = file_snapshot::path_batches(&claimed_untracked)
-        .into_iter()
-        .all(|batch| indexed_entries(repo, batch).is_ok_and(|entries| entries.is_empty()));
+    let none_indexed = none_indexed(repo, claimed_untracked);
     // Validate every target before restoring or deleting any of them. Never
     // trust a stale frontend flag to classify an indexed file as untracked.
     for (file, is_untracked) in files.iter().zip(untracked) {
@@ -207,7 +235,7 @@ fn is_bulk(repo: &Path, files: usize, cost: u64) -> bool {
         })
 }
 
-fn scans_whole_index(repo: &Path, files: usize) -> bool {
+pub(super) fn scans_whole_index(repo: &Path, files: usize) -> bool {
     files >= BULK_SCAN_FILES && is_bulk(repo, files, BULK_SCAN_COST) && is_worktree_root(repo)
 }
 
@@ -299,7 +327,7 @@ pub async fn stage_files(path: String, files: Vec<String>) -> Result<(), String>
     .await
 }
 
-fn selected_by<'a>(selected: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
+pub(super) fn selected_by<'a>(selected: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
     let mut candidate = path;
     loop {
         if let Some(file) = selected.get(candidate) {
@@ -313,7 +341,7 @@ fn may_select(selected: &HashSet<&str>, path: &[u8]) -> bool {
     std::str::from_utf8(path).map_or(true, |path| selected_by(selected, path).is_some())
 }
 
-fn next_field<'a>(input: &mut impl BufRead, field: &'a mut Vec<u8>) -> Result<Option<&'a [u8]>, String> {
+pub(super) fn next_field<'a>(input: &mut impl BufRead, field: &'a mut Vec<u8>) -> Result<Option<&'a [u8]>, String> {
     field.clear();
     input.read_until(0, field).map_err(|error| error.to_string())?;
     Ok(field.strip_suffix(b"\0"))
@@ -697,5 +725,14 @@ mod tests {
         assert_eq!(index(&bulk), index(&plain));
         assert!(!index(&bulk).contains("src/"));
         assert!(index(&bulk).contains("stays.txt"));
+    }
+
+    #[test]
+    fn index_scan_finds_files_and_folders() {
+        let repo = TestRepo::new("index-scan");
+        repo.commit("dir/sub/a.txt", "one\n", "initial");
+        for (file, indexed) in [("dir/sub/a.txt", true), ("dir", true), ("dir/sub", true), ("dir/su", false), ("a.txt", false), ("dir/sub/a.txt/b", false)] {
+            assert_eq!(index_contains(&repo.path, &HashSet::from([file])), Ok(indexed), "{file}");
+        }
     }
 }
