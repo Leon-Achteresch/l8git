@@ -68,7 +68,7 @@ function StepRow({ step, last }: { step: WorkflowStep; last: boolean }) {
   );
 }
 
-function JobCard({
+const JobCard = React.memo(function JobCard({
   job,
   expanded,
   first,
@@ -159,7 +159,7 @@ function JobCard({
       ) : null}
     </Animated.View>
   );
-}
+});
 
 export function JobAccordion({ jobs }: { jobs: readonly WorkflowJob[] }) {
   const failing = React.useMemo(
