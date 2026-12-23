@@ -216,6 +216,27 @@ test("applying one suggestion checks the reviewed lines and passes the exact wor
   expect((await calls(page, "pr_file_patch")).at(-1)).toMatchObject({ expectedHeadSha: HEAD, expectedBaseSha: "c".repeat(40) });
 });
 
+test("scrolling an annotated diff renders only the rows that enter it", async ({ page }) => {
+  await countRenders(page);
+  await page.goto("/?scene=pr-ranges&lang=en&files=long-patch");
+  await expect(anchor(page, "+", 4)).toBeAttached();
+  const scroller = page.locator("#pr-files-diff .overflow-auto").first();
+  await page.waitForTimeout(300);
+  await resetRenders(page);
+  await scroller.evaluate(async (node) => {
+    for (let i = 0; i < 20; i++) {
+      node.scrollTop += 20;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await expect(anchor(page, "+", 60)).toBeAttached();
+  expect(await renders(page)).toBeLessThan(500);
+  await anchor(page, "+", 40).click({ force: true });
+  await expect(page.getByTestId("pr-range-composer")).toContainText("Line +40");
+  await page.getByTestId("pr-range-composer").getByRole("button", { name: "Suggestion", exact: true }).click();
+  await expect(page.getByPlaceholder("Comment on this line …")).toHaveValue("```suggestion\nline 40\n```");
+});
+
 test("reversed Shift range, old-side line and invalid mixed range use real diff anchors", async ({ page }) => {
   await open(page);
   // Remote thread metadata from GitHub: full range and outdated state are shown.

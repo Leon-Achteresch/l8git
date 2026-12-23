@@ -43,12 +43,12 @@ export type NotificationCenterItem = {
   externalLabel?: string;
 };
 
-export type NotificationCenterGroup = {
+export type NotificationCenterGroup<T> = {
   id: string;
   title: string;
   icon?: LucideIcon;
   count: number;
-  items: NotificationCenterItem[];
+  items: readonly T[];
 };
 
 export type NotificationCenterTabDef = {
@@ -132,7 +132,7 @@ function TabLabel({ label, count, active }: { label: string; count: number; acti
   );
 }
 
-function NotificationCard({
+export function NotificationCard({
   item,
   index,
   unreadLabel,
@@ -234,29 +234,29 @@ function NotificationCard({
   );
 }
 
-export interface NotificationCenterProps {
+export interface NotificationCenterProps<T> {
   title: string;
   headline: string;
   tabsLabel: string;
   tabs: NotificationCenterTabDef[];
   activeTab: NotificationCenterTab;
   onTabChange: (tab: NotificationCenterTab) => void;
-  groups: NotificationCenterGroup[];
+  groups: NotificationCenterGroup<T>[];
+  renderItem: (item: T, index: number) => ReactNode;
   markAllReadLabel: string;
   onMarkAllRead: () => void;
   markAllReadDisabled?: boolean;
   refreshLabel: string;
   onRefresh: () => void;
   loading?: boolean;
-  unreadLabel: string;
   emptyTitle: string;
   emptyHint: string;
   errorBanner?: ReactNode;
-  onOpen: (id: string) => void;
-  onAction: (id: string, actionId: string) => void;
 }
 
-export function NotificationCenter({
+const notificationKey = (item: { key: string }) => item.key;
+
+export function NotificationCenter<T extends { key: string }>({
   title,
   headline,
   tabsLabel,
@@ -264,19 +264,17 @@ export function NotificationCenter({
   activeTab,
   onTabChange,
   groups,
+  renderItem,
   markAllReadLabel,
   onMarkAllRead,
   markAllReadDisabled = false,
   refreshLabel,
   onRefresh,
   loading = false,
-  unreadLabel,
   emptyTitle,
   emptyHint,
   errorBanner,
-  onOpen,
-  onAction,
-}: NotificationCenterProps) {
+}: NotificationCenterProps<T>) {
   const visibleCount = groups.reduce((sum, group) => sum + group.items.length, 0);
 
   return (
@@ -342,7 +340,7 @@ export function NotificationCenter({
               <p className="max-w-72 text-xs leading-relaxed text-muted-foreground">{emptyHint}</p>
             </div>
           ) : (
-            groups.map((group) => {
+            groups.map((group, groupIndex) => {
               const GroupIcon = group.icon;
               return (
                 <section key={group.id} aria-label={group.title} className="flex flex-col gap-1">
@@ -356,18 +354,17 @@ export function NotificationCenter({
                     <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{group.count}</span>
                   </header>
                   {/* Chunked: off-screen chunks skip paint and hit testing, which hundreds of items otherwise cost every scroll frame. */}
-                  <ChunkedList as="div" className="" rowsClassName="flex flex-col" gap="0px" rowRem={NOTIFICATION_ROW_REM}>
-                    {group.items.map((item, index) => (
-                      <NotificationCard
-                        key={item.id}
-                        item={item}
-                        index={index}
-                        unreadLabel={unreadLabel}
-                        onOpen={onOpen}
-                        onAction={onAction}
-                      />
-                    ))}
-                  </ChunkedList>
+                  <ChunkedList
+                    as="div"
+                    className=""
+                    rowsClassName="flex flex-col"
+                    gap="0px"
+                    rowRem={NOTIFICATION_ROW_REM}
+                    deferred={groupIndex > 0}
+                    items={group.items}
+                    getKey={notificationKey}
+                    renderItem={renderItem}
+                  />
                 </section>
               );
             })

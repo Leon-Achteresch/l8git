@@ -75,3 +75,24 @@ test("CI layout fits narrow and dark workspaces", async ({ page }) => {
   await ready(page);
   await page.screenshot({ path: "test-results/ci-desktop.png" });
 });
+
+test("the pipeline graph draws one visible path per edge", async ({ page }) => {
+  await page.goto("/?scene=ci&lang=en");
+  await ready(page);
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      const result = await invoke(command, args);
+      if (command !== "get_workflow_jobs") return result;
+      const [job] = result as { id: number; started_at: string; completed_at: string }[];
+      const start = Date.parse(job.started_at);
+      const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
+      return [1, 2, 3, 4].map((id) => ({ ...job, id, name: `Job ${id}`, started_at: at(id < 3 ? 0 : 20), completed_at: at(id < 3 ? 10 : 30) }));
+    };
+  });
+  await page.locator(".ci-run-row").first().click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(4);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(4);
+  await expect(page.locator(".react-flow__edge path")).toHaveCount(4);
+  await expect(page.locator(".react-flow__edge path").first()).toHaveClass(/react-flow__edge-path/);
+});

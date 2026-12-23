@@ -281,7 +281,6 @@ function PullRequestFiles({
   );
 
   const activePath = selected ?? files?.[0]?.path ?? "";
-  const parsedLines = useMemo(() => (patch ? parseUnifiedDiff(patch) : []), [patch]);
   const applyLocal = useCallback<ApplyLocalSuggestion>(async (file, startLine, endLine, replacement) => {
     const pinnedPatch = headSha && baseSha && (caps?.provider === "github" || caps?.provider === "gitea");
     const review = parseUnifiedDiff((pinnedPatch ? await loadPinnedPatch(file) : patchCache.current.get(file)) ?? "");
@@ -320,28 +319,30 @@ function PullRequestFiles({
     [drafts, activePath],
   );
 
-  const threadRangeOf = useCallback((thread: (typeof fileThreads)[number]): ThreadRange | undefined => {
-    if (!rangeCapable) return undefined;
-    const nodeId = thread.comments.map((c) => resolveByCommentId.get(c.id)?.nodeId).find(Boolean);
-    const meta = nodeId ? ghThreads.threads?.get(nodeId) : undefined;
-    if (!meta) return undefined;
-    if (meta.isOutdated || meta.line == null) return { line: thread.line, outdated: true };
-    return { line: meta.line, side: meta.diffSide, ...(meta.startLine != null && meta.startLine < meta.line ? { startLine: meta.startLine, startSide: meta.startDiffSide ?? undefined } : {}) };
-  }, [rangeCapable, resolveByCommentId, ghThreads.threads]);
+  const threadRanges = useMemo(() => {
+    const ranges = new Map<(typeof fileThreads)[number], ThreadRange>();
+    if (!rangeCapable) return ranges;
+    for (const thread of fileThreads) {
+      const nodeId = thread.comments.map((c) => resolveByCommentId.get(c.id)?.nodeId).find(Boolean);
+      const meta = nodeId ? ghThreads.threads?.get(nodeId) : undefined;
+      if (!meta) continue;
+      ranges.set(thread, meta.isOutdated || meta.line == null
+        ? { line: thread.line, outdated: true }
+        : { line: meta.line, side: meta.diffSide, ...(meta.startLine != null && meta.startLine < meta.line ? { startLine: meta.startLine, startSide: meta.startDiffSide ?? undefined } : {}) });
+    }
+    return ranges;
+  }, [fileThreads, rangeCapable, resolveByCommentId, ghThreads.threads]);
 
   const selectedRange = activeRange?.range;
-  const suggestedText = useMemo(() => selectedRange ? rangeSuggestionText(parsedLines, selectedRange) : "", [parsedLines, selectedRange]);
+  const suggestedText = useMemo(() => selectedRange ? rangeSuggestionText(patch ?? "", selectedRange) : "", [patch, selectedRange]);
   const isReviewed = useMemo(() => {
     const ranges: ThreadRange[] = [];
-    for (const thread of fileThreads) {
-      const range = threadRangeOf(thread);
-      if (range?.startLine !== undefined) ranges.push(range);
-    }
+    for (const range of threadRanges.values()) if (range.startLine !== undefined) ranges.push(range);
     for (const entries of draftLines.values()) {
       for (const draft of entries) if (draft.startLine !== undefined) ranges.push(draft);
     }
     return indexReviewedRanges(ranges);
-  }, [fileThreads, threadRangeOf, draftLines]);
+  }, [threadRanges, draftLines]);
   const isHighlighted = useCallback((anchor: DiffAnchor) =>
     (!!selectedRange && selectedRange.start.index <= anchor.index && anchor.index <= selectedRange.end.index)
     || isReviewed(anchor.side, anchor.line), [selectedRange, isReviewed]);
@@ -350,7 +351,7 @@ function PullRequestFiles({
     const groups = new Map<string, { threads: typeof fileThreads; drafts: typeof drafts; composer: boolean }>();
     const group = (k: string) => groups.get(k) ?? groups.set(k, { threads: [], drafts: [], composer: false }).get(k)!;
     for (const thread of fileThreads) {
-      const range = threadRangeOf(thread);
+      const range = threadRanges.get(thread);
       group(sideLineKey(range?.side ?? "RIGHT", range?.line ?? thread.line)).threads.push(thread);
     }
     for (const [, list] of draftLines) for (const draft of list) {
@@ -379,7 +380,7 @@ function PullRequestFiles({
               resolveState={thread.comments
                 .map((comment) => resolveByCommentId.get(comment.id))
                 .find((state) => state !== undefined)}
-              range={threadRangeOf(thread)}
+              range={threadRanges.get(thread)}
               onReplied={loadComments}
               onResolved={loadThreadState}
             />
@@ -438,7 +439,7 @@ function PullRequestFiles({
     return map;
   }, [
     fileThreads,
-    threadRangeOf,
+    threadRanges,
     draftLines,
     activeRange,
     suggestedText,
@@ -779,9 +780,9 @@ function ReviewedToggle({ state, hadPrior, patch, onToggle }: { state: ReviewSta
 }
 
 /** Suggestion seed: real new-side text of the range; old-side-only selections get an empty block. */
-function rangeSuggestionText(lines: ReturnType<typeof parseUnifiedDiff>, range: DiffRange): string {
-  const { start, end } = range;
+function rangeSuggestionText(patch: string, { start, end }: DiffRange): string {
   if (end.side === "LEFT") return "";
+  if (start.index === end.index) return end.text.replace(/\r$/, "");
   const from = start.side === "RIGHT" ? start.line : end.line;
-  return headLinesFromPatch(lines, from, end.line)?.join("\n") ?? end.text;
+  return headLinesFromPatch(parseUnifiedDiff(patch), from, end.line)?.join("\n") ?? end.text;
 }

@@ -22,7 +22,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
@@ -305,7 +305,7 @@ export type ThreadResolveState = {
   resolved: boolean;
 };
 
-export function InlineThreadCard({
+export const InlineThreadCard = memo(function InlineThreadCard({
   thread,
   repoPath,
   applyLocal,
@@ -498,4 +498,4 @@ export function InlineThreadCard({
       )}
     </div>
   );
-}
+});

@@ -345,6 +345,80 @@ const AnnotatedVirtualDiffList = memo(function AnnotatedVirtualDiffList({ filePa
   return <AnnotatedVirtualDiffRows {...props} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
 });
 
+const AnnotatedDiffRow = memo(function AnnotatedDiffRow({
+  lines,
+  line,
+  index,
+  start,
+  hunks,
+  measure,
+  annotationsByNewLine,
+  onAddComment,
+  addCommentTitle,
+  range,
+  segments,
+  tokens,
+}: Omit<AnnotatedVirtualDiffListProps, "filePath"> & {
+  line: DiffLine;
+  index: number;
+  start: number;
+  hunks: ReturnType<typeof indexDiffHunks> | null;
+  measure: (node: Element | null) => void;
+  segments: WordDiffSegment[] | null;
+  tokens: AgentCodeToken[] | undefined;
+}) {
+  const newLineNo = line.newLineNo;
+  const anchor = hunks ? anchorAt(lines, index, hunks) : null;
+  const highlighted = anchor && range?.isHighlighted(anchor);
+  const sideKey = anchor ? sideLineKey(anchor.side, anchor.line) : null;
+  const annotation = range
+    ? sideKey ? range.annotations.get(sideKey) : undefined
+    : newLineNo != null ? annotationsByNewLine?.get(newLineNo) : undefined;
+  return (
+    <div
+      data-index={index}
+      ref={measure}
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        transform: `translateY(${start}px)`,
+      }}
+    >
+      <div
+        className={`group relative${highlighted ? " bg-primary/10 shadow-[inset_2px_0_0_var(--color-primary)]" : ""}`}
+        data-range-selected={highlighted || undefined}
+      >
+        {range && anchor && (
+          <button
+            type="button"
+            title={range.title}
+            aria-label={`${range.title} (${anchor.side === "LEFT" ? "-" : "+"}${anchor.line})`}
+            onClick={(e) => range.onSelect(anchor, e.shiftKey)}
+            className="absolute left-0.5 top-[1px] z-10 flex h-4 w-4 items-center justify-center rounded bg-primary text-primary-foreground opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        )}
+        {!range && onAddComment && newLineNo != null && (
+          <button
+            type="button"
+            title={addCommentTitle}
+            aria-label={addCommentTitle}
+            onClick={() => onAddComment({ newLineNo, text: line.text })}
+            className="absolute left-0.5 top-[1px] z-10 hidden h-4 w-4 items-center justify-center rounded bg-primary text-primary-foreground shadow-sm group-hover:flex"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        )}
+        <DiffLineRow line={line} segments={segments} tokens={tokens} />
+      </div>
+      {annotation ? <div className="px-3 py-1">{annotation}</div> : null}
+    </div>
+  );
+});
+
 function AnnotatedVirtualDiffRows({
   lines,
   annotationsByNewLine,
@@ -378,56 +452,22 @@ function AnnotatedVirtualDiffRows({
         {items.map((vi) => {
           const line = lines[vi.index];
           if (!line) return null;
-          const newLineNo = line.newLineNo;
-          const anchor = hunks ? anchorAt(lines, vi.index, hunks) : null;
-          const highlighted = anchor && range?.isHighlighted(anchor);
-          const sideKey = anchor ? sideLineKey(anchor.side, anchor.line) : null;
-          const annotation = range
-            ? sideKey ? range.annotations.get(sideKey) : undefined
-            : newLineNo != null ? annotationsByNewLine?.get(newLineNo) : undefined;
           return (
-            <div
+            <AnnotatedDiffRow
               key={vi.key}
-              data-index={vi.index}
-              ref={virtualizer.measureElement}
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                transform: `translateY(${vi.start}px)`,
-              }}
-            >
-              <div
-                className={`group relative${highlighted ? " bg-primary/10 shadow-[inset_2px_0_0_var(--color-primary)]" : ""}`}
-                data-range-selected={highlighted || undefined}
-              >
-                {range && anchor && (
-                  <button
-                    type="button"
-                    title={range.title}
-                    aria-label={`${range.title} (${anchor.side === "LEFT" ? "-" : "+"}${anchor.line})`}
-                    onClick={(e) => range.onSelect(anchor, e.shiftKey)}
-                    className="absolute left-0.5 top-[1px] z-10 flex h-4 w-4 items-center justify-center rounded bg-primary text-primary-foreground opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
-                )}
-                {!range && onAddComment && newLineNo != null && (
-                  <button
-                    type="button"
-                    title={addCommentTitle}
-                    aria-label={addCommentTitle}
-                    onClick={() => onAddComment({ newLineNo, text: line.text })}
-                    className="absolute left-0.5 top-[1px] z-10 hidden h-4 w-4 items-center justify-center rounded bg-primary text-primary-foreground shadow-sm group-hover:flex"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
-                )}
-                <DiffLineRow line={line} segments={wordDiffAt(vi.index)} tokens={syntaxAt(vi.index)} />
-              </div>
-              {annotation ? <div className="px-3 py-1">{annotation}</div> : null}
-            </div>
+              lines={lines}
+              line={line}
+              index={vi.index}
+              start={vi.start}
+              hunks={hunks}
+              measure={virtualizer.measureElement}
+              annotationsByNewLine={annotationsByNewLine}
+              onAddComment={onAddComment}
+              addCommentTitle={addCommentTitle}
+              range={range}
+              segments={wordDiffAt(vi.index)}
+              tokens={syntaxAt(vi.index)}
+            />
           );
         })}
       </div>

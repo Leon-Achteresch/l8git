@@ -17,6 +17,7 @@ const HEAD = "a".repeat(40), BASE = "c".repeat(40);
 // old: a b c d e   new: a B c x d e
 const PATCH_A = "@@ -1,5 +1,6 @@\n a\n-b\n+B\n c\n+x\n d\n e";
 const PATCH_G = "@@ -1,2 +1,2 @@\n-one\n+ONE\n two";
+const LONG_PATCH = `@@ -1,3000 +1,3000 @@\n${Array.from({ length: 3000 }, (_, i) => ` line ${i + 1}`).join("\n")}`;
 const comment = (id: string, file: string, line: number, body: string) => ({ id, author: "rev", author_avatar: null, created_at: "2026-11-01T10:00:00Z", body, kind: "inline", file_path: file, line, thread_id: id });
 const thread = (id: string, path: string, line: number, startLine: number | null, body: string, extra: Record<string, unknown> = {}) => ({
   id, isResolved: false, isOutdated: false, path, line, startLine, diffSide: "RIGHT",
@@ -52,6 +53,7 @@ async function provider(cmd: string, args: Record<string, unknown>): Promise<unk
     if ((args.expectedHeadSha !== undefined || args.expectedBaseSha !== undefined) && (args.expectedHeadSha !== HEAD || args.expectedBaseSha !== BASE)) throw new Error("pins mismatch");
     if (args.file === "new/picture.png") return "@@ -1 +1 @@\n-previous image\n+version https://git-lfs.github.com/spec/v1\n";
     if (String(args.file).endsWith(".png")) return null;
+    if (args.file === "src/a.ts" && new URLSearchParams(location.search).get("files") === "long-patch") return LONG_PATCH;
     return args.file === "src/g.ts" ? PATCH_G : PATCH_A;
   }
   if (cmd === "git_resolve_commit") return new URLSearchParams(location.search).get("local") ?? HEAD;
