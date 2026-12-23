@@ -124,7 +124,7 @@ function PullRequestFiles({
     null,
   );
   // GitHub: side-aware (old/new) anchor with Shift-extended range; body survives while the range moves.
-  const [rangeComposer, setRangeComposer] = useState<{ file: string; anchor: DiffAnchor; range: DiffRange; body: string } | null>(null);
+  const [rangeComposer, setRangeComposer] = useState<{ file: string; anchor: DiffAnchor; range: DiffRange; body: { current: string } } | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
 
   const caps = usePrCapabilities(path);
@@ -415,8 +415,8 @@ function PullRequestFiles({
               <InlineCommentComposer
                 key={`range-composer-${activePath}`}
                 lineText={suggestedText}
-                initialBody={activeRange.body}
-                onBodyChange={(body) => setRangeComposer((c) => (c ? { ...c, body } : c))}
+                initialBody={activeRange.body.current}
+                onBodyChange={(body) => { activeRange.body.current = body; }}
                 submitLabel={t("prReview.draftAdd")}
                 onSubmit={(body) => {
                   addDraft(key, { filePath: activePath, ...rangeFields(activeRange.range), body, ...(headSha ? { commitId: headSha } : {}) });
@@ -484,7 +484,7 @@ function PullRequestFiles({
         }
         return { ...c, range };
       }
-      return { file: activePath, anchor, range: { start: anchor, end: anchor }, body: c?.file === activePath ? c.body : "" };
+      return { file: activePath, anchor, range: { start: anchor, end: anchor }, body: c?.file === activePath ? c.body : { current: "" } };
     });
   }, [activePath, t]);
 
@@ -493,6 +493,13 @@ function PullRequestFiles({
       setComposer({ line: anchor.newLineNo, text: anchor.text }),
     [],
   );
+
+  const commentRange = useMemo(() => rangeCapable ? {
+    annotations: annotationsBySideLine,
+    isHighlighted,
+    onSelect: canComment ? handleRangeSelect : () => {},
+    title: t("prRanges.addTitle"),
+  } : undefined, [rangeCapable, annotationsBySideLine, isHighlighted, canComment, handleRangeSelect, t]);
 
   if (loading && !files) {
     return (
@@ -685,12 +692,7 @@ function PullRequestFiles({
             annotationsByNewLine={annotationsByNewLine}
             onAddComment={canComment && !rangeCapable ? handleAddComment : undefined}
             addCommentTitle={t("prReview.addCommentTitle")}
-            commentRange={rangeCapable ? {
-              annotations: annotationsBySideLine,
-              isHighlighted,
-              onSelect: canComment ? handleRangeSelect : () => {},
-              title: t("prRanges.addTitle"),
-            } : undefined}
+            commentRange={commentRange}
           />
         )}
       </ResizablePanel>
