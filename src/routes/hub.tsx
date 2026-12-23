@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { lazy, Suspense, useDeferredValue, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useDeferredValue, useState, type CSSProperties } from "react";
 
 import { useHubNav, type HubView } from "@/components/hub/hub-bits";
 import { HubSidebar } from "@/components/hub/hub-sidebar";
@@ -43,6 +43,7 @@ function HubPage() {
   const refresh = useHubStore((s) => s.refresh);
   const account = useActiveAccount();
   const [connecting, setConnecting] = useState(false);
+  const connect = useCallback(() => setConnecting(true), []);
   const sidebar = useHubQuery(account, "sidebar", (ad, a) => ad.sidebar(a));
   // The views render in an interruptible pass after the sidebar's first frame.
   const ready = useDeferredValue(true, false);
@@ -51,7 +52,7 @@ function HubPage() {
     <div className="flex h-full min-h-0" style={ROOT_STYLE}>
       {account ? (
         <>
-          <HubSidebar account={account} view={view} repo={repo} sidebar={sidebar} onConnect={() => setConnecting(true)} />
+          <HubSidebar account={account} view={view} repo={repo} sidebar={sidebar} onConnect={connect} />
           <main className="min-w-0 flex-1 overflow-y-auto">
             {!ready ? null : view === "pr" && repo && pr ? (
               <Suspense fallback={<PanelLoading />}>
@@ -87,7 +88,7 @@ function HubPage() {
         </>
       ) : (
         <main className="flex-1">
-          <HubWelcome onConnect={() => setConnecting(true)} />
+          <HubWelcome onConnect={connect} />
         </main>
       )}
       <HubConnectDialog open={connecting} onOpenChange={setConnecting} />

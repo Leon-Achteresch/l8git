@@ -1,5 +1,5 @@
 import { Book, Check, ChevronsUpDown, GitPullRequest, Home, Inbox, LogOut, Plus, RefreshCw, Search, Star, UserCheck } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { memo, useEffect, useMemo, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 import { compact, ProviderMark, UserAvatar, useHubNav, type HubView } from "./hub-bits";
 
-export function HubSidebar({
+export const HubSidebar = memo(function HubSidebar({
   account,
   view,
   repo,
@@ -95,7 +95,7 @@ export function HubSidebar({
       <SyncFooter loading={sidebar.loading} />
     </aside>
   );
-}
+});
 
 function SectionLabel({ children }: { children: string }) {
   return <p className="mt-2 mb-1 px-2 text-[11px] font-medium text-muted-foreground">{children}</p>;
