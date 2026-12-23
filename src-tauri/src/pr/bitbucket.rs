@@ -124,19 +124,13 @@ pub(super) async fn bb_commits(
 ) -> Result<Vec<PrCommit>, String> {
     let api = bitbucket_api_base(&h.host)?;
     let url = format!(
-        "{api}/repositories/{}/{}/pullrequests/{number}/commits?pagelen=50",
+        "{api}/repositories/{}/{}/pullrequests/{number}/commits?pagelen=50&fields={COMMIT_FIELDS}",
         h.owner, h.repo
     );
-    let values = bitbucket_collect_paginated_values(client, cred, &url, &h.host).await?;
-    let mut out = Vec::new();
-    for c in values {
+    bitbucket_collect_pages(client, cred, &url, &h.host, |c| {
         let hash = str_or_empty(&c["hash"]);
-        let short_hash = hash.chars().take(7).collect();
-        let author_avatar = c["author"]["user"]["links"]["avatar"]["href"]
-            .as_str()
-            .map(|s| s.to_string());
-        out.push(PrCommit {
-            short_hash,
+        Some(PrCommit {
+            short_hash: hash.chars().take(7).collect(),
             hash,
             author: first_non_empty(
                 str_or_empty(&c["author"]["user"]["display_name"]),
@@ -151,10 +145,12 @@ pub(super) async fn bb_commits(
                 .next()
                 .unwrap_or("")
                 .to_string(),
-            author_avatar,
-        });
-    }
-    Ok(out)
+            author_avatar: c["author"]["user"]["links"]["avatar"]["href"]
+                .as_str()
+                .map(|s| s.to_string()),
+        })
+    })
+    .await
 }
 
 fn quoted_new_path(names: &str) -> Option<String> {
@@ -231,32 +227,51 @@ pub(super) async fn bb_files(
         "{api}/repositories/{}/{}/pullrequests/{number}/diffstat?pagelen=100",
         h.owner, h.repo
     );
-    let stats = bitbucket_collect_paginated_values(client, cred, &diffstat_url, &h.host).await?;
-
     // Patches are fetched lazily via `pr_file_patch`; only metadata is
     // needed in the list response.
-    let mut out: Vec<PrFile> = Vec::new();
-    for s in stats {
+    bitbucket_collect_pages(client, cred, &diffstat_url, &h.host, |s| {
         let path = s["new"]["path"]
             .as_str()
             .or_else(|| s["old"]["path"].as_str())
             .unwrap_or("")
             .to_string();
-        let status = str_or_empty(&s["status"]);
-        let additions = s["lines_added"].as_u64().unwrap_or(0);
-        let deletions = s["lines_removed"].as_u64().unwrap_or(0);
         let previous_path = s["old"]["path"].as_str().filter(|previous| !previous.is_empty() && *previous != path).map(str::to_string);
-        out.push(PrFile {
+        Some(PrFile {
             raw_url: s["new"]["links"]["self"]["href"].as_str().or_else(|| s["old"]["links"]["self"]["href"].as_str()).map(str::to_owned),
             path,
             previous_path,
-            status,
-            additions,
-            deletions,
+            status: str_or_empty(&s["status"]),
+            additions: s["lines_added"].as_u64().unwrap_or(0),
+            deletions: s["lines_removed"].as_u64().unwrap_or(0),
             patch: None,
-        });
-    }
-    Ok(out)
+        })
+    })
+    .await
+}
+
+const LIST_PAGE_SIZE: u64 = 50;
+const PULL_REQUEST_FIELDS: &str = "next,size,values.id,values.title,values.state,values.draft,values.author.display_name,values.author.links.avatar.href,values.source.branch.name,values.destination.branch.name,values.links.html.href,values.created_on,values.updated_on";
+const COMMIT_FIELDS: &str = "next,size,values.hash,values.date,values.message,values.author.raw,values.author.user.display_name,values.author.user.links.avatar.href";
+const COMMENT_FIELDS: &str = "next,size,values.id,values.deleted,values.inline.path,values.inline.to,values.inline.from,values.parent.id,values.user.display_name,values.user.links.avatar.href,values.created_on,values.content.raw";
+
+pub(super) async fn bb_list_page(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    h: &RemoteHandle,
+    page: u64,
+    state: &str,
+) -> Result<(Vec<PullRequest>, bool, u64), String> {
+    let api = bitbucket_api_base(&h.host)?;
+    let url = format!(
+        "{api}/repositories/{}/{}/pullrequests?pagelen={LIST_PAGE_SIZE}&page={page}&{state}&sort=-updated_on&fields={PULL_REQUEST_FIELDS}",
+        h.owner, h.repo
+    );
+    let res = bitbucket_send_authed(client, &url, cred, &h.host).await?;
+    let body = bb_read_json(res, &h.host).await?;
+    let prs = body["values"].as_array().ok_or("Invalid pull request response")?;
+    let more = body["next"].as_str().is_some_and(|next| !next.is_empty());
+    let last = body["size"].as_u64().unwrap_or(0).div_ceil(LIST_PAGE_SIZE);
+    Ok((prs.iter().map(bb_map_pr).collect(), more, last))
 }
 
 const DIFF_CACHE_BYTES: usize = 8 * 1024 * 1024;
@@ -424,11 +439,10 @@ pub(super) async fn bb_conversation(
 ) -> Result<PrConversation, String> {
     let api = bitbucket_api_base(&h.host)?;
     let url = format!(
-        "{api}/repositories/{}/{}/pullrequests/{number}/comments?pagelen=50",
+        "{api}/repositories/{}/{}/pullrequests/{number}/comments?pagelen=100&fields={COMMENT_FIELDS}",
         h.owner, h.repo
     );
-    let values = bitbucket_collect_paginated_values(client, cred, &url, &h.host).await?;
-    let comments: Vec<PrComment> = values.iter().filter_map(bb_map_comment).collect();
+    let comments = bitbucket_collect_pages(client, cred, &url, &h.host, |c| bb_map_comment(&c)).await?;
     Ok(PrConversation {
         comments,
         reviews: Vec::new(),
@@ -493,8 +507,7 @@ pub(super) async fn bb_checks(
         "{api}/repositories/{}/{}/pullrequests/{number}/statuses?pagelen=100",
         h.owner, h.repo
     );
-    let values = bitbucket_collect_paginated_values(client, cred, &url, &h.host).await?;
-    Ok(values.iter().map(bb_commit_status_to_pr_check).collect())
+    bitbucket_collect_pages(client, cred, &url, &h.host, |status| Some(bb_commit_status_to_pr_check(&status))).await
 }
 
 pub(super) async fn bb_checks_for_commit(
@@ -509,8 +522,7 @@ pub(super) async fn bb_checks_for_commit(
         "{api}/repositories/{}/{}/commit/{enc}/statuses?pagelen=100",
         h.owner, h.repo
     );
-    let values = bitbucket_collect_paginated_values(client, cred, &url, &h.host).await?;
-    Ok(values.iter().map(bb_commit_status_to_pr_check).collect())
+    bitbucket_collect_pages(client, cred, &url, &h.host, |status| Some(bb_commit_status_to_pr_check(&status))).await
 }
 
 #[cfg(test)]

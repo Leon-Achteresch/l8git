@@ -348,7 +348,7 @@ pub(crate) use file_reads::{
     open_guarded_file, open_worktree_file,
 };
 pub(crate) use file_snapshot::{fingerprint as worktree_file_fingerprint, fingerprints as worktree_file_fingerprints};
-pub(crate) use file_snapshot::{guarded_fingerprint, review_content_fingerprint};
+pub(crate) use file_snapshot::{guarded_snapshot, review_content_fingerprint};
 
 mod languages;
 pub use languages::*;

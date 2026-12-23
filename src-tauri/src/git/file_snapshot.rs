@@ -170,9 +170,18 @@ pub(crate) fn guarded_fingerprint(
     repo: &PathBuf,
     file: &str,
 ) -> Result<String, String> {
+    guarded_snapshot(guard, repo, file).map(|(token, _)| token)
+}
+
+pub(crate) fn guarded_snapshot(
+    guard: &WorktreePathGuard,
+    repo: &PathBuf,
+    file: &str,
+) -> Result<(String, bool), String> {
     let path = guard.path(file)?;
     let (index, source) = git_entries(repo, &[file])?;
-    file_token(guard, &path, file, &index, &source)
+    let tracked = index.split_terminator('\0').any(|record| !record.starts_with("? "));
+    Ok((file_token(guard, &path, file, &index, &source)?, tracked))
 }
 
 fn git_entries(repo: &PathBuf, files: &[&str]) -> Result<(String, String), String> {
@@ -385,8 +394,12 @@ pub(crate) fn review_content_fingerprint(
     files: &[String],
 ) -> Result<String, String> {
     let guard = WorktreePathGuard::new(repo)?;
-    let head = super::file_reads::commit_revision(repo, "HEAD")?;
-    let base = super::file_reads::commit_revision(repo, merge_base)?;
+    let (head, base) = std::thread::scope(|scope| {
+        let base = scope.spawn(|| super::file_reads::commit_revision(repo, merge_base));
+        (super::file_reads::commit_revision(repo, "HEAD"), base.join())
+    });
+    let head = head?;
+    let base = base.map_err(|_| "review base thread panicked")??;
     let mut files = files.iter().map(String::as_str).collect::<Vec<_>>();
     files.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     files.dedup();

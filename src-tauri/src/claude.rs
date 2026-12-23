@@ -533,6 +533,7 @@ const SUMMARY_WORKERS: usize = 4;
 const SUMMARY_ENTRY_KEYS: [&str; 9] = [
     "cwd", "type", "aiTitle", "customTitle", "title", "userType", "message", "permissionMode", "toolUseResult",
 ];
+const SUMMARY_MARKERS: [&str; 4] = ["\"assistant\"", "\"permissionMode\"", "\"structuredPatch\"", "-title\""];
 
 #[derive(Default)]
 struct SummaryFields {
@@ -613,18 +614,25 @@ fn update_summary_fields(entry: &Value, fields: &mut SummaryFields) {
     }
 }
 
+fn can_change_summary(line: &[u8], fields: &SummaryFields) -> bool {
+    fields.cwd.is_none()
+        || fields.preview.is_none()
+        || SUMMARY_MARKERS.iter().any(|marker| memchr::memmem::find(line, marker.as_bytes()).is_some())
+}
+
 fn scan_summary_bytes(
     bytes: &[u8],
     skip_first_partial: bool,
     skip_last_partial: bool,
     fields: &mut SummaryFields,
 ) {
-    let line_count = bytes.split(|byte| *byte == b'\n').count();
-    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        if (skip_first_partial && index == 0)
-            || (skip_last_partial && index + 1 == line_count && !bytes.ends_with(b"\n"))
-            || line.is_empty()
-        {
+    let mut start = 0;
+    while start < bytes.len() {
+        let end = memchr::memchr(b'\n', &bytes[start..]).map(|length| start + length);
+        let line = &bytes[start..end.unwrap_or(bytes.len())];
+        let partial = (skip_first_partial && start == 0) || (skip_last_partial && end.is_none());
+        start = end.map_or(bytes.len(), |end| end + 1);
+        if partial || line.is_empty() || !can_change_summary(line, fields) {
             continue;
         }
         let Ok(line) = std::str::from_utf8(line) else {
@@ -638,7 +646,7 @@ fn scan_summary_bytes(
     }
 }
 
-fn summarize_file(file_path: &Path) -> Option<ClaudeSessionSummary> {
+fn summarize_file(file_path: &Path, buffer: &mut Vec<u8>) -> Option<ClaudeSessionSummary> {
     let id = file_path.file_stem()?.to_str()?.to_string();
     if !valid_session_id(&id) {
         return None;
@@ -649,23 +657,21 @@ fn summarize_file(file_path: &Path) -> Option<ClaudeSessionSummary> {
     let mut fields = SummaryFields::default();
 
     if file_len <= SUMMARY_EDGE_BYTES * 2 {
-        let mut contents = Vec::with_capacity(file_len);
-        file.read_to_end(&mut contents).ok()?;
-        scan_summary_bytes(&contents, false, false, &mut fields);
+        buffer.clear();
+        buffer.reserve(file_len + 1);
+        file.read_to_end(buffer).ok()?;
+        scan_summary_bytes(buffer, false, false, &mut fields);
     } else {
-        let mut head = Vec::with_capacity(SUMMARY_EDGE_BYTES);
-        std::io::Read::by_ref(&mut file)
-            .take(SUMMARY_EDGE_BYTES as u64)
-            .read_to_end(&mut head)
-            .ok()?;
-        scan_summary_bytes(&head, false, true, &mut fields);
+        buffer.resize(SUMMARY_EDGE_BYTES, 0);
+        file.read_exact(buffer).ok()?;
+        scan_summary_bytes(buffer, false, true, &mut fields);
 
         fields.cwd.as_deref()?;
 
         file.seek(SeekFrom::End(-(SUMMARY_EDGE_BYTES as i64))).ok()?;
-        let mut tail = Vec::with_capacity(SUMMARY_EDGE_BYTES);
-        file.read_to_end(&mut tail).ok()?;
-        scan_summary_bytes(&tail, true, false, &mut fields);
+        buffer.clear();
+        file.read_to_end(buffer).ok()?;
+        scan_summary_bytes(buffer, true, false, &mut fields);
     }
 
     let cwd = fields.cwd?;
@@ -731,6 +737,7 @@ fn cached_summary(
     modified: u64,
     size: u64,
     accepted_paths: &[String],
+    buffer: &mut Vec<u8>,
 ) -> Option<ClaudeSessionSummary> {
     let hit = SUMMARY_CACHE.lock().ok().and_then(|cache| {
         cache
@@ -739,7 +746,7 @@ fn cached_summary(
             .map(|(_, _, summary)| summary.clone())
     });
     let summary = hit.unwrap_or_else(|| {
-        let summary = summarize_file(path);
+        let summary = summarize_file(path, buffer);
         if let Ok(mut cache) = SUMMARY_CACHE.lock() {
             if cache.len() > 4_000 {
                 cache.clear();
@@ -769,12 +776,10 @@ pub async fn claude_list_sessions(
         for directory in directories {
             for file in fs::read_dir(&directory).into_iter().flatten().flatten() {
                 let path = file.path();
-                if path.extension().and_then(|value| value.to_str()) != Some("jsonl")
-                    || !is_regular_file(&path)
-                {
+                if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
                     continue;
                 }
-                let Ok(metadata) = fs::metadata(&path) else {
+                let Some(metadata) = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file) else {
                     continue;
                 };
                 candidates.push((unix_seconds(metadata.modified()), metadata.len(), path));
@@ -794,10 +799,11 @@ pub async fn claude_list_sessions(
                 .chunks(candidates.len().div_ceil(workers).max(1))
                 .map(|chunk| {
                     scope.spawn(move || {
+                        let mut buffer = Vec::new();
                         chunk
                             .iter()
                             .filter_map(|(modified, size, path)| {
-                                cached_summary(path, *modified, *size, paths)
+                                cached_summary(path, *modified, *size, paths, &mut buffer)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -829,6 +835,7 @@ pub async fn claude_read_session(
             unix_seconds(metadata.modified()),
             metadata.len(),
             &[path],
+            &mut Vec::new(),
         )
         .ok_or_else(|| coded!(AgentConversationReadFailed, agent = "Claude"))?;
         let file = File::open(file_path).map_err(|error| error.to_string())?;
@@ -1996,13 +2003,13 @@ mod tests {
         )
         .unwrap();
 
-        let summary = summarize_file(&file).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.preview, "Bitte aufräumen");
         assert_eq!(summary.title, "Bitte aufräumen");
 
         let long = "ä".repeat(PREVIEW_CHARS + 100);
         fs::write(&file, format!("{{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{{\"content\":\"{long}\"}}}}\n")).unwrap();
-        let summary = summarize_file(&file).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.preview.chars().count(), PREVIEW_CHARS);
         assert_eq!(summary.title.chars().count(), 80);
         fs::remove_dir_all(&directory).ok();
@@ -2057,7 +2064,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let summary = summarize_file(&file).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.additions, 2);
         assert_eq!(summary.deletions, 1);
         fs::remove_dir_all(&directory).ok();
@@ -2077,15 +2084,18 @@ mod tests {
             concat!(
                 "{\"type\":\"user\",\"cwd\":\"/repo\",\"message\":{\"content\":\"Build it\"}}\n",
                 "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-test\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\",\"signature\":\"secret\"}]}}\n",
+                "{\"type\":\"user\",\"permissionMode\":\"plan\",\"message\":{\"content\":\"Next\"}}\n",
+                "{\"type\":\"system\",\"message\":{\"content\":\"Noise\"}}\n",
                 "{\"type\":\"custom-title\",\"customTitle\":\"Test chat\"}\n"
             ),
         )
         .unwrap();
 
-        let summary = summarize_file(&file).unwrap();
+        let summary = summarize_file(&file, &mut Vec::new()).unwrap();
         assert_eq!(summary.title, "Test chat");
         assert_eq!(summary.preview, "Build it");
         assert_eq!(summary.model.as_deref(), Some("claude-test"));
+        assert_eq!(summary.permission_mode.as_deref(), Some("plan"));
 
         let large_file = directory.join("87654321-4321-4321-4321-cba987654321.jsonl");
         let mut large_history = String::from(
@@ -2100,7 +2110,7 @@ mod tests {
             "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-tail\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}\n{\"type\":\"custom-title\",\"customTitle\":\"Large chat\"}\n",
         );
         fs::write(&large_file, large_history).unwrap();
-        let large_summary = summarize_file(&large_file).unwrap();
+        let large_summary = summarize_file(&large_file, &mut Vec::new()).unwrap();
         assert_eq!(large_summary.preview, "Large history");
         assert_eq!(large_summary.title, "Large chat");
         assert_eq!(large_summary.model.as_deref(), Some("claude-tail"));

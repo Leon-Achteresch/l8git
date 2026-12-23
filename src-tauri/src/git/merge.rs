@@ -166,6 +166,18 @@ pub(crate) fn repo_conflicted_paths(repo: &PathBuf) -> Result<Vec<String>, Strin
     )
 }
 
+fn resolve_git_commits(repo: &PathBuf, commits: &[String]) -> Result<Vec<String>, String> {
+    if commits.len() > 1 && commits.iter().all(|commit| is_full_hash(commit)) {
+        let revisions: Vec<String> = commits.iter().map(|commit| format!("{commit}^{{commit}}")).collect();
+        let args: Vec<&str> = std::iter::once("rev-parse").chain(revisions.iter().map(String::as_str)).collect();
+        let resolved = run_git(repo, &args).unwrap_or_default();
+        if resolved.lines().count() == commits.len() {
+            return Ok(resolved.lines().map(str::to_string).collect());
+        }
+    }
+    commits.iter().map(|commit| resolve_git_commit(repo, commit)).collect()
+}
+
 #[tauri::command]
 pub async fn git_cherry_pick(
     path: String,
@@ -190,9 +202,7 @@ pub async fn git_cherry_pick(
             parts.push("-m".into());
             parts.push(m.to_string());
         }
-        for c in &cleaned {
-            parts.push(resolve_git_commit(&repo, c)?);
-        }
+        parts.extend(resolve_git_commits(&repo, &cleaned)?);
         let args: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
         run_git_merged_output(&repo, &args)
     })

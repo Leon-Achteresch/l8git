@@ -25,7 +25,7 @@ use tokio::task::JoinSet;
 
 use crate::credentials::{read_https_credential, HttpsCredential};
 use crate::git::{run_git, run_git_merged_output};
-use crate::providers::{bitbucket_collect_paginated_values, bitbucket_send_authed, http_client};
+use crate::providers::{bitbucket_collect_pages, bitbucket_send_authed, http_client};
 
 pub(crate) fn sweep_patch_caches() -> bool {
     sweep_file_cache() | sweep_diff_cache()
@@ -711,6 +711,8 @@ const AVATAR_LISTS_PER_ROUND: usize = 3;
 const AVATAR_LIST_ROUNDS: usize = 3;
 const MIN_LISTED_AVATARS: usize = 3;
 
+type ListedAvatars = Vec<(String, Option<String>)>;
+
 #[derive(Deserialize)]
 struct ListedCommit {
     sha: String,
@@ -727,20 +729,39 @@ async fn github_listed_commits(
     cred: &HttpsCredential,
     commits_url: &str,
     sha: &str,
-) -> Option<Vec<ListedCommit>> {
+) -> Option<ListedAvatars> {
     let url = format!("{commits_url}?sha={}&per_page={AVATARS_PER_LIST}&limit={AVATARS_PER_LIST}", encode_uri_component(sha));
     let res = github_request(client, cred, reqwest::Method::GET, &url, None).await.ok()?;
     if !res.status().is_success() {
         return None;
     }
-    res.json().await.ok()
+    let commits: Vec<ListedCommit> = res.json().await.ok()?;
+    Some(commits.into_iter().map(|commit| (commit.sha, commit.author.and_then(|author| author.avatar_url))).collect())
 }
 
-async fn listed_commit_avatars_github(
+async fn bitbucket_listed_commits(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     commits_url: &str,
+    host: &str,
+    sha: &str,
+) -> Option<ListedAvatars> {
+    let url = format!(
+        "{commits_url}/{}?pagelen={AVATARS_PER_LIST}&fields=values.hash,values.author.user.links.avatar.href",
+        encode_uri_component(sha)
+    );
+    let res = bitbucket_send_authed(client, &url, cred, host).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let commits = into_array(res.json::<Value>().await.ok()?.get_mut("values")?.take());
+    let avatar = |commit: &Value| commit["author"]["user"]["links"]["avatar"]["href"].as_str().map(str::to_string);
+    Some(commits.iter().map(|commit| (str_or_empty(&commit["hash"]), avatar(commit))).collect())
+}
+
+async fn listed_commit_avatars<F: std::future::Future<Output = Option<ListedAvatars>> + Send + 'static>(
     missing: &mut Vec<String>,
+    list: impl Fn(String) -> F,
 ) -> Vec<CommitAvatarEntry> {
     let mut found = Vec::new();
     let mut tried = HashSet::new();
@@ -757,15 +778,10 @@ async fn listed_commit_avatars_github(
         let mut listed = HashMap::new();
         let mut requests = JoinSet::new();
         for sha in starts {
-            let client = client.clone();
-            let cred = HttpsCredential { username: cred.username.clone(), password: cred.password.clone() };
-            let commits_url = commits_url.to_owned();
-            requests.spawn(async move { github_listed_commits(&client, &cred, &commits_url, &sha).await });
+            requests.spawn(list(sha));
         }
         while let Some(commits) = requests.join_next().await {
-            for commit in commits.ok().flatten().unwrap_or_default() {
-                listed.insert(commit.sha, commit.author.and_then(|author| author.avatar_url));
-            }
+            listed.extend(commits.ok().flatten().unwrap_or_default());
         }
         missing.retain(|sha| match listed.remove(sha) {
             Some(author_avatar) => {
@@ -776,6 +792,33 @@ async fn listed_commit_avatars_github(
         });
     }
     found
+}
+
+async fn listed_commit_avatars_github(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    missing: &mut Vec<String>,
+) -> Vec<CommitAvatarEntry> {
+    listed_commit_avatars(missing, |sha| {
+        let (client, cred, url) = (client.clone(), cred.clone(), commits_url.to_owned());
+        async move { github_listed_commits(&client, &cred, &url, &sha).await }
+    })
+    .await
+}
+
+async fn listed_commit_avatars_bitbucket(
+    client: &reqwest::Client,
+    cred: &HttpsCredential,
+    commits_url: &str,
+    host: &str,
+    missing: &mut Vec<String>,
+) -> Vec<CommitAvatarEntry> {
+    listed_commit_avatars(missing, |sha| {
+        let (client, cred, url, host) = (client.clone(), cred.clone(), commits_url.to_owned(), host.to_owned());
+        async move { bitbucket_listed_commits(&client, &cred, &url, &host, &sha).await }
+    })
+    .await
 }
 
 async fn resolve_unique_commit_avatars_github(
@@ -794,10 +837,7 @@ async fn resolve_unique_commit_avatars_github(
     for sha in hashes {
         let sem = sem.clone();
         let client = client.clone();
-        let cred = HttpsCredential {
-            username: cred.username.clone(),
-            password: cred.password.clone(),
-        };
+        let cred = cred.clone();
         let api_base = provider_api_base(h);
         let owner = h.owner.clone();
         let repo = h.repo.clone();
@@ -818,17 +858,21 @@ async fn resolve_unique_commit_avatars_bitbucket(
     client: &reqwest::Client,
     cred: &HttpsCredential,
     h: &RemoteHandle,
-    hashes: Vec<String>,
+    mut hashes: Vec<String>,
 ) -> Vec<CommitAvatarEntry> {
+    let mut out = match bitbucket_api_base(&h.host) {
+        Ok(api) => {
+            let url = format!("{api}/repositories/{}/{}/commits", h.owner, h.repo);
+            listed_commit_avatars_bitbucket(client, cred, &url, &h.host, &mut hashes).await
+        }
+        Err(_) => Vec::new(),
+    };
     let sem = Arc::new(Semaphore::new(10));
     let mut set = JoinSet::new();
     for sha in hashes {
         let sem = sem.clone();
         let client = client.clone();
-        let cred = HttpsCredential {
-            username: cred.username.clone(),
-            password: cred.password.clone(),
-        };
+        let cred = cred.clone();
         let host = h.host.clone();
         let owner = h.owner.clone();
         let repo = h.repo.clone();
@@ -837,7 +881,6 @@ async fn resolve_unique_commit_avatars_bitbucket(
             bitbucket_commit_author_avatar_for_sha(&client, &cred, &host, &owner, &repo, sha).await
         });
     }
-    let mut out = Vec::new();
     while let Some(joined) = set.join_next().await {
         if let Ok(entry) = joined {
             out.push(entry);
@@ -1312,10 +1355,12 @@ pub async fn pr_default_branch(path: String) -> Result<Option<String>, String> {
 pub struct PullRequestPage {
     pub items: Vec<PullRequest>,
     pub next_page: Option<u64>,
+    #[serde(skip)]
+    last_page: u64,
 }
 
 async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteHandle, page: u64, history: bool) -> Result<PullRequestPage, String> {
-    let (items, more): (Vec<PullRequest>, bool) = match h.provider {
+    let (items, more, last_page): (Vec<PullRequest>, bool, u64) = match h.provider {
         Provider::GitHub | Provider::Gitea => {
             let state = if history { "closed" } else { "open" };
             let sort = if h.provider == Provider::Gitea { "recentupdate" } else { "updated" };
@@ -1323,29 +1368,28 @@ async fn list_page(client: &reqwest::Client, cred: &HttpsCredential, h: &RemoteH
             let url = github_repo_api_url(h, &format!("pulls?state={state}&per_page={size}&limit={size}&page={page}&sort={sort}&direction=desc"));
             let res = github_request(client, cred, reqwest::Method::GET, &url, None).await?;
             let linked = has_next_page(&res);
+            let last = linked_last_page(&res).unwrap_or(0);
             let prs = github_read::<Vec<GhPullRequest>>(res, &h.host).await?;
             let more = linked || (h.provider == Provider::GitHub && prs.len() == size);
             let provider = h.provider.as_str();
-            (prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect(), more)
+            (prs.into_iter().map(|pr| PullRequest { provider: provider.to_string(), ..pr.0 }).collect(), more, last)
         }
         Provider::GitLab => {
             let state = if history { "all" } else { "opened" };
-            let val = gl_get_json(client, cred, h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}")).await?;
+            let url = gitlab_project_url(h, &format!("merge_requests?state={state}&order_by=updated_at&sort=desc&scope=all&per_page=50&page={page}"));
+            let res = gl_request(client, cred, reqwest::Method::GET, &url, None).await?;
+            let last = header_value(&res, "x-total-pages").unwrap_or(0);
+            let val = gl_read_json(res, &h.host).await?;
             let arr = val.as_array().ok_or("Invalid merge request response")?;
-            (arr.iter().map(gl_map_mr).collect(), arr.len() == 50)
+            (arr.iter().map(gl_map_mr).collect(), arr.len() == 50, last)
         }
         Provider::Bitbucket => {
-            let api = bitbucket_api_base(&h.host)?;
             let state = if history { "state=MERGED&state=DECLINED&state=SUPERSEDED" } else { "state=OPEN" };
-            let url = format!("{api}/repositories/{}/{}/pullrequests?pagelen=50&page={page}&{state}&sort=-updated_on", h.owner, h.repo);
-            let res = bitbucket_send_authed(client, &url, cred, &h.host).await?;
-            let val = bb_read_json(res, &h.host).await?;
-            let arr = val["values"].as_array().ok_or("Invalid pull request response")?;
-            (arr.iter().map(bb_map_pr).collect(), val["next"].as_str().is_some_and(|s| !s.is_empty()))
+            bb_list_page(client, cred, h, page, state).await?
         }
         Provider::Unsupported => return Err(unsupported_provider_err(&h.host)),
     };
-    Ok(PullRequestPage { items, next_page: more.then_some(page + 1) })
+    Ok(PullRequestPage { items, next_page: more.then_some(page + 1), last_page })
 }
 
 /// Explicit history pagination; no silent 500-entry cutoff or speculative requests.
@@ -1363,13 +1407,29 @@ pub async fn pr_list(path: String) -> Result<Vec<PullRequest>, String> {
     let cred = credential(&h).await?;
     let client = http_client()?;
     let open = async {
-        let mut out = Vec::new();
-        let mut page = 1;
-        loop {
-            let result = list_page(&client, &cred, &h, page, false).await?;
-            out.extend(result.items);
-            match result.next_page { Some(next) => page = next, None => return Ok::<_, String>(out) }
+        let first = list_page(&client, &cred, &h, 1, false).await?;
+        let (mut out, mut next, last) = (first.items, first.next_page, first.last_page);
+        while let Some(page) = next {
+            let ahead = |page| {
+                let (client, cred, h) = (&client, &cred, &h);
+                async move {
+                    match page <= last {
+                        true => Some(list_page(client, cred, h, page, false).await),
+                        false => None,
+                    }
+                }
+            };
+            let (a, b, c) = tokio::join!(list_page(&client, &cred, &h, page, false), ahead(page + 1), ahead(page + 2));
+            for result in [Some(a), b, c].into_iter().flatten() {
+                if next.is_none() {
+                    break;
+                }
+                let result = result?;
+                out.extend(result.items);
+                next = result.next_page;
+            }
         }
+        Ok::<_, String>(out)
     };
     let (mut out, recent) = tokio::try_join!(open, list_page(&client, &cred, &h, 1, true))?;
     let mut seen: std::collections::HashSet<u64> = out.iter().map(|pr| pr.number).collect();
@@ -2847,6 +2907,31 @@ mod avatar_tests {
         let url = format!("{}/commits", server.url);
         let found = listed_commit_avatars_github(&client, &cred, &url, &mut missing).await;
         (found, missing)
+    }
+
+    #[tokio::test]
+    async fn bitbucket_history_needs_one_list_request_per_hundred_commits() {
+        let server = Fixture::start(|line, _| {
+            let start = usize::from_str_radix(&line.split("/commits/").nth(1).unwrap()[..40], 16).unwrap();
+            let commits = (start..start + 100)
+                .map(|n| match n % 10 {
+                    0 => json!({ "hash": sha(n), "author": {} }),
+                    _ => json!({ "hash": sha(n), "author": { "user": { "links": { "avatar": { "href": format!("avatar-{n}") } } } } }),
+                })
+                .collect::<Vec<_>>();
+            reply(200, "", &json!({ "values": commits }).to_string())
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let cred = HttpsCredential { username: Some("user".into()), password: "fixture".into() };
+        let mut missing = (0..220).map(sha).collect::<Vec<_>>();
+        let url = format!("{}/commits", server.url);
+        let found = listed_commit_avatars_bitbucket(&client, &cred, &url, "fixture", &mut missing).await;
+        assert!(missing.is_empty());
+        assert_eq!((found.len(), server.requests().len()), (220, 3));
+        for entry in found {
+            let n = usize::from_str_radix(&entry.hash, 16).unwrap();
+            assert_eq!(entry.author_avatar, (n % 10 != 0).then(|| format!("avatar-{n}")));
+        }
     }
 
     #[tokio::test]

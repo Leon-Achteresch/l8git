@@ -82,6 +82,7 @@ fn git_credential(
     }
 }
 
+#[derive(Clone)]
 pub struct HttpsCredential {
     pub username: Option<String>,
     pub password: String,

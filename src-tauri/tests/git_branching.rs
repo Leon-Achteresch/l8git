@@ -247,6 +247,26 @@ async fn cherry_pick_replays_a_commit_onto_the_current_branch() {
 }
 
 #[tokio::test]
+async fn cherry_pick_keeps_the_given_order_and_reports_an_unknown_commit() {
+    let repo = TestRepo::new("cherry-pick-many");
+    repo.commit("base.txt", "base\n", "c1");
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    let picks = ["one", "two", "three"].map(|name| repo.commit(name, "x\n", name));
+    repo.git(&["checkout", "-q", "main"]);
+
+    let missing = "0123456789".repeat(4);
+    let unknown = |commits: Vec<String>| git::git_cherry_pick(repo.s(), commits, None);
+    let single = unknown(vec![missing.clone()]).await.unwrap_err();
+    assert_eq!(unknown(vec![picks[0].clone(), missing]).await.unwrap_err(), single);
+    assert_eq!(repo.subjects(), vec!["c1"]);
+
+    git::git_cherry_pick(repo.s(), vec![picks[2].clone(), picks[0].clone(), picks[1].clone()], None)
+        .await
+        .unwrap();
+    assert_eq!(repo.subjects(), vec!["two", "one", "three", "c1"]);
+}
+
+#[tokio::test]
 async fn cherry_pick_validates_its_arguments() {
     let (repo, tip) = diverged_repo("cherry-pick-validate");
 

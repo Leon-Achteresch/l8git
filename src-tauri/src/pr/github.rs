@@ -182,7 +182,12 @@ pub(crate) fn has_next_page(response: &reqwest::Response) -> bool {
         .is_some_and(|links| links.contains("rel=\"next\""))
 }
 
-fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) -> Option<T> {
+pub(super) fn linked_last_page(response: &reqwest::Response) -> Option<u64> {
+    let links = response.headers().get(reqwest::header::LINK)?.to_str().ok()?;
+    crate::providers::last_page(links).map(u64::from)
+}
+
+pub(super) fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) -> Option<T> {
     response.headers().get(name)?.to_str().ok()?.parse().ok()
 }
 
@@ -217,7 +222,7 @@ pub(super) async fn gh_list<T>(
     Ok(pages.into_iter().flatten().collect())
 }
 
-async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String>>>(
+pub(super) async fn fetch_pages<T, F: std::future::Future<Output = Result<(T, bool), String>>>(
     max_pages: u64,
     fetch: impl Fn(u64) -> F,
 ) -> Result<Vec<T>, String> {
