@@ -329,7 +329,11 @@ fn current_geometry(window: &WebviewWindow, previous: Geometry) -> Geometry {
         } else {
             current_place(window)
         },
-        maximized,
+        maximized: if fullscreen {
+            previous.maximized
+        } else {
+            maximized
+        },
         fullscreen,
     }
 }

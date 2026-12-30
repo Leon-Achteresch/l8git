@@ -125,20 +125,22 @@ export function MonacoStagingDiff({
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
-  useLayoutEffect(() => () => {
+  const keepUnsaved = useCallback(() => {
     const model = modifiedEditorRef.current;
     if (!model || model.isDisposed()) return;
     if (model.getAlternativeVersionId() === savedVersion.current) unsavedEdits.delete(editKey);
     else unsavedEdits.set(editKey, { text: model.getValue(), base: lastSavedContent.current });
+    modifiedEditorRef.current = null;
   }, [editKey]);
+  useLayoutEffect(() => keepUnsaved, [keepUnsaved]);
 
   useEffect(() => () => {
-    modifiedEditorRef.current = null;
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
   }, []);
 
   const load = useCallback(async () => {
     const request = ++loadRequest.current;
+    keepUnsaved();
     setSource(null);
     setLoadError(null);
     setDiskReview(null);
@@ -155,7 +157,7 @@ export function MonacoStagingDiff({
     } catch (e) {
       if (request === loadRequest.current) setLoadError(String(e));
     }
-  }, [repoPath, filePath, originalFilePath, unborn]);
+  }, [repoPath, filePath, originalFilePath, unborn, keepUnsaved]);
 
   useEffect(() => {
     void load();
@@ -234,6 +236,10 @@ export function MonacoStagingDiff({
     const left = unsavedEdits.get(editKey);
     if (left && left.text !== model.getValue()) {
       model.pushEditOperations([], [{ range: model.getFullModelRange(), text: left.text }], () => null);
+      if (left.base !== lastSavedContent.current) {
+        needsDiskReview.current = true;
+        setDiskReview({ state: "changed" });
+      }
       lastSavedContent.current = left.base;
     }
     modifiedEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());

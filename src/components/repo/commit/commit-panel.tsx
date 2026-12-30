@@ -22,7 +22,7 @@ import { commitPreflight, joinCommitMessage, splitCommitMessage } from "@/lib/co
 import { readCommitHead } from "@/lib/commit-message-preflight";
 import { createCommitDraftStream, EmptyGeneratedCommitDraft, generateFreshCommitDraft, StagedCommitContextChanged } from "@/lib/commit-ai-draft";
 import { useRepoPrefs } from "@/lib/repo-prefs";
-import { indexWrite, indexWritesDone } from "@/lib/index-writes";
+import { indexWrite, indexWritesDone, isCommitting, setCommitting, useCommitting } from "@/lib/index-writes";
 import { pushWhenIdle } from "@/lib/repo-actions";
 import { focusCommitMessage } from "@/lib/commit-focus";
 import { toastError, translateKnownError } from "@/lib/error-toast";
@@ -120,8 +120,12 @@ function CommitPanelContent() {
     if (activePath) useCommitMessagePrefs.getState().setMessage(activePath, value);
   }, [activePath]);
   const [draftsReady, setDraftsReady] = useState(useCommitMessagePrefs.persist.hasHydrated());
-  const [committing, setCommitting] = useState(false);
-  const committingRef = useRef(false);
+  const committing = useCommitting((s) => !!activePath && s[activePath] === true);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [amendLoading, setAmendLoading] = useState(false);
   const [publishedAmendOpen, setPublishedAmendOpen] = useState(false);
   const [identityConfirmation, setIdentityConfirmation] = useState<IdentityConfirmation | null>(null);
@@ -771,7 +775,7 @@ function CommitPanelContent() {
   }, [discardDialog, loadDiscardPreview, reloadStatus]);
 
   const runAiGeneration = useCallback(async (hint?: string) => {
-    if (!activePath || stagedRows.length === 0 || committingRef.current) return;
+    if (!activePath || stagedRows.length === 0 || isCommitting(activePath)) return;
     aiAbortRef.current?.abort();
     aiStreamRef.current?.cancel();
     const controller = new AbortController();
@@ -897,7 +901,7 @@ function CommitPanelContent() {
   const amendMayBePublished = amendMode && hasUpstream && aheadCount === 0;
 
   const toggleAmend = async () => {
-    if (committingRef.current || aiGenerating || amendLoading || !draftsReady) return;
+    if (isCommitting(activePath) || aiGenerating || amendLoading || !draftsReady) return;
     if (amendMode) {
       useCommitMessagePrefs.getState().cancelAmend(activePath);
       return;
@@ -915,23 +919,25 @@ function CommitPanelContent() {
   };
 
   const performCommit = async (confirmation?: IdentityConfirmation) => {
-    if (!canCommit || committingRef.current) return;
+    if (!canCommit || isCommitting(activePath)) return;
     const message = previewMessage ?? useCommitMessagePrefs.getState().drafts[activePath]?.message ?? "";
     const { subject, body } = splitCommitMessage(message);
     const { profile, group } = commitIdentityAssignment(activePath);
-    const revision = identityRevision.current;
-    if (confirmation && (amendMode || confirmation.revision !== revision || confirmation.profile !== profile)) return;
-    const stillCurrent = () => {
+    if (confirmation && (amendMode || confirmation.revision !== identityRevision.current || confirmation.profile !== profile)) return;
+    const checkAssignment = () => {
       const current = commitIdentityAssignment(activePath);
-      return useRepoStore.getState().activePath === activePath &&
-        identityRevision.current === revision && current.group === group && current.profile === profile;
+      if (current.group !== group || current.profile !== profile) throw new Error("__COMMIT_IDENTITY_CHANGED__");
     };
-    committingRef.current = true;
-    setCommitting(true);
+    const onScreen = () => mountedRef.current && useRepoStore.getState().activePath === activePath;
+    setCommitting(activePath, true);
     setCommitError(null);
     let stagedHere: string[] = [];
     try {
-      await indexWritesDone(activePath);
+      const failedWrite = await indexWritesDone(activePath).then(() => null, String);
+      if (failedWrite) {
+        setCommitError(translateKnownError(failedWrite));
+        return;
+      }
       // A watcher can lag behind an external Git operation. Re-read before mutation.
       const [freshEntries, head] = await Promise.all([
         invoke<StatusEntry[]>("repo_status", { path: activePath }),
@@ -939,7 +945,7 @@ function CommitPanelContent() {
           ? readCommitHead(activePath)
           : Promise.resolve(undefined),
       ]);
-      if (!stillCurrent()) return;
+      checkAssignment();
       const freshSections = buildChangeSections(freshEntries);
       const shown = new Set(stageFirst && freshSections.stagedRows.length === 0 ? stageablePaths : []);
       const toStage = stagingPaths(freshSections.unstagedRows).filter((file) => shown.has(file));
@@ -951,7 +957,9 @@ function CommitPanelContent() {
         headHash: head?.hash,
       });
       if (reason) {
-        setCommitError(t(`commitGuidance.preflight.${reason}`));
+        const error = t(`commitGuidance.preflight.${reason}`);
+        setCommitError(error);
+        if (!onScreen()) toastError(error);
         void reloadStatus(activePath);
         return;
       }
@@ -962,15 +970,16 @@ function CommitPanelContent() {
         let identity = confirmation?.identity;
         if (profile && !identity) {
           identity = await invoke<CommitIdentity>("commit_identity_preview", { path: activePath });
-          if (!stillCurrent()) return;
+          checkAssignment();
           if (!matchesCommitProfile(identity, profile)) {
-            setIdentityConfirmation({ revision, identity, profile });
+            if (onScreen()) setIdentityConfirmation({ revision: identityRevision.current, identity, profile });
+            else toastError(t("commitIdentity.description"));
             return;
           }
         }
         stagedHere = toStage;
-        if (toStage.length) await indexWrite(activePath, invoke("stage_files", { path: activePath, files: toStage }));
-        await indexWrite(activePath, commitChanges(activePath, fullMessage, identity));
+        if (toStage.length) await invoke("stage_files", { path: activePath, files: toStage });
+        await commitChanges(activePath, fullMessage, identity);
       }
       useCommitMessagePrefs.getState().completeCommit(activePath, getCommitMessageTemplate());
       setAiResultShown(false);
@@ -985,13 +994,12 @@ function CommitPanelContent() {
       setCommitError(error);
       toastError(error);
     } finally {
-      committingRef.current = false;
-      setCommitting(false);
+      setCommitting(activePath, false);
     }
   };
 
   const onCommit = (push = false) => {
-    if (committingRef.current || identityConfirmation) return;
+    if (isCommitting(activePath) || identityConfirmation) return;
     if (blockReason !== null) {
       setCommitAttempted(true);
       if (blockReason === "missingSubject") focusCommitMessage();
@@ -1309,10 +1317,9 @@ function CommitPanelContent() {
               size="sm"
               onClick={() => {
                 setUndoDialogOpen(false);
-                if (!undoTarget || committingRef.current) return;
+                if (!undoTarget || isCommitting(undoTarget.path)) return;
                 const target = undoTarget;
-                committingRef.current = true;
-                setCommitting(true);
+                setCommitting(target.path, true);
                 void (async () => {
                   try {
                     const freshHead = await readCommitHead(target.path);
@@ -1324,8 +1331,7 @@ function CommitPanelContent() {
                     const error = e instanceof Error ? e.message : String(e);
                     toastError(error.includes("__HEAD_CHANGED__") ? t("commitGuidance.headChanged") : error);
                   } finally {
-                    committingRef.current = false;
-                    setCommitting(false);
+                    setCommitting(target.path, false);
                   }
                 })();
               }}

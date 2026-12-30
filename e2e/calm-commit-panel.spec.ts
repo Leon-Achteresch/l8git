@@ -132,6 +132,25 @@ test('a commit waits for a running stage call and takes only what was staged', a
   expect((await calls(page, 'stage_files')).map(args => args?.files)).toEqual([['files/file-0000.txt']]);
 });
 
+test('a commit stops when the stage call it waited for fails', async ({ page }) => {
+  await page.goto('/?scene=performance&lang=en');
+  await message(page).fill('Commit one file');
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command !== 'stage_files') return invoke(command, args);
+      await new Promise<void>(resolve => window.addEventListener('finish-stage', () => resolve(), { once: true }));
+      throw 'index.lock exists';
+    };
+  });
+  await files(page).getByRole('button', { name: 'Stage files/file-0000.txt', exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-stage')));
+  await expect(page.getByRole('alert').filter({ hasText: 'index.lock exists' })).toBeVisible();
+  expect(await calls(page, 'commit_changes')).toEqual([]);
+  await expect(message(page)).toHaveValue('Commit one file');
+});
+
 test('a failed commit takes back what it staged itself', async ({ page }) => {
   await page.goto('/?scene=git-workflow&lang=en');
   await message(page).fill('Commit that a hook refuses');

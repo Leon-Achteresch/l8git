@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { indexWrite, indexWritesDone } from "./index-writes";
 
@@ -13,26 +13,39 @@ const deferred = () => {
 };
 
 describe("index writes", () => {
-  it("waits for every open write of the repository, failed ones included", async () => {
+  it("waits for every open write of the repository and then reports a failed one", async () => {
     const first = deferred();
     const second = deferred();
     const failed = indexWrite("/a", first.promise).catch((error: Error) => error.message);
     void indexWrite("/a", second.promise);
-    let done = false;
-    const all = indexWritesDone("/a").then(() => { done = true; });
+    let outcome = "";
+    const all = indexWritesDone("/a").then(() => { outcome = "done"; }, (error: Error) => { outcome = error.message; });
     first.reject(new Error("locked"));
     expect(await failed).toBe("locked");
-    expect(done).toBe(false);
+    expect(outcome).toBe("");
     second.resolve();
     await all;
-    expect(done).toBe(true);
+    expect(outcome).toBe("locked");
+  });
+
+  it("keeps a failed write in view for a moment, because the user cannot have read the error yet", async () => {
+    vi.useFakeTimers();
+    try {
+      await expect(indexWrite("/c", Promise.reject(new Error("locked")))).rejects.toThrow("locked");
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(indexWritesDone("/c")).rejects.toThrow("locked");
+      await vi.advanceTimersByTimeAsync(600);
+      await expect(indexWritesDone("/c")).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not wait for other repositories", async () => {
     const open = deferred();
-    void indexWrite("/a", open.promise);
-    await indexWritesDone("/b");
+    void indexWrite("/d", open.promise);
+    await indexWritesDone("/e");
     open.resolve();
-    await indexWritesDone("/a");
+    await indexWritesDone("/d");
   });
 });
