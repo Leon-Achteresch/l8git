@@ -1481,19 +1481,7 @@
     "resolveConflicts": "解决冲突",
     "reloadChanges": "重新加载更改",
     "cleanTitle": "工作区没有更改",
-    "noMatchesTitle": "没有匹配的文件",
-    "aiLanguageTitle": "此仓库的 AI 提交信息语言",
-    "stashAria": "贮藏",
-    "commitTitle": "提交",
-    "noChangesBrief": "无更改",
-    "fileListAllFiles": "所有文件",
-    "hunkStageVerb": "暂存",
-    "hunkUnstageVerb": "取消暂存",
-    "commitDisabledHint": "Stage changes and enter a commit message first.",
-    "noFileSelectedTitle": "Select a file",
-    "noFileSelectedBody": "Choose a changed file to inspect its diff.",
-    "toggleAll": "Select all files",
-    "noMatchesBody": "Change or clear the filter to see more files."
+    "noMatchesTitle": "没有匹配的文件"
   },
   "commitSplit": {
     "menuEntry": "拆分更改",
@@ -2302,9 +2290,7 @@
     "panelTitle": "提交详情",
     "actions": "提交操作",
     "pickCommit": "选择一个提交以查看其更改。",
-    "discardVerb": "丢弃",
-    "explainCommit": "解释",
-    "noFileSelected": "未选择文件"
+    "discardVerb": "丢弃"
   },
   "commitTagDialog": {
     "dialogAria": "为提交设置标签",
@@ -3931,11 +3917,7 @@
         "label": "不兼容变更与迁移",
         "body": "BREAKING CHANGE: <TODO: 描述不兼容变更>\n\n迁移：\n<TODO: 说明升级方法>"
       }
-    },
-    "structureLabel": "向说明添加可编辑模板",
-    "descriptionShortcut": "在标题中按 Enter 添加正文",
-    "stagedOnly": "此提交仅包含已暂存变更。未暂存变更仍保留在工作区。",
-    "subjectCount": "标题有 {{count}} 个字符；72 个字符是可读性建议。"
+    }
   },
   "compare": {
     "pickRef": "为{{side}}选择引用",
@@ -4181,10 +4163,7 @@
     "aiContextChanged": "生成期间已暂存的更改发生了变化。已恢复之前的草稿。请检查更改并重新生成提交消息。",
     "aiEmptyMessage": "生成结果中没有提交消息。已恢复之前的草稿。请重试。",
     "discardDescription_one": "请检查将在所选的 {{count}} 个文件中丢弃的更改。继续前可以排除该文件。",
-    "discardDescription_other": "请检查将在所选的 {{count}} 个文件中丢弃的更改。继续前可以排除个别文件。",
-    "stageAll": "暂存所有文件",
-    "unstageAll": "取消暂存所有文件",
-    "selectionHint": "按住 Shift 单击可选择一段连续的可见文件。"
+    "discardDescription_other": "请检查将在所选的 {{count}} 个文件中丢弃的更改。继续前可以排除个别文件。"
   },
   "workflowGuides": {
     "submodule-work": {
@@ -5671,8 +5650,7 @@
     "devDep": "开发",
     "runtimeDep": "运行时",
     "optionalDep": "可选",
-    "classChanged": "安装分类已变更",
-    "view": "View"
+    "classChanged": "安装分类已变更"
   },
   "diffProfile": {
     "profile": "Diff filter profile",

@@ -5,6 +5,7 @@ import {
   type SignatureState,
 } from '@/lib/git-signing';
 import { cn } from '@/lib/utils';
+import { GIT_TONE } from './git-tone';
 import { ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,10 +19,10 @@ const ICONS: Record<SignatureState, typeof ShieldCheck> = {
 };
 
 const TONES: Record<SignatureState, string> = {
-  good: 'bg-git-added/10 text-git-added',
-  invalid: 'bg-destructive/10 text-destructive',
-  untrusted: 'bg-git-modified/10 text-git-modified',
-  unknown_key: 'bg-git-modified/10 text-git-modified',
+  good: `bg-git-added/10 ${GIT_TONE.added}`,
+  invalid: `bg-destructive/10 ${GIT_TONE.removed}`,
+  untrusted: `bg-git-modified/10 ${GIT_TONE.modified}`,
+  unknown_key: `bg-git-modified/10 ${GIT_TONE.modified}`,
   unsigned: 'bg-muted/60 text-muted-foreground',
 };
 

@@ -1481,19 +1481,7 @@
     "resolveConflicts": "Resolve conflicts",
     "reloadChanges": "Reload changes",
     "cleanTitle": "Working tree clean",
-    "noMatchesTitle": "No matching files",
-    "aiLanguageTitle": "AI commit message language for this repository",
-    "stashAria": "Stash",
-    "commitTitle": "Commit",
-    "noChangesBrief": "No changes",
-    "fileListAllFiles": "All files",
-    "hunkStageVerb": "stage",
-    "hunkUnstageVerb": "unstage",
-    "commitDisabledHint": "Stage changes and enter a commit message first.",
-    "noFileSelectedTitle": "Select a file",
-    "noFileSelectedBody": "Choose a changed file to inspect its diff.",
-    "toggleAll": "Select all files",
-    "noMatchesBody": "Change or clear the filter to see more files."
+    "noMatchesTitle": "No matching files"
   },
   "commitSplit": {
     "menuEntry": "Split changes",
@@ -2302,9 +2290,7 @@
     "panelTitle": "Commit details",
     "actions": "Commit actions",
     "pickCommit": "Select a commit to see its changes.",
-    "discardVerb": "Discard",
-    "explainCommit": "Explain",
-    "noFileSelected": "No file selected"
+    "discardVerb": "Discard"
   },
   "commitTagDialog": {
     "dialogAria": "Set tag on commit",
@@ -4001,11 +3987,7 @@
       "amendUnavailable": "There is no commit to amend yet.",
       "amendTargetChanged": "HEAD changed since amend was opened. Cancel amend and open it again to review the correct commit.",
       "unchangedAmend": "Change the message or stage changes to amend. An unchanged commit does not need rewriting."
-    },
-    "structureLabel": "Add an editable description template",
-    "descriptionShortcut": "Press Enter in the subject to add a description",
-    "stagedOnly": "Only staged changes are included in this commit. Unstaged changes stay in your working tree.",
-    "subjectCount": "{{count}} subject characters; 72 is a readability guideline."
+    }
   },
   "compare": {
     "pickRef": "Choose reference for {{side}}",
@@ -4181,10 +4163,7 @@
     "aiContextChanged": "Staged changes changed during generation. Your previous draft was restored. Review the changes and generate the message again.",
     "aiEmptyMessage": "Generation returned no commit message. Your previous draft was restored. Try again.",
     "discardDescription_one": "Review the changes that will be discarded in {{count}} selected file. You can exclude it before continuing.",
-    "discardDescription_other": "Review the changes that will be discarded in {{count}} selected files. You can exclude individual files before continuing.",
-    "stageAll": "Stage all files",
-    "unstageAll": "Unstage all files",
-    "selectionHint": "Shift-click selects a range of visible files."
+    "discardDescription_other": "Review the changes that will be discarded in {{count}} selected files. You can exclude individual files before continuing."
   },
   "workflowGuides": {
     "submodule-work": {
@@ -5671,8 +5650,7 @@
     "devDep": "dev",
     "runtimeDep": "runtime",
     "optionalDep": "optional",
-    "classChanged": "Installation classification changed",
-    "view": "View"
+    "classChanged": "Installation classification changed"
   },
   "diffProfile": {
     "profile": "Diff filter profile",

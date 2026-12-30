@@ -1481,19 +1481,7 @@
     "resolveConflicts": "Resolver conflitos",
     "reloadChanges": "Recarregar alterações",
     "cleanTitle": "Nenhuma alteração no diretório de trabalho",
-    "noMatchesTitle": "Nenhum arquivo correspondente",
-    "aiLanguageTitle": "Idioma das mensagens de commit por IA neste repositório",
-    "stashAria": "Stash",
-    "commitTitle": "Commitar",
-    "noChangesBrief": "Sem alterações",
-    "fileListAllFiles": "Todos os arquivos",
-    "hunkStageVerb": "colocar em stage",
-    "hunkUnstageVerb": "tirar do stage",
-    "commitDisabledHint": "Stage changes and enter a commit message first.",
-    "noFileSelectedTitle": "Select a file",
-    "noFileSelectedBody": "Choose a changed file to inspect its diff.",
-    "toggleAll": "Select all files",
-    "noMatchesBody": "Change or clear the filter to see more files."
+    "noMatchesTitle": "Nenhum arquivo correspondente"
   },
   "commitSplit": {
     "menuEntry": "Dividir alterações",
@@ -2302,9 +2290,7 @@
     "panelTitle": "Detalhes do commit",
     "actions": "Ações do commit",
     "pickCommit": "Selecione um commit para ver as alterações.",
-    "discardVerb": "Descartar",
-    "explainCommit": "Explicar",
-    "noFileSelected": "Nenhum arquivo selecionado"
+    "discardVerb": "Descartar"
   },
   "commitTagDialog": {
     "dialogAria": "Definir tag no commit",
@@ -3931,11 +3917,7 @@
         "label": "Alteração incompatível e migração",
         "body": "BREAKING CHANGE: <TODO: descreva a alteração incompatível>\n\nMigração:\n<TODO: explique como atualizar>"
       }
-    },
-    "structureLabel": "Adicionar um modelo editável à descrição",
-    "descriptionShortcut": "Pressione Enter no assunto para adicionar uma descrição",
-    "stagedOnly": "Apenas as alterações preparadas entram no commit. As outras ficam na árvore de trabalho.",
-    "subjectCount": "{{count}} caracteres; 72 é uma recomendação de legibilidade."
+    }
   },
   "compare": {
     "pickRef": "Escolher referência para {{side}}",
@@ -4181,10 +4163,7 @@
     "aiContextChanged": "As alterações em stage mudaram durante a geração. Seu rascunho anterior foi restaurado. Revise as alterações e gere a mensagem novamente.",
     "aiEmptyMessage": "A geração não retornou uma mensagem de commit. Seu rascunho anterior foi restaurado. Tente novamente.",
     "discardDescription_one": "Revise as alterações que serão descartadas em {{count}} arquivo selecionado. Você pode excluí-lo antes de continuar.",
-    "discardDescription_other": "Revise as alterações que serão descartadas em {{count}} arquivos selecionados. Você pode excluir arquivos individuais antes de continuar.",
-    "stageAll": "Colocar todos os arquivos em stage",
-    "unstageAll": "Tirar todos os arquivos do stage",
-    "selectionHint": "Shift+clique seleciona um intervalo de arquivos visíveis."
+    "discardDescription_other": "Revise as alterações que serão descartadas em {{count}} arquivos selecionados. Você pode excluir arquivos individuais antes de continuar."
   },
   "workflowGuides": {
     "submodule-work": {
@@ -5671,8 +5650,7 @@
     "devDep": "desenvolvimento",
     "runtimeDep": "execução",
     "optionalDep": "opcional",
-    "classChanged": "Classificação de instalação alterada",
-    "view": "View"
+    "classChanged": "Classificação de instalação alterada"
   },
   "diffProfile": {
     "profile": "Diff filter profile",

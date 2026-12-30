@@ -1481,19 +1481,7 @@
     "resolveConflicts": "Konflikte lösen",
     "reloadChanges": "Änderungen neu laden",
     "cleanTitle": "Arbeitsverzeichnis sauber",
-    "noMatchesTitle": "Keine passenden Dateien",
-    "aiLanguageTitle": "Sprache der AI-Commit-Nachricht für dieses Repository",
-    "stashAria": "Stashen",
-    "commitTitle": "Committen",
-    "noChangesBrief": "Keine Änderungen",
-    "fileListAllFiles": "Alle Dateien",
-    "hunkStageVerb": "stagen",
-    "hunkUnstageVerb": "unstagen",
-    "commitDisabledHint": "Stage Änderungen und gib eine Commit-Nachricht ein.",
-    "noFileSelectedTitle": "Datei auswählen",
-    "noFileSelectedBody": "Wähle eine geänderte Datei aus, um ihren Diff zu sehen.",
-    "toggleAll": "Alle Dateien auswählen",
-    "noMatchesBody": "Ändere oder leere den Filter, um weitere Dateien zu sehen."
+    "noMatchesTitle": "Keine passenden Dateien"
   },
   "commitSplit": {
     "menuEntry": "Änderungen aufteilen",
@@ -2302,9 +2290,7 @@
     "panelTitle": "Commit-Details",
     "actions": "Commit-Aktionen",
     "pickCommit": "Wähle einen Commit, um seine Änderungen zu sehen.",
-    "discardVerb": "Verwerfen",
-    "explainCommit": "Erklären",
-    "noFileSelected": "Keine Datei gewählt"
+    "discardVerb": "Verwerfen"
   },
   "commitTagDialog": {
     "dialogAria": "Tag auf Commit setzen",
@@ -4001,11 +3987,7 @@
       "amendUnavailable": "Es gibt noch keinen Commit zum Ändern.",
       "amendTargetChanged": "HEAD hat sich seit dem Öffnen von Amend geändert. Brich Amend ab und öffne es erneut, um den richtigen Commit zu prüfen.",
       "unchangedAmend": "Ändere die Nachricht oder stage Änderungen für Amend. Ein unveränderter Commit muss nicht neu geschrieben werden."
-    },
-    "structureLabel": "Editierbare Vorlage zur Beschreibung hinzufügen",
-    "descriptionShortcut": "Drücke Enter im Betreff, um eine Beschreibung hinzuzufügen",
-    "stagedOnly": "Der Commit enthält nur gestagte Änderungen. Ungestagte Änderungen bleiben im Arbeitsverzeichnis.",
-    "subjectCount": "{{count}} Zeichen im Betreff; 72 sind eine Empfehlung für gute Lesbarkeit."
+    }
   },
   "compare": {
     "pickRef": "Referenz für {{side}} wählen",
@@ -4181,10 +4163,7 @@
     "aiContextChanged": "Die vorgemerkten Änderungen haben sich während der Generierung geändert. Dein vorheriger Entwurf wurde wiederhergestellt. Prüfe die Änderungen und generiere die Nachricht erneut.",
     "aiEmptyMessage": "Die Generierung hat keine Commit-Nachricht geliefert. Dein vorheriger Entwurf wurde wiederhergestellt. Versuche es erneut.",
     "discardDescription_one": "Prüfe die Änderungen, die in {{count}} ausgewählten Datei verworfen werden. Du kannst sie vorher ausschließen.",
-    "discardDescription_other": "Prüfe die Änderungen, die in {{count}} ausgewählten Dateien verworfen werden. Einzelne Dateien kannst du vorher ausschließen.",
-    "stageAll": "Alle Dateien vormerken",
-    "unstageAll": "Alle Vormerkungen entfernen",
-    "selectionHint": "Umschalt-Klick wählt einen Bereich sichtbarer Dateien."
+    "discardDescription_other": "Prüfe die Änderungen, die in {{count}} ausgewählten Dateien verworfen werden. Einzelne Dateien kannst du vorher ausschließen."
   },
   "workflowGuides": {
     "submodule-work": {
@@ -5671,8 +5650,7 @@
     "devDep": "dev",
     "runtimeDep": "Laufzeit",
     "optionalDep": "optional",
-    "classChanged": "Installationsklassifizierung geändert",
-    "view": "Ansicht"
+    "classChanged": "Installationsklassifizierung geändert"
   },
   "diffProfile": {
     "profile": "Diff-Filterprofil",

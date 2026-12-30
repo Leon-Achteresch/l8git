@@ -1481,19 +1481,7 @@
     "resolveConflicts": "Résoudre les conflits",
     "reloadChanges": "Recharger les modifications",
     "cleanTitle": "Aucune modification dans le répertoire de travail",
-    "noMatchesTitle": "Aucun fichier correspondant",
-    "aiLanguageTitle": "Langue des messages de commit IA pour ce dépôt",
-    "stashAria": "Stash",
-    "commitTitle": "Commiter",
-    "noChangesBrief": "Aucune modification",
-    "fileListAllFiles": "Tous les fichiers",
-    "hunkStageVerb": "indexer",
-    "hunkUnstageVerb": "désindexer",
-    "commitDisabledHint": "Stage changes and enter a commit message first.",
-    "noFileSelectedTitle": "Select a file",
-    "noFileSelectedBody": "Choose a changed file to inspect its diff.",
-    "toggleAll": "Select all files",
-    "noMatchesBody": "Change or clear the filter to see more files."
+    "noMatchesTitle": "Aucun fichier correspondant"
   },
   "commitSplit": {
     "menuEntry": "Répartir les modifications",
@@ -2302,9 +2290,7 @@
     "panelTitle": "Détails du commit",
     "actions": "Actions du commit",
     "pickCommit": "Sélectionnez un commit pour voir ses modifications.",
-    "discardVerb": "Abandonner",
-    "explainCommit": "Expliquer",
-    "noFileSelected": "Aucun fichier sélectionné"
+    "discardVerb": "Abandonner"
   },
   "commitTagDialog": {
     "dialogAria": "Poser un tag sur le commit",
@@ -3931,11 +3917,7 @@
         "label": "Modification incompatible et migration",
         "body": "BREAKING CHANGE: <TODO: décrire la modification incompatible>\n\nMigration:\n<TODO: expliquer la mise à niveau>"
       }
-    },
-    "structureLabel": "Ajouter un modèle de description modifiable",
-    "descriptionShortcut": "Appuyez sur Entrée dans le sujet pour ajouter une description",
-    "stagedOnly": "Seules les modifications indexées sont incluses. Les autres restent dans le répertoire de travail.",
-    "subjectCount": "{{count}} caractères ; 72 est un conseil de lisibilité."
+    }
   },
   "compare": {
     "pickRef": "Choisir une référence pour {{side}}",
@@ -4181,10 +4163,7 @@
     "aiContextChanged": "Les modifications indexées ont changé pendant la génération. Votre brouillon précédent a été restauré. Vérifiez les modifications et générez à nouveau le message.",
     "aiEmptyMessage": "La génération n'a renvoyé aucun message de commit. Votre brouillon précédent a été restauré. Réessayez.",
     "discardDescription_one": "Vérifiez les modifications qui seront abandonnées dans le {{count}} fichier sélectionné. Vous pouvez l'exclure avant de continuer.",
-    "discardDescription_other": "Vérifiez les modifications qui seront abandonnées dans les {{count}} fichiers sélectionnés. Vous pouvez exclure certains fichiers avant de continuer.",
-    "stageAll": "Indexer tous les fichiers",
-    "unstageAll": "Désindexer tous les fichiers",
-    "selectionHint": "Maj+clic sélectionne une plage de fichiers visibles."
+    "discardDescription_other": "Vérifiez les modifications qui seront abandonnées dans les {{count}} fichiers sélectionnés. Vous pouvez exclure certains fichiers avant de continuer."
   },
   "workflowGuides": {
     "submodule-work": {
@@ -5671,8 +5650,7 @@
     "devDep": "développement",
     "runtimeDep": "exécution",
     "optionalDep": "optionnel",
-    "classChanged": "Classification d'installation modifiée",
-    "view": "View"
+    "classChanged": "Classification d'installation modifiée"
   },
   "diffProfile": {
     "profile": "Diff filter profile",

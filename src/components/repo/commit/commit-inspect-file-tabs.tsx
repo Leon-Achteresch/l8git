@@ -5,12 +5,12 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { filterChangedFiles } from "@/lib/file-path-filter";
-import { Files } from "lucide-react";
 import { useMemo, useRef, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
 import type { CommitChangedFile } from "./commit-inspect-file-item";
 import { InspectFileRows, type InspectFileRowsHandle } from "./commit-inspect-file-rows";
+import { GIT_TONE } from "./git-tone";
 
 // Below this a filter field is just noise.
 const FILTER_MIN_FILES = 6;
@@ -71,21 +71,17 @@ export function CommitInspectFileTabs({
     >
       <ResizablePanel
         id="cifiles"
-        defaultSize="22%"
-        minSize="15%"
+        defaultSize="26%"
+        minSize="180px"
         maxSize="50%"
-        className="@container flex min-h-0 min-w-0 flex-col bg-muted/15"
+        className="flex min-h-0 min-w-0 flex-col"
       >
-        <div
-          className="flex h-8 shrink-0 items-center gap-1.5 px-3 text-[11px] text-muted-foreground"
-          title={t("commitInspect.changedFiles")}
-        >
-          <Files className="size-3.5 shrink-0" />
-          <span className="tabular-nums">{files.length}</span>
-          {!statsUnavailable && (
-            <span className="ml-auto flex gap-2 font-mono tabular-nums">
-              <span className="text-git-added">+{additions}</span>
-              <span className="text-git-removed">−{deletions}</span>
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium tabular-nums">
+          <span className="truncate" title={t("commitInspect.changedFiles")}>{t("commitHover.files", { count: files.length })}</span>
+          {!statsUnavailable && additions + deletions > 0 && (
+            <span className="flex shrink-0 gap-1.5">
+              <span className={GIT_TONE.added}>+{additions}</span>
+              <span className={GIT_TONE.removed}>−{deletions}</span>
             </span>
           )}
         </div>
@@ -112,10 +108,7 @@ export function CommitInspectFileTabs({
           onDiscardFile={onDiscardFile}
         />
       </ResizablePanel>
-      <ResizableHandle
-        withHandle
-        className="w-px bg-border/60 transition-colors hover:bg-primary/20 active:bg-primary/40"
-      />
+      <ResizableHandle className="bg-border/60" />
       <ResizablePanel
         id="cidiff"
         minSize="40%"

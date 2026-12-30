@@ -1481,19 +1481,7 @@
     "resolveConflicts": "競合を解決",
     "reloadChanges": "変更を再読み込み",
     "cleanTitle": "作業ツリーに変更はありません",
-    "noMatchesTitle": "一致するファイルがありません",
-    "aiLanguageTitle": "このリポジトリの AI コミットメッセージの言語",
-    "stashAria": "スタッシュ",
-    "commitTitle": "コミット",
-    "noChangesBrief": "変更なし",
-    "fileListAllFiles": "すべてのファイル",
-    "hunkStageVerb": "ステージ",
-    "hunkUnstageVerb": "アンステージ",
-    "commitDisabledHint": "Stage changes and enter a commit message first.",
-    "noFileSelectedTitle": "Select a file",
-    "noFileSelectedBody": "Choose a changed file to inspect its diff.",
-    "toggleAll": "Select all files",
-    "noMatchesBody": "Change or clear the filter to see more files."
+    "noMatchesTitle": "一致するファイルがありません"
   },
   "commitSplit": {
     "menuEntry": "変更を分割",
@@ -2302,9 +2290,7 @@
     "panelTitle": "コミットの詳細",
     "actions": "コミットの操作",
     "pickCommit": "コミットを選択すると変更内容が表示されます。",
-    "discardVerb": "破棄",
-    "explainCommit": "説明",
-    "noFileSelected": "ファイルが選択されていません"
+    "discardVerb": "破棄"
   },
   "commitTagDialog": {
     "dialogAria": "コミットにタグを設定",
@@ -3931,11 +3917,7 @@
         "label": "互換性のない変更と移行",
         "body": "BREAKING CHANGE: <TODO: 互換性のない変更を説明>\n\n移行:\n<TODO: 更新方法を説明>"
       }
-    },
-    "structureLabel": "編集可能な説明テンプレートを追加",
-    "descriptionShortcut": "件名で Enter を押すと説明を追加できます",
-    "stagedOnly": "コミットにはステージ済みの変更だけが含まれます。その他の変更は作業ツリーに残ります。",
-    "subjectCount": "件名は {{count}} 文字です。72 文字は読みやすさの目安です。"
+    }
   },
   "compare": {
     "pickRef": "{{side}}の参照を選択",
@@ -4181,10 +4163,7 @@
     "aiContextChanged": "生成中にステージ済みの変更が更新されました。以前の下書きを復元しました。変更を確認し、メッセージを再生成してください。",
     "aiEmptyMessage": "生成結果にコミットメッセージがありませんでした。以前の下書きを復元しました。もう一度試してください。",
     "discardDescription_one": "選択した {{count}} 件のファイルで破棄される変更を確認してください。続行前にそのファイルを対象から除外できます。",
-    "discardDescription_other": "選択した {{count}} 件のファイルで破棄される変更を確認してください。続行前に個別のファイルを対象から除外できます。",
-    "stageAll": "すべてのファイルをステージ",
-    "unstageAll": "すべてのファイルをアンステージ",
-    "selectionHint": "Shift+クリックで表示されているファイルを範囲選択できます。"
+    "discardDescription_other": "選択した {{count}} 件のファイルで破棄される変更を確認してください。続行前に個別のファイルを対象から除外できます。"
   },
   "workflowGuides": {
     "submodule-work": {
@@ -5671,8 +5650,7 @@
     "devDep": "開発",
     "runtimeDep": "ランタイム",
     "optionalDep": "オプション",
-    "classChanged": "インストール区分が変更されました",
-    "view": "View"
+    "classChanged": "インストール区分が変更されました"
   },
   "diffProfile": {
     "profile": "Diff filter profile",
