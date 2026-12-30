@@ -1,5 +1,5 @@
 import { Inbox, XIcon } from "lucide-react";
-import { LayoutGroup, m, useReducedMotion } from "motion/react";
+import { LayoutGroup, m, useReducedMotionConfig } from "motion/react";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -27,7 +27,7 @@ const MORPH = {
 
 export function InboxHeaderButton() {
   const { t } = useTranslation();
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotionConfig();
   const sections = useInboxStore((s) => s.sections);
   const open = useUiStore((s) => s.inboxOpen);
   const setInboxOpen = useUiStore((s) => s.setInboxOpen);

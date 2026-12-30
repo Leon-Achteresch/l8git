@@ -13,9 +13,11 @@ import { m, useReducedMotionConfig } from "motion/react";
 export function RepoTabBar({
   variant = "classic",
   withWorkspaceSwitch = true,
+  quiet = false,
 }: {
   variant?: "classic" | "labeled" | "flat";
   withWorkspaceSwitch?: boolean;
+  quiet?: boolean;
 }) {
   const reduceMotion = useReducedMotionConfig();
   const { activePath, activeLoading } = useRepoStore(
@@ -100,12 +102,16 @@ export function RepoTabBar({
           className="flex shrink-0 items-center gap-1"
           style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
         >
-          <RepoTabPicker
-            paths={pickerPaths}
-            activePath={activePath}
-            overflowing={overflowing}
-          />
-          <div className="h-4 w-0.5 rounded-full bg-foreground/5" aria-hidden />
+          {(!quiet || overflowing) && (
+            <>
+              <RepoTabPicker
+                paths={pickerPaths}
+                activePath={activePath}
+                overflowing={overflowing}
+              />
+              <div className="h-4 w-0.5 rounded-full bg-foreground/5" aria-hidden />
+            </>
+          )}
           <AddRepoButton />
         </div>
       </div>

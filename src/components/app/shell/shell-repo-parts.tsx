@@ -4,6 +4,9 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronsUpDown,
+  Download,
+  FolderGit2,
+  FolderPlus,
   LayoutGrid,
   Loader2,
 } from "lucide-react";
@@ -18,7 +21,9 @@ import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { RepoTabPicker } from "@/components/repo/tabs/repo-tab-picker";
 import { useRepoForest } from "@/components/repo/tabs/use-repo-forest";
 import { repoAvatarHue, repoInitialChar } from "@/lib/repo-avatar";
+import { useRepoActions } from "@/lib/repo-actions";
 import { repoLabel, useRepoStore } from "@/lib/repo-store";
+import { usePickRepo } from "@/lib/use-pick-repo";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
@@ -155,27 +160,59 @@ export function ActiveWorkspaceName() {
   );
 }
 
+function RepoAddActions({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation();
+  const pickRepo = usePickRepo();
+  const openDialog = useRepoActions((s) => s.openDialog);
+  const actions = [
+    { icon: FolderGit2, label: t("addRepo.openLocal"), run: () => void pickRepo() },
+    { icon: FolderPlus, label: t("addRepo.createEmpty"), run: () => openDialog("init") },
+    { icon: Download, label: t("addRepo.clone"), run: () => openDialog("clone") },
+  ];
+  return (
+    <div className="border-t border-border/60 p-1">
+      {actions.map(({ icon: Icon, label, run }) => (
+        <button
+          key={label}
+          type="button"
+          onClick={() => {
+            onDone();
+            run();
+          }}
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[0.8125rem] outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06]"
+        >
+          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Breadcrumb segment that opens the searchable repo picker. */
-export function RepoSwitcher() {
+export function RepoSwitcher({ addActions = false, syncBadges = true }: { addActions?: boolean; syncBadges?: boolean } = {}) {
   const { t } = useTranslation();
   const activePath = useRepoStore((s) => s.activePath);
   const { pickerPaths } = useRepoForest();
+  const label = t("repoTabPicker.openAria");
   return (
     <RepoTabPicker
       paths={pickerPaths}
       activePath={activePath}
       align="start"
+      footer={addActions ? (close) => <RepoAddActions onDone={close} /> : undefined}
       trigger={
         <button
           type="button"
-          aria-label={t("repoTabPicker.openAria")}
-          className="inline-flex h-8 min-w-0 shrink items-center gap-2 rounded-lg px-2 text-[0.8125rem] font-semibold transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.08]"
+          title={label}
+          aria-label={activePath ? `${repoLabel(activePath)}, ${label}` : label}
+          className="inline-flex h-8 min-w-0 shrink items-center gap-2 rounded-lg px-2 text-[0.8125rem] font-semibold leading-4 transition-colors hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.08]"
         >
           {activePath ? (
             <>
               <RepoAvatar path={activePath} className="size-5 rounded-md" />
               <span className="truncate">{repoLabel(activePath)}</span>
-              <RepoSyncBadges path={activePath} />
+              {syncBadges && <RepoSyncBadges path={activePath} />}
             </>
           ) : (
             <span className="text-muted-foreground">{t("shellLayout.noRepo")}</span>

@@ -9,7 +9,7 @@ import { useWorkspaceStore, type Workspace } from "@/lib/workspace-store";
 import { switchWorkspace } from "@/lib/workspace-switch";
 import { cn } from "@/lib/utils";
 import { Check, Pencil, Plus } from "lucide-react";
-import { AnimatePresence, LayoutGroup, m, type Variants } from "motion/react";
+import { AnimatePresence, LayoutGroup, m, useReducedMotionConfig, type Variants } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -56,6 +56,7 @@ export function RepoWorkspaceSwitch() {
     })),
   );
 
+  const reduceMotion = useReducedMotionConfig();
   const [open, setOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingWs, setEditingWs] = useState<Workspace | null>(null);
@@ -83,7 +84,7 @@ export function RepoWorkspaceSwitch() {
         <LayoutGroup id="ws-switcher">
           <m.button
             type="button"
-            whileTap={{ scale: 0.86 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.86 }}
             transition={{ type: "spring", stiffness: 600, damping: 28, mass: 0.3 }}
             onClick={() => setOpen((o) => !o)}
             title={activeWs?.name}
