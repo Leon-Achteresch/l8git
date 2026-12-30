@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const checkForAppUpdate = vi.fn();
 const armNotifications = vi.fn();
+const startAppMenu = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
 vi.mock("@/lib/app-updater", () => ({ checkForAppUpdate }));
 vi.mock("@/lib/notifications-wiring", () => ({ armNotifications }));
+vi.mock("@/lib/app-menu-start", () => ({ startAppMenu }));
 
 describe("startup services", () => {
   let frames: Map<number, FrameRequestCallback>;

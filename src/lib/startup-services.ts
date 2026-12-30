@@ -13,6 +13,8 @@ function startServices() {
     .catch(error => console.error("[l8git] Update service startup failed", error));
   void import("@/lib/notifications-wiring").then(m => m.armNotifications())
     .catch(error => console.error("[l8git] Notification service startup failed", error));
+  void import("@/lib/app-menu-start").then(m => m.startAppMenu())
+    .catch(error => console.error("[l8git] App menu startup failed", error));
 }
 
 /** Keep updates/notifications available even if a view fails or the window starts hidden. */
