@@ -34,7 +34,7 @@ test('opens on the changes and walks through changes and commits with the keyboa
   await expect(list(page)).toBeFocused();
   await expectSelected(page, 0);
   await expect(changes(page)).toHaveAttribute('aria-selected', 'false');
-  await expect(details(page).getByText('Commit details', { exact: true })).toBeVisible();
+  await expect(details(page).getByText('Show branches, commits and details in one calm view', { exact: true })).toBeVisible();
   await expect(message(page)).toHaveCount(0);
 
   await page.keyboard.press('ArrowDown');
@@ -165,6 +165,14 @@ test('shows branches first and the other places only when there is something in 
   await expect(places.getByRole('searchbox')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+Shift+f');
   await expect(places.getByRole('searchbox', { name: 'Filter branches', exact: true })).toBeFocused();
+  await page.keyboard.type('rel');
+  await expect(section('Local')).toHaveText('Local1');
+  await expect(section('Remote')).toHaveAttribute('aria-expanded', 'true');
+  await expect(section('Tags')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(places.getByRole('searchbox')).toHaveCount(0);
+  await expect(section('Local')).toHaveText('Local6');
+  await expect(section('Tags')).toHaveAttribute('aria-expanded', 'false');
 
   await page.keyboard.press('ControlOrMeta+Alt+s');
   await expect(places).toHaveCount(0);
@@ -223,7 +231,7 @@ test('shows one repository as a name and several as tabs, and restores each one'
   await tabs.filter({ hasText: 'atlas-api' }).click();
   await expect(changes(page)).toHaveText('No changes');
   await expect(list(page).getByText('Return the page size with every list')).toBeVisible();
-  await expect(details(page).getByText('Commit details', { exact: true })).toBeVisible();
+  await expect(details(page).getByText('Return the page size with every list', { exact: true })).toBeVisible();
   await tabs.filter({ hasText: 'atlas-web' }).click();
   await expectSelected(page, 2);
 });

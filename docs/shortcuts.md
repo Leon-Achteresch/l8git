@@ -80,6 +80,19 @@ Active while the commit panel has focus.
 
 These are fixed keys inside specific surfaces:
 
+**Interactive rebase editor**
+
+| Key | Action |
+|-----|--------|
+| `P` | pick |
+| `R` | reword |
+| `S` | squash |
+| `F` | fixup |
+| `E` | edit |
+| `D` | drop |
+| `Alt+↑` / `Alt+↓` | Move the commit up or down |
+| `↑` / `↓` | Move between commits |
+
 **Changes and commits (Focus layout)**
 
 | Key | Action |
@@ -98,19 +111,6 @@ These are fixed keys inside specific surfaces:
 |-----|--------|
 | `↑` / `↓`, `Home` / `End` | Move through places, sections and branches |
 | `←` / `→` | Close or open a section |
-
-**Interactive rebase editor**
-
-| Key | Action |
-|-----|--------|
-| `P` | pick |
-| `R` | reword |
-| `S` | squash |
-| `F` | fixup |
-| `E` | edit |
-| `D` | drop |
-| `Alt+↑` / `Alt+↓` | Move the commit up or down |
-| `↑` / `↓` | Move between commits |
 
 **Search and command palette**
 

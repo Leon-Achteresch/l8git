@@ -246,42 +246,44 @@ export const BranchTree = memo(function BranchTree({
             onValueChange={compact ? (hasQuery ? undefined : setLocationSections) : setOpenSections}
             className="w-full min-w-0"
           >
-            <Section
-              value="local"
-              label={t("sidebar.local")}
-              count={localBranches.length}
-              onCleanup={path ? () => setCleanupOpen(true) : undefined}
-              cleanupCount={cleanupCount}
-              onNewBranch={onNewBranch}
-              compact={compact}
-              action={
-                compact && !filterOpen ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    title={filterTitle}
-                    aria-label={t("sidebar.filterAria")}
-                    onClick={() => onFilterOpenChange?.(true)}
-                    className="absolute right-0.5 top-0.5 text-muted-foreground"
-                  >
-                    <ListFilter strokeWidth={1.75} />
-                  </Button>
-                ) : null
-              }
-            >
-              <BranchSection
-                path={path}
-                title={t("sidebar.local")}
-                groupScope="local"
-                branches={localBranches}
-                emptyLabel={hasQuery ? t("common.noResults") : t("sidebar.noLocalBranches")}
-                onDelete={onDelete}
-                hideHeader
+            {(!compact || !hasQuery || localBranches.length > 0) && (
+              <Section
+                value="local"
+                label={t("sidebar.local")}
+                count={localBranches.length}
+                onCleanup={path ? () => setCleanupOpen(true) : undefined}
+                cleanupCount={cleanupCount}
+                onNewBranch={onNewBranch}
                 compact={compact}
-                expandAll={compact && hasQuery}
-              />
-            </Section>
+                action={
+                  compact && !filterOpen ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      title={filterTitle}
+                      aria-label={t("sidebar.filterAria")}
+                      onClick={() => onFilterOpenChange?.(true)}
+                      className="absolute right-0.5 top-0.5 text-muted-foreground"
+                    >
+                      <ListFilter strokeWidth={1.75} />
+                    </Button>
+                  ) : null
+                }
+              >
+                <BranchSection
+                  path={path}
+                  title={t("sidebar.local")}
+                  groupScope="local"
+                  branches={localBranches}
+                  emptyLabel={hasQuery ? t("common.noResults") : t("sidebar.noLocalBranches")}
+                  onDelete={onDelete}
+                  hideHeader
+                  compact={compact}
+                  expandAll={compact && hasQuery}
+                />
+              </Section>
+            )}
 
             {path && showStacksSection && (!compact || stackCount > 0) ? (
               <Section
@@ -294,7 +296,7 @@ export const BranchTree = memo(function BranchTree({
               </Section>
             ) : null}
 
-            {totalRemoteBranches > 0 && (
+            {(compact ? remoteBranches.length : totalRemoteBranches) > 0 && (
               <Section
                 value="remote"
                 label={t("sidebar.remote")}
@@ -316,7 +318,7 @@ export const BranchTree = memo(function BranchTree({
               </Section>
             )}
 
-            {showTagsSection && tags.length > 0 && (
+            {showTagsSection && (compact ? filteredTags.length : tags.length) > 0 && (
               <Section
                 value="tags"
                 label={t("sidebar.tags")}
