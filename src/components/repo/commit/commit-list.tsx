@@ -118,6 +118,7 @@ export function CommitList({
   selectedHashes,
   onToggleSelect,
   onCherryPick,
+  onCheckout,
   onLoadMore,
   compact = false,
   optionOffset = 0,
@@ -142,6 +143,7 @@ export function CommitList({
     hashes: string[],
     opts?: { mainline?: number },
   ) => Promise<void>;
+  onCheckout: (commit: Commit) => void;
 }) {
   const { i18n } = useTranslation();
   const bisect = useRepoStore((s) => s.bisect[path]);
@@ -868,6 +870,7 @@ export function CommitList({
               {...contextSelection}
               isMergeCommit={contextSelection.commit.parents.length > 1}
               onCherryPick={onCherryPickCb}
+              onCheckout={onCheckout}
               onExportPatches={patchFilesSupported() ? onExportPatchesCb : undefined}
               onCloseAutoFocus={restoreContextRowFocus}
             />

@@ -233,7 +233,8 @@ async function expectNativeMenu(page: Page, row: Locator, item: string) {
   await close(page);
 }
 
-test('every list of the app opens its native menu', async ({ page }) => {
+test('every list of the app opens its native menu', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const sidebar = page.getByTestId('repository-sidebar');
   await openApp(page, 'scene=performance-app&layout=rail', sidebar);
   await page.evaluate(() => {
@@ -263,7 +264,17 @@ test('every list of the app opens its native menu', async ({ page }) => {
   await expectNativeMenu(page, sidebar.getByText('topic-0000', { exact: false }).first(), 'Delete');
   await expectNativeMenu(page, sidebar.getByText('v0.0.0', { exact: true }).first(), 'Delete locally');
   await show('history');
-  await expectNativeMenu(page, page.locator('[data-commit-hash]').first(), 'Explain this commit');
+  const commit = page.locator('[data-commit-hash]').first();
+  await commit.click({ button: 'right' });
+  const actions = (await nativeItems(page)).map(({ text }) => text);
+  expect(actions.slice(0, 3)).toEqual(['Check out commit…', 'Branch from here', 'Add tag']);
+  await close(page, 'Copy hash');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(await commit.getAttribute('data-commit-hash'));
+  await commit.click({ button: 'right' });
+  await nativeItems(page);
+  await close(page, 'Check out commit…');
+  await expect(page.getByRole('alertdialog', { name: 'Check out commit' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await show('stash');
   await expectNativeMenu(page, page.getByRole('button', { name: /stash@\{0\}/ }).first(), 'Create branch…');
   await show('submodules');

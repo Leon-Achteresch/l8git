@@ -15,6 +15,7 @@ import {
   ContextMenuLabel,
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
+import { copyText } from "@/lib/copy-text";
 import { toastError } from "@/lib/error-toast";
 import {
   laneColor,
@@ -24,7 +25,7 @@ import { useRepoStore, type Branch } from "@/lib/repo-store";
 import type { StackLabel } from "@/lib/stack";
 import { useUiStore } from "@/lib/ui-store";
 import { splitConventionalSubjectDisplay } from "@/lib/conventional-commit";
-import { AlertTriangle, CheckCircle2, CircleDot, Combine, FileDown, GitBranch, GitBranchPlus, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDot, Combine, Copy, FileDown, GitBranch, GitBranchPlus, GitCommitHorizontal, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
 import { formatDate, formatRelative } from "@/lib/format";
@@ -419,6 +420,7 @@ function CommitRowActionsInner({
   multiSelected,
   selectedHashes,
   onCherryPick,
+  onCheckout,
   onExportPatches,
   bisectRole,
   bisectActive,
@@ -431,6 +433,7 @@ function CommitRowActionsInner({
   multiSelected: boolean;
   selectedHashes: ReadonlySet<string>;
   onCherryPick: (hashes: string[], opts?: { mainline?: number }) => void;
+  onCheckout: (commit: GraphRow["commit"]) => void;
   onExportPatches?: (hashes: string[]) => void;
   bisectRole: BisectRole | null;
   bisectActive: boolean;
@@ -501,32 +504,12 @@ function CommitRowActionsInner({
   return (
     <>
         <ContextMenuContent className="w-56" onCloseAutoFocus={onCloseAutoFocus}>
-          <ContextMenuItem
-            onSelect={() => {
-              window.requestAnimationFrame(() =>
-                explain.open({
-                  kind: "commit",
-                  repoPath: path,
-                  commitHash: commit.hash,
-                  subject: commit.subject,
-                }),
-              );
-            }}
-            className="gap-2"
-          >
-            <Sparkles className="h-4 w-4 text-primary" />
-            <span className="font-medium">{t("commitRow.explainCommit")}</span>
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onSelect={() => {
-              window.requestAnimationFrame(() => setTagOpen(true));
-            }}
-            className="gap-2"
-          >
-            <Tag className="h-4 w-4 text-muted-foreground" />
-            <span className="font-medium">{t("commitRow.addTag")}</span>
-          </ContextMenuItem>
+          {!isPartOfMulti && (
+            <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onCheckout(commit))} className="gap-2">
+              <GitCommitHorizontal className="h-4 w-4 text-muted-foreground" />
+              <span className="font-medium">{t("commitHistory.checkoutChoiceTitle")}…</span>
+            </ContextMenuItem>
+          )}
           <ContextMenuItem
             onSelect={() => {
               window.requestAnimationFrame(() => setBranchOpen(true));
@@ -536,6 +519,16 @@ function CommitRowActionsInner({
             <GitBranch className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{t("commitRow.branchFromHere")}</span>
           </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              window.requestAnimationFrame(() => setTagOpen(true));
+            }}
+            className="gap-2"
+          >
+            <Tag className="h-4 w-4 text-muted-foreground" />
+            <span className="font-medium">{t("commitRow.addTag")}</span>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem
             onSelect={() => {
               const targets = cherryPickTargets();
@@ -551,19 +544,6 @@ function CommitRowActionsInner({
             <GitBranchPlus className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{cherryPickLabel}</span>
           </ContextMenuItem>
-          {onExportPatches && (
-            <ContextMenuItem
-              onSelect={() => onExportPatches(cherryPickTargets())}
-              className="gap-2"
-            >
-              <FileDown className="h-4 w-4 text-muted-foreground" />
-              <span className="font-medium">
-                {isPartOfMulti
-                  ? t("patches.exportCommits", { count: selectedHashes.size })
-                  : t("patches.exportCommit")}
-              </span>
-            </ContextMenuItem>
-          )}
           <ContextMenuItem
             onSelect={() => {
               void (async () => {
@@ -584,7 +564,6 @@ function CommitRowActionsInner({
             <Undo2 className="h-4 w-4" />
             <span className="font-medium">{t("commitRow.revertCommit")}</span>
           </ContextMenuItem>
-
           <ContextMenuItem
             onSelect={() => {
               window.requestAnimationFrame(() => setResetOpen(true));
@@ -593,6 +572,43 @@ function CommitRowActionsInner({
           >
             <History className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{t("commitRow.resetTo")}</span>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() => void copyText(commit.hash, t("hotkeys.historyCopyHashToast", { hash: commit.short_hash }), t("crash.copyFailed"))}
+            className="gap-2"
+          >
+            <Copy className="h-4 w-4 text-muted-foreground" />
+            <span className="font-medium">{t("reflog.copyHash")}</span>
+          </ContextMenuItem>
+          {onExportPatches && (
+            <ContextMenuItem
+              onSelect={() => onExportPatches(cherryPickTargets())}
+              className="gap-2"
+            >
+              <FileDown className="h-4 w-4 text-muted-foreground" />
+              <span className="font-medium">
+                {isPartOfMulti
+                  ? t("patches.exportCommits", { count: selectedHashes.size })
+                  : t("patches.exportCommit")}
+              </span>
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            onSelect={() => {
+              window.requestAnimationFrame(() =>
+                explain.open({
+                  kind: "commit",
+                  repoPath: path,
+                  commitHash: commit.hash,
+                  subject: commit.subject,
+                }),
+              );
+            }}
+            className="gap-2"
+          >
+            <Sparkles className="h-4 w-4 text-primary" />
+            <span className="font-medium">{t("commitRow.explainCommit")}</span>
           </ContextMenuItem>
 
           <ContextMenuSeparator />

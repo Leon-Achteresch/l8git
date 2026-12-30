@@ -330,6 +330,7 @@ test('single keys act on the selected row while the list has the keyboard, but n
   await expect(question).toHaveCount(0);
   await page.keyboard.press('Escape');
   await changes(page).click();
+  await expect(message(page)).toBeVisible();
   const staged = () => calls(page, 'unstage_files');
   await page.keyboard.press('s');
   await expect.poll(async () => (await staged()).length).toBe(1);
@@ -485,6 +486,7 @@ test('unsaved text never hides that the file changed on disk meanwhile', async (
 
 test('a remembered file filter does not take the keyboard away from the list', async ({ page }) => {
   await open(page);
+  await expect(message(page)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+Alt+KeyF');
   const filter = details(page).getByRole('textbox', { name: /filter/i });
   await expect(filter).toBeFocused();

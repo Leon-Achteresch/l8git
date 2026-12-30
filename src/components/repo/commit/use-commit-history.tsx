@@ -395,6 +395,7 @@ export function useCommitHistory({
       selectedHashes,
       onToggleSelect,
       onCherryPick,
+      onCheckout: setCheckoutChoice,
     },
   };
 }

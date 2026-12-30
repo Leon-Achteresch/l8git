@@ -2270,7 +2270,7 @@
     "menuRebaseOnto": "Auf diesen Branch rebasen …",
     "menuCheckoutRemoteLocal": "Als lokalen Branch auschecken",
     "menuDeleteRemote": "Remote-Branch löschen",
-    "menuForceDelete": "Erzwingen (−D)",
+    "menuForceDelete": "Löschen erzwingen (−D)",
     "createPullRequest": "Pull Request erstellen …",
     "currentBranchAria": "Aktueller Branch"
   },
