@@ -1,16 +1,37 @@
-import { useTranslation } from 'react-i18next';
-import { useWorkspacePrefs } from '@/lib/workspace-prefs';
-import { useSidebarPrefs } from '@/lib/sidebar-prefs';
-import { Button } from '@/components/ui/button';
+import { useTranslation } from "react-i18next";
+
+import { SettingGroup, SettingSelect, SettingSegments } from "@/components/settings/setting-row";
+import { useSidebarPrefs } from "@/lib/sidebar-prefs";
+import { SHELL_LAYOUTS, useWorkspacePrefs } from "@/lib/workspace-prefs";
+
 export function LayoutPrefsCard() {
   const { t } = useTranslation();
-  const prefs = useWorkspacePrefs();
-  return <div className="space-y-3 rounded-lg border border-border bg-card p-4">
-    <p className="text-sm font-medium">{t('audit.layout')}</p>
-    <div className="flex gap-2" role="group" aria-label={t('audit.density')}>
-      {(['comfortable','compact'] as const).map(density => <Button key={density} variant={prefs.uiDensity === density ? 'default' : 'outline'} size="sm" aria-pressed={prefs.uiDensity === density} onClick={() => { prefs.setUiDensity(density); useSidebarPrefs.getState().setTabSize(density === 'compact' ? 'compact' : 'normal'); }}>{t(`audit.${density}`)}</Button>)}
-    </div>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.navLabels} onChange={e => prefs.setNavLabels(e.target.checked)} />{t('audit.navLabels')}</label>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prefs.previewAiContext} onChange={e => prefs.setPreviewAiContext(e.target.checked)} />{t('audit.previewAi')}</label>
-  </div>;
+  const shellLayout = useWorkspacePrefs((s) => s.shellLayout);
+  const setShellLayout = useWorkspacePrefs((s) => s.setShellLayout);
+  const density = useWorkspacePrefs((s) => s.uiDensity);
+  const setDensity = useWorkspacePrefs((s) => s.setUiDensity);
+
+  return (
+    <SettingGroup title={t("audit.layout")}>
+      <SettingSelect
+        label={t("shellLayout.title")}
+        hint={t(`shellLayout.layouts.${shellLayout}.desc`)}
+        value={shellLayout}
+        onChange={setShellLayout}
+        options={SHELL_LAYOUTS.map((id) => ({ value: id, label: t(`shellLayout.layouts.${id}.name`) }))}
+      />
+      <SettingSegments
+        label={t("audit.density")}
+        value={density}
+        onChange={(next) => {
+          setDensity(next);
+          useSidebarPrefs.getState().setTabSize(next === "compact" ? "compact" : "normal");
+        }}
+        options={[
+          { value: "comfortable", label: t("audit.comfortable") },
+          { value: "compact", label: t("audit.compact") },
+        ]}
+      />
+    </SettingGroup>
+  );
 }

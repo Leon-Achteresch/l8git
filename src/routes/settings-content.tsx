@@ -1,6 +1,7 @@
 import { DataPortabilityCard } from "@/components/settings/data-portability-card";
 import { LayoutPrefsCard } from "@/components/settings/layout-prefs-card";
-import { ShellLayoutCard } from "@/components/settings/shell-layout-card";
+import { SettingGroup, SettingRow, SettingSegments, SettingSelect, SettingSwitch, SettingText } from "@/components/settings/setting-row";
+import { IS_WINDOWS } from "@/components/app/shell/shell-chrome";
 import { ListRow } from "@/components/ui/list-row";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -9,17 +10,9 @@ import {
   ArrowLeft,
   Bell,
   ChevronRight,
-  Bot,
-  Brain,
-  FolderOpen,
   GitCommitHorizontal,
-  Globe2,
-  HardDrive,
   Info,
   Keyboard,
-  Link2,
-  Monitor,
-  Moon,
   Package,
   Palette,
   PanelLeft,
@@ -28,7 +21,6 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Sun,
   Terminal,
   Ticket,
   Users,
@@ -38,7 +30,6 @@ import {
 } from "lucide-react";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { StaggerCard } from "@/components/motion/stagger-card";
 import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { GitAccountRow } from "@/components/repo/git-account/git-account-row";
 
@@ -66,24 +57,19 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 import { checkForAppUpdate } from "@/lib/app-updater";
 import { AiPromptSettings } from "@/components/ai/ai-prompt-settings";
-import { useCommitPrefs, AI_PROVIDER_DEFAULT_MODELS, type AiProviderType } from "@/lib/commit-prefs";
+import { useCommitPrefs, AI_PROVIDER_DEFAULT_MODELS } from "@/lib/commit-prefs";
 import { useGitAccounts } from "@/lib/git-accounts";
 import { useLocalePrefs } from "@/lib/locale-prefs";
 import { APP_LOCALES } from "@/lib/locales";
-import type { Theme } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
 import { cn } from "@/lib/utils";
-import {
-  useWorkspacePrefs,
-  type RepoTerminalKind,
-} from "@/lib/workspace-prefs";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { SpinIcon } from "@/components/motion/kit";
 import { Eye as EyeData, EyeOff as EyeOffData } from "lucide";
 import { MorphIcon } from "@/components/ui/morph-icon";
@@ -136,24 +122,25 @@ export function Settings() {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
 
-  const themeOptions = useMemo(
-    () =>
-      [
-        { value: "light" as const, label: t("settings.themeLight"), icon: Sun },
-        { value: "dark" as const, label: t("settings.themeDark"), icon: Moon },
-        { value: "system" as const, label: t("settings.themeSystem"), icon: Monitor },
-      ] satisfies { value: Theme; label: string; icon: typeof Sun }[],
-    [t],
-  );
+  const themeOptions = [
+    { value: "light", label: t("settings.themeLight") },
+    { value: "dark", label: t("settings.themeDark") },
+    { value: "system", label: t("settings.themeSystem") },
+  ] as const;
 
-  const repoTerminalOptions = useMemo(
-    () =>
-      [
-        { value: "default" as const, label: t("settings.terminalDefault") },
-        { value: "git_bash" as const, label: t("settings.terminalGitBash") },
-      ] satisfies { value: RepoTerminalKind; label: string }[],
-    [t],
-  );
+  const repoTerminalOptions = [
+    { value: "default", label: t("settings.terminalDefault") },
+    { value: "git_bash", label: t("settings.terminalGitBash") },
+  ] as const;
+
+  const aiProviders = [
+    { value: "openai", label: "OpenAI", desc: t("settings.aiProviderOpenAiDesc") },
+    { value: "anthropic", label: "Anthropic", desc: t("settings.aiProviderAnthropicDesc") },
+    { value: "google", label: "Google", desc: t("settings.aiProviderGoogleDesc") },
+    { value: "openrouter", label: "OpenRouter", desc: t("settings.aiProviderOpenRouterDesc") },
+    { value: "ollama", label: "Ollama", desc: t("settings.aiProviderOllamaDesc") },
+    { value: "compatible", label: t("settings.aiProviderCompatibleLabel"), desc: t("settings.aiProviderCompatibleDesc") },
+  ] as const;
 
   const navItems = useMemo<NavItemDef[]>(
     () => [
@@ -249,14 +236,10 @@ export function Settings() {
   const setTerminalButtonMode = useWorkspacePrefs((s) => s.setTerminalButtonMode);
   const uiScale = useWorkspacePrefs((s) => s.uiScale);
   const setUiScale = useWorkspacePrefs((s) => s.setUiScale);
-  const [ideDraft, setIdeDraft] = useState(ideLaunchCommand);
-  const [embeddedShellDraft, setEmbeddedShellDraft] = useState(embeddedTerminalCommand);
-
-  useEffect(() => { setIdeDraft(ideLaunchCommand); }, [ideLaunchCommand]);
-  useEffect(() => { setEmbeddedShellDraft(embeddedTerminalCommand); }, [embeddedTerminalCommand]);
-
-  const ideDirty = ideDraft !== ideLaunchCommand;
-  const embeddedShellDirty = embeddedShellDraft !== embeddedTerminalCommand;
+  const navLabels = useWorkspacePrefs((s) => s.navLabels);
+  const setNavLabels = useWorkspacePrefs((s) => s.setNavLabels);
+  const previewAiContext = useWorkspacePrefs((s) => s.previewAiContext);
+  const setPreviewAiContext = useWorkspacePrefs((s) => s.setPreviewAiContext);
 
   const mainRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -296,7 +279,7 @@ export function Settings() {
   async function pickIdeExecutable() {
     const selected = await open({ directory: false, multiple: false, title: t("settings.idePickTitle") });
     if (!selected || typeof selected !== "string") return;
-    setIdeDraft(selected);
+    setIdeLaunchCommand(selected);
   }
 
   async function handleUpdateCheck() {
@@ -375,20 +358,8 @@ export function Settings() {
     });
   }, [matchSections]);
 
-  function renderHeader(Icon: React.ElementType, title: string, subtitle: string) {
-    return (
-      <div className="flex items-center gap-3.5 pb-2">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-foreground ring-1 ring-border/50">
-          <Icon className="size-5 text-muted-foreground" />
-        </div>
-        <div>
-          <h2 className="text-base font-semibold leading-tight tracking-tight text-foreground">
-            {title}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
-        </div>
-      </div>
-    );
+  function renderHeader(title: string) {
+    return <h2 className="px-1 text-base font-semibold tracking-tight text-foreground">{title}</h2>;
   }
 
   function shouldShowSection(id: string) {
@@ -469,7 +440,7 @@ export function Settings() {
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <MountLater>
-        <div className="mx-auto max-w-3xl space-y-6 px-6 py-6">
+        <div className="mx-auto max-w-2xl space-y-6 px-6 py-6 [&_[data-slot=card-description]]:text-xs [&_[data-slot=card-title]]:text-[0.8125rem] [&_[data-slot=card-title]]:font-semibold [&_[data-slot=card]]:rounded-xl [&_[data-slot=card]]:shadow-none">
           {isSearching && matchedSectionIds?.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-muted/20 p-8 text-center">
               <p className="text-sm text-muted-foreground">{t("audit.noResults")}</p>
@@ -478,819 +449,428 @@ export function Settings() {
 
           {shouldShowSection("sidebar") && (
             <section id="sidebar" ref={setRef("sidebar")} className={sectionClass("sidebar")}>
-              {renderHeader(PanelLeft, t("settings.sidebarSectionTitle"), t("settings.sidebarSectionSubtitle"))}
-              <ShellLayoutCard />
-              <LayoutPrefsCard />
-              <MountLater steps={isSearching ? 0 : 1}>
-                <SidebarCustomizeSection />
+              {renderHeader(t("settings.sidebarSectionTitle"))}
+              <SettingGroup>
+                <SettingSwitch label={t("audit.navLabels")} checked={navLabels} onChange={setNavLabels} />
+              </SettingGroup>
+            <MountLater steps={isSearching ? 0 : 1}>
+              <SidebarCustomizeSection />
               </MountLater>
             </section>
           )}
 
           {shouldShowSection("appearance") && (
             <section id="appearance" ref={setRef("appearance")} className={sectionClass("appearance")}>
-              {renderHeader(Palette, t("settings.appearanceTitle"), t("settings.appearanceSubtitle"))}
-
-              <StaggerCard index={0}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.languageTitle")}</CardTitle>
-                    <CardDescription>{t("settings.languageSubtitle")}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div
-                      role="radiogroup"
-                      aria-label={t("settings.languageTitle")}
-                      className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:max-w-2xl"
-                    >
-                      {APP_LOCALES.map(({ code, nativeName }) => {
-                        const active = locale === code;
-                        return (
-                          <Button
-                            key={code}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            lang={code}
-                            variant={active ? "default" : "outline"}
-                            onClick={() => setLocale(code)}
-                            className={cn(
-                              "h-auto py-3",
-                              active && "ring-2 ring-ring ring-offset-2 ring-offset-background",
-                            )}
-                          >
-                            <span className="text-sm">{nativeName}</span>
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={1}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.themeTitle")}</CardTitle>
-                    <CardDescription>{t("settings.themeDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div
-                      role="radiogroup"
-                      aria-label={t("settings.themeAria")}
-                      className="grid grid-cols-3 gap-3"
-                    >
-                      {themeOptions.map(({ value, label, icon: ThemeIcon }) => {
-                        const active = theme === value;
-                        return (
-                          <Button
-                            key={value}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            variant={active ? "default" : "outline"}
-                            onClick={() => setTheme(value)}
-                            className={cn(
-                              "h-auto flex-col gap-2 py-4",
-                              active && "ring-2 ring-ring ring-offset-2 ring-offset-background",
-                            )}
-                          >
-                            <ThemeIcon className="h-5 w-5" />
-                            <span className="text-sm">{label}</span>
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={2}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.uiScaleTitle")}</CardTitle>
-                    <CardDescription>{t("settings.uiScaleDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-sm font-medium text-foreground">
-                          {t("settings.uiScaleLabel")}
-                        </Label>
-                        <span className="tabular-nums text-sm font-semibold text-foreground">
-                          {Math.round(uiScale * 100)}&thinsp;%
-                        </span>
-                      </div>
-                      <Slider
-                        min={0}
-                        max={UI_SCALE_STEPS.length - 1}
-                        step={1}
-                        value={[Math.max(0, UI_SCALE_STEPS.indexOf(UI_SCALE_STEPS.reduce((a, b) => Math.abs(b - uiScale) < Math.abs(a - uiScale) ? b : a)))]}
-                        onValueChange={([i]: number[]) => setUiScale(UI_SCALE_STEPS[i])}
-                        className="w-full"
-                      />
-                      <div className="flex justify-between text-[0.6875rem] text-muted-foreground/60 select-none">
-                        <span>70%</span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => setUiScale(1.0)}
-                        >
-                          {t("settings.uiScaleReset")}
-                        </Button>
-                        <span>150%</span>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={3}>
-                <InterfaceElementsCard />
-              </StaggerCard>
+              {renderHeader(t("settings.appearanceTitle"))}
+              <SettingGroup>
+                <SettingSelect
+                  label={t("settings.languageTitle")}
+                  value={locale}
+                  onChange={setLocale}
+                  options={APP_LOCALES.map(({ code, nativeName }) => ({ value: code, label: nativeName }))}
+                />
+                <SettingSegments label={t("settings.themeTitle")} value={theme} onChange={setTheme} options={themeOptions} />
+                <SettingRow label={t("settings.uiScaleTitle")} labelId="ui-scale">
+                  <Slider
+                    aria-labelledby="ui-scale"
+                    min={0}
+                    max={UI_SCALE_STEPS.length - 1}
+                    step={1}
+                    value={[UI_SCALE_STEPS.indexOf(UI_SCALE_STEPS.reduce((a, b) => (Math.abs(b - uiScale) < Math.abs(a - uiScale) ? b : a)))]}
+                    onValueChange={([step]: number[]) => setUiScale(UI_SCALE_STEPS[step])}
+                    className="w-40"
+                  />
+                  <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{Math.round(uiScale * 100)} %</span>
+                </SettingRow>
+              </SettingGroup>
+              <LayoutPrefsCard />
+              <InterfaceElementsCard />
             </section>
           )}
 
           {shouldShowSection("animations") && (
             <section id="animations" ref={setRef("animations")} className={sectionClass("animations")}>
-              {renderHeader(Zap, t("settings.animationsSectionTitle"), t("settings.animationsSectionSubtitle"))}
-              <StaggerCard index={0}>
-                <AnimationsCard />
-              </StaggerCard>
+              {renderHeader(t("settings.animationsSectionTitle"))}
+              <AnimationsCard />
             </section>
           )}
 
           {shouldShowSection("notifications") && (
             <section id="notifications" ref={setRef("notifications")} className={sectionClass("notifications")}>
-              {renderHeader(Bell, t("settings.notificationsSectionTitle"), t("settings.notificationsSectionSubtitle"))}
-              <StaggerCard index={0}>
-                <NotificationsCard />
-              </StaggerCard>
+              {renderHeader(t("settings.notificationsSectionTitle"))}
+              <NotificationsCard />
             </section>
           )}
 
           {shouldShowSection("hotkeys") && (
             <section id="hotkeys" ref={setRef("hotkeys")} className={sectionClass("hotkeys")}>
-              {renderHeader(Keyboard, t("settings.hotkeysSectionTitle"), t("settings.hotkeysSectionSubtitle"))}
-              <StaggerCard index={0}>
-                <HotkeysSection />
-              </StaggerCard>
+              {renderHeader(t("settings.hotkeysSectionTitle"))}
+              <HotkeysSection />
             </section>
           )}
 
           {shouldShowSection("commits") && (
             <section id="commits" ref={setRef("commits")} className={sectionClass("commits")}>
-              {renderHeader(GitCommitHorizontal, t("settings.commitsSectionTitle"), t("settings.commitsSectionSubtitle"))}
+              {renderHeader(t("settings.commitsSectionTitle"))}
+              <SettingGroup>
+                <SettingSwitch label={t("settings.fileTreeViewLabel")} hint={t("settings.fileTreeViewHint")} checked={fileTreeView} onChange={setFileTreeView} />
+                <SettingSwitch label={t("settings.dateGroupsLabel")} hint={t("settings.dateGroupsHint")} checked={showCommitDateGroups} onChange={setShowCommitDateGroups} />
+                <SettingSwitch label={t("settings.conventionalIconsLabel")} checked={showConventionalCommitIcons} onChange={setShowConventionalCommitIcons} />
+                <SettingSwitch
+                  label={t("settings.hideT3Label")}
+                  hint={<>{t("settings.hideT3HintPart1")}<code>refs/t3/checkpoints/*</code>{t("settings.hideT3HintPart2")}</>}
+                  checked={hideT3Checkpoints}
+                  onChange={setHideT3Checkpoints}
+                />
+                <SettingRow label={t("settings.graphLaneWidthTitle")} labelId="graph-lane-width">
+                  <Slider
+                    aria-labelledby="graph-lane-width"
+                    min={20}
+                    max={240}
+                    step={4}
+                    minStepsBetweenThumbs={2}
+                    value={[graphLanePxMin, graphLanePxMax]}
+                    onValueChange={([min, max]: number[]) => {
+                      setGraphLanePxMin(min);
+                      setGraphLanePxMax(max);
+                    }}
+                    className="w-40"
+                  />
+                  <span className="w-20 text-right text-xs tabular-nums text-muted-foreground">{graphLanePxMin}–{graphLanePxMax} px</span>
+                </SettingRow>
+              </SettingGroup>
 
-              <StaggerCard index={0}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.historyTitle")}</CardTitle>
-                    <CardDescription>{t("settings.historyDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex items-start gap-3">
-                      <Checkbox
-                        id="conventional-commit-icons"
-                        checked={showConventionalCommitIcons}
-                        onCheckedChange={(v) => setShowConventionalCommitIcons(v === true)}
-                        className="mt-0.5"
-                      />
-                      <div className="space-y-1">
-                        <Label
-                          htmlFor="conventional-commit-icons"
-                          className="cursor-pointer text-sm font-medium text-foreground"
-                        >
-                          {t("settings.conventionalIconsLabel")}
-                        </Label>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {t("settings.conventionalIconsHint")}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <Checkbox
-                        id="commit-file-tree-view"
-                        checked={fileTreeView}
-                        onCheckedChange={(v) => setFileTreeView(v === true)}
-                        className="mt-0.5"
-                      />
-                      <div className="space-y-1">
-                        <Label
-                          htmlFor="commit-file-tree-view"
-                          className="cursor-pointer text-sm font-medium text-foreground"
-                        >
-                          {t("settings.fileTreeViewLabel")}
-                        </Label>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {t("settings.fileTreeViewHint")}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <Checkbox
-                        id="commit-date-groups"
-                        checked={showCommitDateGroups}
-                        onCheckedChange={(v) => setShowCommitDateGroups(v === true)}
-                        className="mt-0.5"
-                      />
-                      <div className="space-y-1">
-                        <Label
-                          htmlFor="commit-date-groups"
-                          className="cursor-pointer text-sm font-medium text-foreground"
-                        >
-                          {t("settings.dateGroupsLabel")}
-                        </Label>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {t("settings.dateGroupsHint")}
-                        </p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={1}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.graphTitle")}</CardTitle>
-                    <CardDescription>{t("settings.graphDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="flex items-start gap-3">
-                      <Checkbox
-                        id="hide-t3-checkpoints"
-                        checked={hideT3Checkpoints}
-                        onCheckedChange={(v) => setHideT3Checkpoints(v === true)}
-                        className="mt-0.5"
-                      />
-                      <div className="space-y-1">
-                        <Label
-                          htmlFor="hide-t3-checkpoints"
-                          className="cursor-pointer text-sm font-medium text-foreground"
-                        >
-                          {t("settings.hideT3Label")}
-                        </Label>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          {t("settings.hideT3HintPart1")}
-                          <code className="rounded bg-muted px-1 py-0.5 text-[0.6875rem]">
-                            refs/t3/checkpoints/*
-                          </code>
-                          {t("settings.hideT3HintPart2")}
-                        </p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={2}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.graphLaneWidthTitle")}</CardTitle>
-                    <CardDescription>{t("settings.graphLaneWidthDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-5">
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-sm font-medium text-foreground">
-                          {t("settings.graphLaneWidthLabel")}
-                        </Label>
-                        <span className="tabular-nums text-sm font-semibold text-foreground">
-                          {graphLanePxMin}&thinsp;–&thinsp;{graphLanePxMax}&thinsp;px
-                        </span>
-                      </div>
-                      <Slider
-                        min={20}
-                        max={240}
-                        step={4}
-                        minStepsBetweenThumbs={2}
-                        value={[graphLanePxMin, graphLanePxMax]}
-                        onValueChange={([min, max]: number[]) => {
-                          setGraphLanePxMin(min);
-                          setGraphLanePxMax(max);
-                        }}
-                        className="w-full"
-                      />
-                      <div className="flex justify-between text-[0.6875rem] text-muted-foreground/60 select-none">
-                        <span>20 px</span>
-                        <span className="text-center text-muted-foreground/50 text-[0.625rem]">
-                          {t("settings.graphLaneWidthHint")}
-                        </span>
-                        <span>240 px</span>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={3}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.messageTitle")}</CardTitle>
-                    <CardDescription>{t("settings.messageDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <Textarea
-                      value={commitTemplateDraft}
-                      onChange={(e) => setCommitTemplateDraft(e.target.value)}
-                      rows={6}
-                      placeholder={t("settings.messagePlaceholder")}
-                      className="min-h-[140px] font-mono text-sm"
-                    />
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        disabled={!commitTemplateDirty}
-                        onClick={() => setMessageTemplate(commitTemplateDraft)}
-                      >
-                        {t("common.save")}
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t("settings.messageTitle")}</CardTitle>
+                  <CardDescription>{t("settings.messageDesc")}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <Textarea
+                    value={commitTemplateDraft}
+                    onChange={(e) => setCommitTemplateDraft(e.target.value)}
+                    rows={6}
+                    placeholder={t("settings.messagePlaceholder")}
+                    className="min-h-[140px] font-mono text-sm"
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      disabled={!commitTemplateDirty}
+                      onClick={() => setMessageTemplate(commitTemplateDraft)}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             </section>
           )}
 
           {shouldShowSection("signing") && (
             <section id="signing" ref={setRef("signing")} className={sectionClass("signing")}>
-              {renderHeader(ShieldCheck, t("settings.signingSectionTitle"), t("settings.signingSectionSubtitle"))}
-              <StaggerCard index={0}>
-                <GitSigningCard />
-              </StaggerCard>
+              {renderHeader(t("settings.signingSectionTitle"))}
+              <GitSigningCard />
             </section>
           )}
 
           {shouldShowSection("ai") && (
             <section id="ai" ref={setRef("ai")} className={sectionClass("ai")}>
-              {renderHeader(Sparkles, t("settings.aiSectionTitle"), t("settings.aiSectionSubtitle"))}
+              {renderHeader(t("settings.aiSectionTitle"))}
 
-              <StaggerCard index={0}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.aiProviderTitle")}</CardTitle>
-                    <CardDescription>{t("settings.aiProviderDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-5">
-                    <div
-                      role="radiogroup"
-                      aria-label={t("settings.aiProviderTitle")}
-                      className="grid grid-cols-2 gap-3 sm:grid-cols-3"
-                    >
-                      {(
-                        [
-                          { id: "openai" as const, label: "OpenAI", desc: t("settings.aiProviderOpenAiDesc"), icon: Bot },
-                          { id: "anthropic" as const, label: "Anthropic", desc: t("settings.aiProviderAnthropicDesc"), icon: Brain },
-                          { id: "google" as const, label: "Google", desc: t("settings.aiProviderGoogleDesc"), icon: Sparkles },
-                          { id: "openrouter" as const, label: "OpenRouter", desc: t("settings.aiProviderOpenRouterDesc"), icon: Globe2 },
-                          { id: "ollama" as const, label: "Ollama", desc: t("settings.aiProviderOllamaDesc"), icon: HardDrive },
-                          { id: "compatible" as const, label: t("settings.aiProviderCompatibleLabel"), desc: t("settings.aiProviderCompatibleDesc"), icon: Link2 },
-                        ] satisfies { id: AiProviderType; label: string; desc: string; icon: typeof Bot }[]
-                      ).map(({ id, label, desc, icon: ProviderIcon }) => {
-                        const active = aiProviderType === id;
-                        return (
-                          <ListRow
-                            key={id}
-                            variant="card"
-                            role="radio"
-                            aria-checked={active}
-                            active={active}
-                            onClick={() => setAiProviderType(id)}
-                            className="flex-col items-start gap-2.5 p-4"
-                          >
-                            <ProviderIcon className={cn("size-5", active ? "text-primary" : "text-muted-foreground")} />
-                            <div>
-                              <div className="text-sm font-semibold">{label}</div>
-                              <div className="mt-0.5 text-xs text-muted-foreground">{desc}</div>
-                            </div>
-                          </ListRow>
-                        );
-                      })}
-                    </div>
-
-                    {aiProviderType !== "ollama" && (
-                      <div className="space-y-1.5">
-                        <Label htmlFor="ai-api-key" className="text-sm font-medium">
-                          {t("settings.aiApiKeyLabel")}
-                        </Label>
-                        <div className="flex gap-2">
-                          <Input
-                            id="ai-api-key"
-                            type={aiApiKeyVisible ? "text" : "password"}
-                            value={aiApiKeyDraft}
-                            onChange={(e) => setAiApiKeyDraft(e.target.value)}
-                            placeholder={t("settings.aiApiKeyPlaceholder")}
-                            className="min-w-0 flex-1 font-mono text-sm"
-                            spellCheck={false}
-                            autoCorrect="off"
-                            autoComplete="off"
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            onClick={() => setAiApiKeyVisible((v) => !v)}
-                            aria-label={aiApiKeyVisible ? t("settings.aiApiKeyHide") : t("settings.aiApiKeyShow")}
-                            className="shrink-0"
-                          >
-                            <MorphIcon icon={aiApiKeyVisible ? EyeOffData : EyeData} className="size-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-
+              <SettingGroup>
+                <SettingSelect
+                  label={t("settings.aiProviderTitle")}
+                  hint={aiProviders.find(({ value }) => value === aiProviderType)?.desc}
+                  value={aiProviderType}
+                  onChange={setAiProviderType}
+                  options={aiProviders}
+                />
+                <SettingSwitch label={t("audit.previewAi")} checked={previewAiContext} onChange={setPreviewAiContext} />
+              </SettingGroup>
+              <Card>
+                <CardContent className="space-y-5">
+                  {aiProviderType !== "ollama" && (
                     <div className="space-y-1.5">
-                      <Label htmlFor="ai-model" className="text-sm font-medium">
-                        {t("settings.aiModelLabel")}
+                      <Label htmlFor="ai-api-key" className="text-sm font-medium">
+                        {t("settings.aiApiKeyLabel")}
                       </Label>
-                      <Input
-                        id="ai-model"
-                        value={aiModelDraft}
-                        onChange={(e) => setAiModelDraft(e.target.value)}
-                        placeholder={AI_PROVIDER_DEFAULT_MODELS[aiProviderType]}
-                        className="font-mono text-sm"
-                        spellCheck={false}
-                        autoCorrect="off"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {t("settings.aiModelHint", { default: AI_PROVIDER_DEFAULT_MODELS[aiProviderType] })}
-                      </p>
-                    </div>
-
-                    {(aiProviderType === "ollama" || aiProviderType === "compatible") && (
-                      <div className="space-y-1.5">
-                        <Label htmlFor="ai-base-url" className="text-sm font-medium">
-                          {t("settings.aiBaseUrlLabel")}
-                        </Label>
+                      <div className="flex gap-2">
                         <Input
-                          id="ai-base-url"
-                          value={aiBaseUrlDraft}
-                          onChange={(e) => setAiBaseUrlDraft(e.target.value)}
-                          placeholder={
-                            aiProviderType === "ollama"
-                              ? "http://localhost:11434/v1"
-                              : "https://api.example.com/v1"
-                          }
-                          className="font-mono text-sm"
+                          id="ai-api-key"
+                          type={aiApiKeyVisible ? "text" : "password"}
+                          value={aiApiKeyDraft}
+                          onChange={(e) => setAiApiKeyDraft(e.target.value)}
+                          placeholder={t("settings.aiApiKeyPlaceholder")}
+                          className="min-w-0 flex-1 font-mono text-sm"
                           spellCheck={false}
                           autoCorrect="off"
+                          autoComplete="off"
                         />
-                        <p className="text-xs text-muted-foreground">{t("settings.aiBaseUrlHint")}</p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          onClick={() => setAiApiKeyVisible((v) => !v)}
+                          aria-label={aiApiKeyVisible ? t("settings.aiApiKeyHide") : t("settings.aiApiKeyShow")}
+                          className="shrink-0"
+                        >
+                          <MorphIcon icon={aiApiKeyVisible ? EyeOffData : EyeData} className="size-4" />
+                        </Button>
                       </div>
-                    )}
-
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        disabled={!aiProviderDirty}
-                        onClick={() => {
-                          const trimmedKey = aiApiKeyDraft.trim();
-                          setAiProviderApiKey(trimmedKey);
-                          setAiProviderModel(aiModelDraft.trim());
-                          setAiProviderBaseUrl(aiBaseUrlDraft.trim());
-                          void import("@/lib/secure-storage").then(({ secureSet, secureDelete, AI_KEY_KEYRING_KEY }) =>
-                            trimmedKey
-                              ? secureSet(AI_KEY_KEYRING_KEY, trimmedKey)
-                              : secureDelete(AI_KEY_KEYRING_KEY),
-                          );
-                        }}
-                      >
-                        {t("common.save")}
-                      </Button>
                     </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+                  )}
 
-              <StaggerCard index={1}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.aiOutputTitle")}</CardTitle>
-                    <CardDescription>{t("settings.aiOutputDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="ai-model" className="text-sm font-medium">
+                      {t("settings.aiModelLabel")}
+                    </Label>
+                    <Input
+                      id="ai-model"
+                      value={aiModelDraft}
+                      onChange={(e) => setAiModelDraft(e.target.value)}
+                      placeholder={AI_PROVIDER_DEFAULT_MODELS[aiProviderType]}
+                      className="font-mono text-sm"
+                      spellCheck={false}
+                      autoCorrect="off"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.aiModelHint", { default: AI_PROVIDER_DEFAULT_MODELS[aiProviderType] })}
+                    </p>
+                  </div>
+
+                  {(aiProviderType === "ollama" || aiProviderType === "compatible") && (
                     <div className="space-y-1.5">
-                      <Label htmlFor="ai-language" className="text-sm font-medium">
-                        {t("settings.aiOutputLanguage")}
+                      <Label htmlFor="ai-base-url" className="text-sm font-medium">
+                        {t("settings.aiBaseUrlLabel")}
                       </Label>
                       <Input
-                        id="ai-language"
-                        value={aiLanguageDraft}
-                        onChange={(e) => setAiLanguageDraft(e.target.value)}
-                        placeholder="English"
+                        id="ai-base-url"
+                        value={aiBaseUrlDraft}
+                        onChange={(e) => setAiBaseUrlDraft(e.target.value)}
+                        placeholder={
+                          aiProviderType === "ollama"
+                            ? "http://localhost:11434/v1"
+                            : "https://api.example.com/v1"
+                        }
                         className="font-mono text-sm"
                         spellCheck={false}
                         autoCorrect="off"
                       />
-                      <p className="text-xs text-muted-foreground">{t("settings.aiOutputHint")}</p>
+                      <p className="text-xs text-muted-foreground">{t("settings.aiBaseUrlHint")}</p>
                     </div>
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        disabled={!aiLanguageDirty}
-                        onClick={() => setAiOutputLanguage(aiLanguageDraft)}
-                      >
-                        {t("common.save")}
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+                  )}
 
-              <StaggerCard index={2}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.aiPromptsTitle")}</CardTitle>
-                    <CardDescription>{t("settings.aiPromptsDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <AiPromptSettings />
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      disabled={!aiProviderDirty}
+                      onClick={() => {
+                        const trimmedKey = aiApiKeyDraft.trim();
+                        setAiProviderApiKey(trimmedKey);
+                        setAiProviderModel(aiModelDraft.trim());
+                        setAiProviderBaseUrl(aiBaseUrlDraft.trim());
+                        void import("@/lib/secure-storage").then(({ secureSet, secureDelete, AI_KEY_KEYRING_KEY }) =>
+                          trimmedKey
+                            ? secureSet(AI_KEY_KEYRING_KEY, trimmedKey)
+                            : secureDelete(AI_KEY_KEYRING_KEY),
+                        );
+                      }}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t("settings.aiOutputTitle")}</CardTitle>
+                  <CardDescription>{t("settings.aiOutputDesc")}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="ai-language" className="text-sm font-medium">
+                      {t("settings.aiOutputLanguage")}
+                    </Label>
+                    <Input
+                      id="ai-language"
+                      value={aiLanguageDraft}
+                      onChange={(e) => setAiLanguageDraft(e.target.value)}
+                      placeholder="English"
+                      className="font-mono text-sm"
+                      spellCheck={false}
+                      autoCorrect="off"
+                    />
+                    <p className="text-xs text-muted-foreground">{t("settings.aiOutputHint")}</p>
+                  </div>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      disabled={!aiLanguageDirty}
+                      onClick={() => setAiOutputLanguage(aiLanguageDraft)}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t("settings.aiPromptsTitle")}</CardTitle>
+                  <CardDescription>{t("settings.aiPromptsDesc")}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <AiPromptSettings />
+                </CardContent>
+              </Card>
             </section>
           )}
 
           {shouldShowSection("jira") && (
             <section id="jira" ref={setRef("jira")} className={sectionClass("jira")}>
-              {renderHeader(Ticket, t("settings.jiraSectionTitle"), t("settings.jiraSectionSubtitle"))}
-              <StaggerCard index={0}>
-                <JiraCard />
-              </StaggerCard>
+              {renderHeader(t("settings.jiraSectionTitle"))}
+              <JiraCard />
             </section>
           )}
 
           {shouldShowSection("workspace") && (
             <section id="workspace" ref={setRef("workspace")} className={sectionClass("workspace")}>
-              {renderHeader(Terminal, t("settings.workspaceSectionTitle"), t("settings.workspaceSectionSubtitle"))}
-
-              <StaggerCard index={0}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.ideTitle")}</CardTitle>
-                    <CardDescription>{t("settings.ideDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="flex gap-2">
-                      <Input
-                        value={ideDraft}
-                        onChange={(e) => setIdeDraft(e.target.value)}
-                        placeholder="cursor"
-                        className="min-w-0 flex-1 font-mono text-sm"
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="shrink-0 gap-2"
-                        onClick={() => void pickIdeExecutable()}
-                      >
-                        <FolderOpen className="size-4" />
-                        {t("common.select")}
-                      </Button>
-                    </div>
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        disabled={!ideDirty}
-                        onClick={() => setIdeLaunchCommand(ideDraft)}
-                      >
-                        {t("common.save")}
-                      </Button>
-                    </div>
-                    <div className="space-y-2 mt-4">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">{t("settings.terminalInRepo")}</p>
-                        <p className="text-xs text-muted-foreground">{t("settings.terminalInRepoHint")}</p>
-                      </div>
-                      <div
-                        role="radiogroup"
-                        aria-label={t("settings.terminalAria")}
-                        className="grid grid-cols-2 gap-2"
-                      >
-                        {repoTerminalOptions.map(({ value, label }) => {
-                          const active = repoTerminalKind === value;
-                          return (
-                            <Button
-                              key={value}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              variant={active ? "default" : "outline"}
-                              onClick={() => setRepoTerminalKind(value)}
-                              className={cn(
-                                "h-auto justify-center py-3",
-                                active && "ring-2 ring-ring ring-offset-2 ring-offset-background",
-                              )}
-                            >
-                              <span className="text-sm">{label}</span>
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
-
-              <StaggerCard index={1}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.embeddedTerminalTitle")}</CardTitle>
-                    <CardDescription>{t("settings.embeddedTerminalDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="embedded-shell" className="text-sm font-medium">
-                        {t("settings.embeddedTerminalCommandLabel")}
-                      </Label>
-                      <Input
-                        id="embedded-shell"
-                        value={embeddedShellDraft}
-                        onChange={(e) => setEmbeddedShellDraft(e.target.value)}
-                        placeholder="/bin/zsh -l"
-                        className="font-mono text-sm"
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {t("settings.embeddedTerminalCommandHint")}
-                      </p>
-                      <div className="flex justify-end">
-                        <Button
-                          type="button"
-                          disabled={!embeddedShellDirty}
-                          onClick={() => setEmbeddedTerminalCommand(embeddedShellDraft)}
-                        >
-                          {t("common.save")}
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="space-y-2 mt-4">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {t("settings.terminalButtonModeLabel")}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {t("settings.terminalButtonModeHint")}
-                        </p>
-                      </div>
-                      <div role="radiogroup" className="grid grid-cols-2 gap-2">
-                        {(
-                          [
-                            { value: "embedded" as const, label: t("settings.terminalButtonModeEmbedded") },
-                            { value: "external" as const, label: t("settings.terminalButtonModeExternal") },
-                          ] as const
-                        ).map(({ value, label }) => {
-                          const active = terminalButtonMode === value;
-                          return (
-                            <Button
-                              key={value}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              variant={active ? "default" : "outline"}
-                              onClick={() => setTerminalButtonMode(value)}
-                              className={cn(
-                                "h-auto justify-center py-3",
-                                active && "ring-2 ring-ring ring-offset-2 ring-offset-background",
-                              )}
-                            >
-                              <span className="text-sm">{label}</span>
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+              {renderHeader(t("settings.workspaceSectionTitle"))}
+              <SettingGroup>
+                <SettingText
+                  label={t("settings.ideTitle")}
+                  hint={t("settings.ideDesc")}
+                  value={ideLaunchCommand}
+                  placeholder="cursor"
+                  onChange={setIdeLaunchCommand}
+                >
+                  <Button type="button" variant="outline" size="sm" onClick={() => void pickIdeExecutable()}>
+                    {t("common.select")}
+                  </Button>
+                </SettingText>
+                {IS_WINDOWS && (
+                  <SettingSegments label={t("settings.terminalInRepo")} value={repoTerminalKind} onChange={setRepoTerminalKind} options={repoTerminalOptions} />
+                )}
+              </SettingGroup>
+              <SettingGroup title={t("settings.embeddedTerminalTitle")}>
+                <SettingText
+                  label={t("settings.embeddedTerminalCommandLabel")}
+                  hint={t("settings.embeddedTerminalCommandHint")}
+                  value={embeddedTerminalCommand}
+                  placeholder="/bin/zsh -l"
+                  onChange={setEmbeddedTerminalCommand}
+                />
+                <SettingSelect
+                  label={t("settings.terminalButtonModeLabel")}
+                  hint={t("settings.terminalButtonModeHint")}
+                  value={terminalButtonMode}
+                  onChange={setTerminalButtonMode}
+                  options={[
+                    { value: "embedded", label: t("settings.terminalButtonModeEmbedded") },
+                    { value: "external", label: t("settings.terminalButtonModeExternal") },
+                  ]}
+                />
+              </SettingGroup>
 
               {externalToolsSupported() && (
-                <StaggerCard index={2}>
-                  <ExternalToolsCard />
-                </StaggerCard>
+                <ExternalToolsCard />
               )}
 
-              <StaggerCard index={2}>
-                <BranchCleanupCard />
-              </StaggerCard>
+              <BranchCleanupCard />
 
-              <StaggerCard index={3}>
-                <RemoteServerCard />
-              </StaggerCard>
+              <RemoteServerCard />
 
-              <StaggerCard index={4}>
-                <DataPortabilityCard />
-              </StaggerCard>
+              <DataPortabilityCard />
             </section>
           )}
 
           {shouldShowSection("accounts") && (
             <section id="accounts" ref={setRef("accounts")} className={sectionClass("accounts")}>
-              {renderHeader(Users, t("settings.accountsSectionTitle"), t("settings.accountsSectionSubtitle"))}
+              {renderHeader(t("settings.accountsSectionTitle"))}
 
-              <StaggerCard index={0}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.accountsCardTitle")}</CardTitle>
-                    <CardDescription>{t("settings.accountsCardDesc")}</CardDescription>
-                    <CardAction>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => void refresh()}
-                          aria-label={t("settings.refreshAria")}
-                          disabled={loading || refreshing}
-                        >
-                          <SpinIcon icon={RefreshCw} active={loading || refreshing} />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="icon-sm"
-                          onClick={() => setAddOpen(true)}
-                          aria-label={t("settings.addAccountAria")}
-                        >
-                          <Plus />
-                        </Button>
-                      </div>
-                    </CardAction>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    {!helper && !loading && !refreshing && (
-                      <div className="flex items-start gap-2 rounded-lg border border-git-modified/40 bg-git-modified/10 p-3 text-xs text-git-modified">
-                        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                        <div>{t("settings.noCredentialHelper")}</div>
-                      </div>
-                    )}
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t("settings.accountsCardTitle")}</CardTitle>
+                  <CardDescription>{t("settings.accountsCardDesc")}</CardDescription>
+                  <CardAction>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => void refresh()}
+                        aria-label={t("settings.refreshAria")}
+                        disabled={loading || refreshing}
+                      >
+                        <SpinIcon icon={RefreshCw} active={loading || refreshing} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="icon-sm"
+                        onClick={() => setAddOpen(true)}
+                        aria-label={t("settings.addAccountAria")}
+                      >
+                        <Plus />
+                      </Button>
+                    </div>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {!helper && !loading && !refreshing && (
+                    <div className="flex items-start gap-2 rounded-lg border border-git-modified/40 bg-git-modified/10 p-3 text-xs text-git-modified">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                      <div>{t("settings.noCredentialHelper")}</div>
+                    </div>
+                  )}
 
-                    {helper && (
-                      <p className="text-xs text-muted-foreground">
-                        {t("settings.credentialHelper")}
-                        <code className="rounded bg-muted px-1 py-0.5">{helper}</code>
+                  {helper && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.credentialHelper")}
+                      <code className="rounded bg-muted px-1 py-0.5">{helper}</code>
+                    </p>
+                  )}
+
+                  {signedInAccounts.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-border bg-background/40 p-6 text-center">
+                      <p className="text-sm text-muted-foreground">
+                        {loading
+                          ? t("settings.accountsLoading")
+                          : refreshing
+                            ? t("settings.accountsRefreshing")
+                            : t("settings.accountsEmpty")}
                       </p>
-                    )}
-
-                    {signedInAccounts.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-border bg-background/40 p-6 text-center">
-                        <p className="text-sm text-muted-foreground">
-                          {loading
-                            ? t("settings.accountsLoading")
-                            : refreshing
-                              ? t("settings.accountsRefreshing")
-                              : t("settings.accountsEmpty")}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {signedInAccounts.map((account) => (
-                          <GitAccountRow
-                            key={account.id}
-                            account={account}
-                            onSignOut={signOut}
-                            onRemoveCustom={account.builtin ? undefined : removeCustomHost}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {signedInAccounts.map((account) => (
+                        <GitAccountRow
+                          key={account.id}
+                          account={account}
+                          onSignOut={signOut}
+                          onRemoveCustom={account.builtin ? undefined : removeCustomHost}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
             </section>
           )}
 
           {shouldShowSection("updates") && (
             <section id="updates" ref={setRef("updates")} className={sectionClass("updates", "pb-6")}>
-              {renderHeader(Package, t("settings.updatesSectionTitle"), t("settings.updatesSectionSubtitle"))}
-
-              <StaggerCard index={0}>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{t("settings.updatesCardTitle")}</CardTitle>
-                    <CardDescription>{t("settings.updatesCardDesc")}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex justify-end">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="gap-2"
-                      disabled={checkingForUpdates}
-                      onClick={() => void handleUpdateCheck()}
-                    >
-                      <SpinIcon icon={RefreshCw} active={checkingForUpdates} className="size-4" />
-                      {t("settings.checkUpdates")}
-                    </Button>
-                  </CardContent>
-                </Card>
-              </StaggerCard>
+              {renderHeader(t("settings.updatesSectionTitle"))}
+              <SettingGroup>
+                <SettingRow label={t("settings.updatesCardTitle")} hint={t("settings.updatesCardDesc")}>
+                  <Button type="button" variant="outline" size="sm" className="gap-2" disabled={checkingForUpdates} onClick={() => void handleUpdateCheck()}>
+                    {checkingForUpdates && <SpinIcon icon={RefreshCw} active className="size-3.5" />}
+                    {t("settings.checkUpdates")}
+                  </Button>
+                </SettingRow>
+              </SettingGroup>
             </section>
           )}
         </div>
