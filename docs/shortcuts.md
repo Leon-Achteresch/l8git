@@ -76,7 +76,7 @@ Active while the commit panel has focus.
 
 ## Rebinding
 
-**Settings → Hotkeys** lets you rebind every shortcut above.
+**Settings → Shortcuts** lets you rebind every shortcut above.
 
 - Click a binding and press the key combination you want; it is recorded directly.
 - Conflicts are detected and marked. Panel-scoped bindings (history, commit, branch) may reuse the same key as long as they belong to different panels — a conflict with a global shortcut is always flagged.

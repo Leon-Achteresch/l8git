@@ -181,15 +181,13 @@ try {
       }
       // Verify first-use loading and a return to the active repository as well.
       await page.getByRole('searchbox', { name: labels.audit.settingsSearch }).waitFor();
-      await page.getByRole('link', { name: labels.header.repo, exact: true }).click();
+      const backTo = labels.focusLayout.backTo.replace('{{name}}', scenario === 'empty' ? labels.header.repo : 'startup-fixture');
+      await page.getByRole('link', { name: backTo, exact: true }).click();
       if (scenario === 'empty') await page.getByRole('button', { name: labels.emptyState.ctaOpen, exact: true }).waitFor();
       else if (scenario === 'commit') await page.locator('[data-commit-message-input]').waitFor();
       else {
         await page.getByText('Startup commit 0', { exact: true }).first().click();
-        await page.getByRole('button', { name: /Startup inspect details/ }).waitFor();
-        await page.getByRole('button', { name: labels.dialogs.closeAria, exact: true }).click();
-        await page.getByRole('button', { name: /Startup inspect details/ }).waitFor({ state: 'hidden' });
-        await page.getByText('Startup commit 0', { exact: true }).first().waitFor();
+        await page.getByRole('heading', { name: 'Startup inspect details', exact: true }).waitFor();
       }
       if (errors.length) throw Error(errors.join('; '));
       samples.push(sample);
@@ -206,7 +204,7 @@ try {
     for (const [scenario, { samples, metrics }] of Object.entries(result.scenarios)) {
       if (metrics.readyMs > 6000) throw Error(`${scenario}: startup exceeded 6000 ms`);
       for (const sample of samples) {
-        const eagerDialog = sample.requestedScripts.find(path => /\/(app-command-palette|commit-split-dialog|rebase-interactive-editor|explain-sheet|commit-inspect-detail|issue-create-dialog)-/.test(path));
+        const eagerDialog = sample.requestedScripts.find(path => /\/(app-command-palette|commit-split-dialog|rebase-interactive-editor|explain-sheet|issue-create-dialog)-/.test(path));
         if (eagerDialog) throw Error(`${scenario}: closed UI loaded at startup: ${eagerDialog}`);
       }
     }
