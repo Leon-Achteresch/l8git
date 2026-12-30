@@ -134,7 +134,7 @@ export function CommitDiffViewer({
                 <DiffOptionItems preview={p} />
               </>
             )}
-            {(menu || sha) && <DropdownMenuSeparator />}
+            <DropdownMenuSeparator className="last:hidden" />
             {menu}
             {preview && sha && (
               <Suspense fallback={null}>

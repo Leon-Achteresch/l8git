@@ -572,7 +572,7 @@ const InteractiveDiffRow = memo(function InteractiveDiffRow({
         </div>
         <div
           className={cn(
-            "absolute inset-y-0 right-0 flex items-center bg-inherit px-2 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+            "absolute inset-y-0 right-0 flex items-center bg-inherit px-2 [box-shadow:inherit] focus-within:opacity-100 [@media(hover:none)]:opacity-100",
             !showActions && "opacity-0",
           )}
         >
