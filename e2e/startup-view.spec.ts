@@ -76,3 +76,35 @@ test("the saved density, text size and motion setting apply before the first pai
   await page.reload();
   expect(await read()).toEqual(["compact", "110%", undefined]);
 });
+
+test("a press on the start picture reaches the row that appears there, but never a button", async ({ page }) => {
+  await page.route("http://startup.test/**", route => route.fulfill({ contentType: "text/html", body: shell }));
+  await page.addInitScript(() => {
+    Object.assign(window, { __L8GIT_STARTUP__: { repo: null, pending: false, view: null, resume: null } });
+  });
+  const pressEarly = async (y: number) => {
+    await page.goto("http://startup.test/");
+    await page.mouse.click(40, y);
+    return page.evaluate(async source => {
+      const { releaseHeldPress } = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+      const root = document.getElementById("root")!;
+      root.style.cssText = "position:fixed;inset:0";
+      const seen: string[] = [];
+      Object.assign(window, { seen });
+      for (const type of ["mousedown", "click"]) root.addEventListener(type, event => seen.push(`${type} ${(event.target as Element).id}`));
+      root.innerHTML = '<div aria-busy="true" style="height:100%"></div>';
+      const early = releaseHeldPress();
+      root.innerHTML = `
+        <div id="list" tabindex="0"><div id="row" data-press style="height:50px">Row</div></div>
+        <button id="push" style="display:block;height:50px">Push</button>
+        <textarea id="message" style="display:block;height:50px"></textarea>`;
+      const ready = releaseHeldPress();
+      return { early, ready, seen: [...seen], focus: document.activeElement?.id };
+    }, startupView);
+  };
+  expect(await pressEarly(25)).toEqual({ early: false, ready: true, seen: ["mousedown row"], focus: "list" });
+  await page.mouse.click(40, 25);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual(["mousedown row", "mousedown row", "click row"]);
+  expect(await pressEarly(75)).toEqual({ early: false, ready: true, seen: [], focus: "" });
+  expect(await pressEarly(125)).toEqual({ early: false, ready: true, seen: [], focus: "message" });
+});

@@ -1,5 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
+import { releaseHeldPress } from "@/lib/startup-view";
+
 const MAX_HOLD_FRAMES = 60;
 
 let started = false;
@@ -40,6 +42,8 @@ export function revealStartupView() {
   if (revealed || !isTauri()) return;
   revealed = true;
   clearTimeout(revealFallback);
+  releaseHeldPress();
+  delete window.__L8GIT_PRESS__;
   document.getElementById("startup-view")?.remove();
   void invoke("startup_painted").catch(() => {});
 }
@@ -63,10 +67,15 @@ export function scheduleStartupServices(): () => void {
   const run = () => {
     if (!disposed) startServices();
   };
+  let acted = false;
+  const act = () => {
+    restore = undefined;
+    acted = true;
+  };
   const settle = (framesLeft: number) => {
-    cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (framesLeft > 0 && document.querySelector('[aria-busy="true"]')) return settle(framesLeft - 1);
+      if (releaseHeldPress()) act();
+      if (framesLeft > 0 && !acted && document.querySelector('[aria-busy="true"]')) return settle(framesLeft - 1);
       restore?.();
       restore = undefined;
       frame = requestAnimationFrame(() => {
@@ -77,12 +86,9 @@ export function scheduleStartupServices(): () => void {
       });
     });
   };
-  for (const type of ["pointerdown", "keydown"]) {
-    addEventListener(type, () => {
-      restore = undefined;
-      settle(0);
-    }, { capture: true, once: true, signal: input.signal });
-  }
+  for (const type of ["contextmenu", "keydown"]) addEventListener(type, act, { capture: true, once: true, signal: input.signal });
+  if (restore) restore();
+  else if (releaseHeldPress()) act();
   settle(MAX_HOLD_FRAMES);
   return () => {
     disposed = true;

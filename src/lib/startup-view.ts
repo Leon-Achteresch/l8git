@@ -41,6 +41,16 @@ export function applyScroll(root: Element, saved: SavedScroll) {
   }
 }
 
+export function releaseHeldPress(): boolean {
+  const press = window.__L8GIT_PRESS__;
+  const target = press ? document.elementFromPoint(press.clientX, press.clientY) : null;
+  if (!press || !target || target.closest('[aria-busy="true"]')) return false;
+  delete window.__L8GIT_PRESS__;
+  const taken = target.closest("[data-press]") && !target.dispatchEvent(new MouseEvent("mousedown", press));
+  if (!taken) target.closest<HTMLElement>("input, textarea, [tabindex]")?.focus();
+  return true;
+}
+
 export function viewIsLive(pathname: string): boolean {
   return pathname === "/";
 }

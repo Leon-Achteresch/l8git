@@ -41,6 +41,7 @@ describe("startup services", () => {
     vi.stubGlobal("cancelIdleCallback", () => { idle = undefined; });
     page = new EventTarget();
     vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+    vi.stubGlobal("window", {});
     vi.stubGlobal("document", { getElementById: () => ({ remove: removeCover }), querySelector: busy });
   });
   afterEach(() => {
@@ -134,7 +135,7 @@ describe("startup services", () => {
     expect(removeCover).toHaveBeenCalledOnce();
   });
 
-  it.each(["pointerdown", "keydown"])("uncovers a busy view as soon as the user acts (%s)", async (type) => {
+  it.each(["contextmenu", "keydown"])("uncovers a busy view as soon as the user acts (%s)", async (type) => {
     const { scheduleStartupServices } = await import("./startup-services");
     busy.mockReturnValue({});
     scheduleStartupServices();
@@ -147,19 +148,73 @@ describe("startup services", () => {
     busy.mockReturnValue(null);
   });
 
-  it("puts the scroll places back right before the live view is shown", async () => {
+  it("puts the scroll places back with the first content and again right before the live view is shown", async () => {
     const { restoreBeforeReveal, scheduleStartupServices } = await import("./startup-services");
     const restore = vi.fn(() => expect(removeCover).not.toHaveBeenCalled());
     restoreBeforeReveal(restore);
     busy.mockReturnValue({});
     scheduleStartupServices();
     paint();
-    expect(restore).not.toHaveBeenCalled();
+    expect(restore).toHaveBeenCalledOnce();
     busy.mockReturnValue(null);
     paint();
     paint();
-    expect(restore).toHaveBeenCalledOnce();
+    expect(restore).toHaveBeenCalledTimes(2);
     expect(removeCover).toHaveBeenCalledOnce();
+  });
+
+  describe("a press on the start picture", () => {
+    let seen: string[];
+    let loading: boolean;
+    beforeEach(() => {
+      seen = [];
+      loading = true;
+      const row = {
+        closest: (selector: string) => (selector.includes("busy") ? (loading ? row : null) : row),
+        dispatchEvent: (event: MouseEvent) => seen.push(`${event.type} ${event.clientX}`),
+        focus: () => seen.push("focus"),
+      };
+      removeCover.mockImplementation(() => seen.push("shown"));
+      busy.mockReturnValue({});
+      vi.stubGlobal("MouseEvent", class { constructor(public type: string, init: object) { Object.assign(this, init); } });
+      vi.stubGlobal("window", { __L8GIT_PRESS__: { clientX: 7, clientY: 9 } });
+      Object.assign(document, { elementFromPoint: () => row });
+    });
+    afterEach(() => {
+      removeCover.mockReset();
+      busy.mockReturnValue(null);
+    });
+
+    it("reaches the row at once and shows the live view without waiting for the old details", async () => {
+      const { scheduleStartupServices } = await import("./startup-services");
+      loading = false;
+      scheduleStartupServices();
+      expect(seen).toEqual(["mousedown 7", "focus"]);
+      expect(window).not.toHaveProperty("__L8GIT_PRESS__");
+      paint();
+      paint();
+      expect(seen).toEqual(["mousedown 7", "focus", "shown"]);
+    });
+
+    it("waits until the row is there and at its scroll place, and keeps the new details unscrolled", async () => {
+      const { restoreBeforeReveal, scheduleStartupServices } = await import("./startup-services");
+      restoreBeforeReveal(() => seen.push("scroll"));
+      scheduleStartupServices();
+      for (let i = 0; i < 5; i++) paint();
+      expect(seen).toEqual(["scroll"]);
+      loading = false;
+      paint();
+      paint();
+      expect(seen).toEqual(["scroll", "mousedown 7", "focus", "shown"]);
+    });
+
+    it("is dropped when its place never finishes loading", async () => {
+      const { scheduleStartupServices } = await import("./startup-services");
+      scheduleStartupServices();
+      for (let i = 0; i < 70; i++) paint();
+      expect(seen).toEqual(["shown"]);
+      expect(window).not.toHaveProperty("__L8GIT_PRESS__");
+    });
   });
 
   it("leaves the scroll places alone once the user acts", async () => {
@@ -167,11 +222,11 @@ describe("startup services", () => {
     const restore = vi.fn();
     restoreBeforeReveal(restore);
     scheduleStartupServices();
-    page.dispatchEvent(new Event("pointerdown"));
+    page.dispatchEvent(new Event("keydown"));
     paint();
     paint();
     expect(removeCover).toHaveBeenCalledOnce();
-    expect(restore).not.toHaveBeenCalled();
+    expect(restore).toHaveBeenCalledOnce();
   });
 
   it("uncovers a view that stays busy", async () => {

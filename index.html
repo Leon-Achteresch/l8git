@@ -7,6 +7,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>l8git</title>
     <script>
+      (function () {
+        if (!window.__L8GIT_STARTUP__) return;
+        window.__L8GIT_PRESS__ = null;
+        addEventListener(
+          "mousedown",
+          function hold(event) {
+            if (window.__L8GIT_PRESS__ === undefined) return removeEventListener("mousedown", hold, true);
+            if (event.button) return;
+            event.stopImmediatePropagation();
+            window.__L8GIT_PRESS__ = event;
+          },
+          true,
+        );
+      })();
+    </script>
+    <script>
       // Apply theme before first paint to avoid flash.
       (function () {
         try {

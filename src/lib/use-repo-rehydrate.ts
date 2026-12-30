@@ -18,7 +18,7 @@ async function resumeView(path: string, packed: string) {
   unpackRepoViewState(packed);
   const { workspaceTab, historySelection, startScroll } = readRepoViewState(path);
   const root = document.getElementById("root");
-  if (root && startScroll) restoreBeforeReveal(() => applyScroll(root, startScroll));
+  if (root && startScroll?.length) restoreBeforeReveal(() => applyScroll(root, startScroll));
   const commit = historySelection?.selectedHash;
   const file = commit && rememberedCommitFile(path, commit);
   if (workspaceTab !== "history" || !commit || !file) return;

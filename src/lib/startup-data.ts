@@ -19,6 +19,7 @@ declare global {
   interface Window {
     __L8GIT_STARTUP__?: StartupData;
     __L8GIT_LIVE_VIEW__?: () => string;
+    __L8GIT_PRESS__?: MouseEvent | null;
   }
 }
 

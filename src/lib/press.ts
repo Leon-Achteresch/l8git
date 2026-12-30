@@ -7,6 +7,7 @@ function pressedOnRow({ currentTarget, ctrlKey, detail, target }: MouseEvent) {
 
 export function onPress<T extends Element>(run: (event: MouseEvent<T>) => void) {
   return {
+    "data-press": "",
     onMouseDown: (event: MouseEvent<T>) => {
       if (event.button === 0 && pressedOnRow(event)) run(event);
     },
