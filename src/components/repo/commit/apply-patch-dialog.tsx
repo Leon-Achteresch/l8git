@@ -8,6 +8,7 @@ import { applyPatches, checkPatches, pickPatchFiles, usePatchStore, type PatchCh
 import { CheckCircle2, FileDiff, LoaderCircle, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 
 /** Dry-runs plain diffs; mailbox series are checked by git am as each commit is applied. */
@@ -57,7 +58,7 @@ export function ApplyPatchDialog({ path, open, onClose }: { path: string; open: 
     setBusy(true);
     try {
       const out = await applyPatches(path, files, threeWay);
-      toast.success(out.trim() || t("patches.appliedToast"));
+      toastGitDone(t("patches.appliedToast"), out);
       onClose();
     } catch (err) {
       // A stopped `git am` is shown by the history banner with continue, skip and abort.

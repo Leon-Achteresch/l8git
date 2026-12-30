@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { GitMerge, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 
 function defaultMergeMessageFor(
@@ -135,7 +136,7 @@ export function MergeDialog({
         });
         onClose();
       } else {
-        toast.success(out.trim() || t("merge.toastSuccess"));
+        toastGitDone(t("merge.toastSuccess"), out);
         onClose();
       }
     } catch (err) {

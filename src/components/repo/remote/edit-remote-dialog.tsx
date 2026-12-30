@@ -11,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CloudUpload, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 import { CreateRemoteRepoDialog } from "./create-remote-repo-dialog";
 import { SpinIcon } from "@/components/motion/kit";
 
@@ -94,7 +94,7 @@ export function EditRemoteDialog({
         });
         invalidateGithubTarget(path);
         await Promise.all([reload(path), reloadStatus(path)]);
-        toast.success(out.trim() || t("editRemote.toastAddedFallback"));
+        toastGitDone(t("editRemote.toastAddedFallback"), out);
         onClose();
         return;
       }
@@ -105,7 +105,7 @@ export function EditRemoteDialog({
       });
       invalidateGithubTarget(path);
       await Promise.all([reload(path), reloadStatus(path)]);
-      toast.success(out.trim() || t("editRemote.toastSavedFallback"));
+      toastGitDone(t("editRemote.toastSavedFallback"), out);
       onClose();
     } catch (e) {
       toastError(String(e));

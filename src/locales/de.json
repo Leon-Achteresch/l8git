@@ -31,6 +31,7 @@
     "saveAndGenerate": "Speichern & generieren"
   },
   "common": {
+    "skipToContent": "Zum Inhalt springen",
     "save": "Speichern",
     "cancel": "Abbrechen",
     "close": "Schließen",
@@ -3543,7 +3544,8 @@
     "starting": "Wird gestartet …",
     "cancel": "Abbrechen",
     "canceling": "Wird abgebrochen …",
-    "canceledToast": "Vorgang abgebrochen"
+    "canceledToast": "Vorgang abgebrochen",
+    "doneToast": "{{action}} abgeschlossen"
   },
   "explain": {
     "commitTitle": "Commit erklären",

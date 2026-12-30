@@ -8,7 +8,7 @@ import { useRepoStore } from "@/lib/repo-store";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 export function StashBranchDialog({
   open,
@@ -50,7 +50,7 @@ export function StashBranchDialog({
     setBusy(true);
     try {
       const out = await stashBranch(path, stashIndex, n, expectedHash);
-      toast.success(out || t("stash.toastBranchCreatedFallback"));
+      toastGitDone(t("stash.toastBranchCreatedFallback"), out);
       onClose();
     } catch (err) {
       toastError(String(err));

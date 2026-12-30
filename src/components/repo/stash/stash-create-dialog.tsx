@@ -9,7 +9,7 @@ import { useRepoStore } from "@/lib/repo-store";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 export function StashCreateDialog({
   open,
@@ -50,7 +50,7 @@ export function StashCreateDialog({
         includeUntracked,
         keepIndex,
       });
-      toast.success(out || t("stash.toastCreatedFallback"));
+      toastGitDone(t("stash.toastCreatedFallback"), out);
       onClose();
     } catch (err) {
       toastError(String(err));

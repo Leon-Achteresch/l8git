@@ -1,6 +1,7 @@
 import { useInboxRefresh } from "@/lib/use-inbox-refresh";
 import { createRootRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 
 const AppUpdateDialog = lazy(() =>
@@ -96,6 +97,7 @@ function RootFrame({ children }: { children: ReactNode }) {
     }
     return useRepoStore.persist.onFinishHydration(seed);
   }, []);
+  const { t } = useTranslation();
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
   useAppHotkeys({ onShowShortcuts: () => setHotkeysOpen(true) });
   const addRepo = useRepoStore((s) => s.addRepo);
@@ -134,9 +136,9 @@ function RootFrame({ children }: { children: ReactNode }) {
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-sidebar text-foreground">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1/2 focus:z-[100] focus:-translate-x-1/2 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
       >
-        Skip to content
+        {t("common.skipToContent")}
       </a>
       <ContextReviewDialog open={contextReviewPending} />
       <div id="app-content" className="contents">{children}</div>

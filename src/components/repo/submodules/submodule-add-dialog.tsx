@@ -8,7 +8,7 @@ import { useRepoStore } from "@/lib/repo-store";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 export function SubmoduleAddDialog({
   open,
@@ -69,7 +69,7 @@ export function SubmoduleAddDialog({
         name.trim() || undefined,
         branch.trim() || undefined,
       );
-      toast.success(out || t("submoduleAdd.successFallback"));
+      toastGitDone(t("submoduleAdd.successFallback"), out);
       onClose();
     } catch (err) {
       toastError(String(err));

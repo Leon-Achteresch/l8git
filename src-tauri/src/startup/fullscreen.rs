@@ -10,6 +10,30 @@ use objc2_foundation::{NSNotification, NSNotificationCenter};
 
 type Observer = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
+pub fn keep_keyboard(window: &tauri::WebviewWindow) {
+    let page = window.clone();
+    let _ = window.with_webview(move |platform| {
+        let Some(window) = (unsafe { platform.ns_window().cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            let page = page.clone();
+            std::thread::spawn(move || {
+                let _ = AsRef::<tauri::Webview>::as_ref(&page).set_focus();
+            });
+        });
+        let window: &AnyObject = window.as_ref();
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSWindowDidExitFullScreenNotification),
+                Some(window),
+                None,
+                &block,
+            );
+        }
+    });
+}
+
 pub fn leave(window: &tauri::WebviewWindow, done: impl FnOnce() + Send + 'static) {
     let _ = window.with_webview(move |platform| {
         let Some(window) = (unsafe { platform.ns_window().cast::<NSWindow>().as_ref() }) else {

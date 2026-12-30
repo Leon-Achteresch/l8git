@@ -31,6 +31,7 @@
     "saveAndGenerate": "保存并生成"
   },
   "common": {
+    "skipToContent": "跳到内容",
     "save": "保存",
     "cancel": "取消",
     "close": "关闭",
@@ -3543,7 +3544,8 @@
     "starting": "正在开始 …",
     "cancel": "取消",
     "canceling": "正在取消 …",
-    "canceledToast": "操作已取消"
+    "canceledToast": "操作已取消",
+    "doneToast": "{{action}} 已完成"
   },
   "explain": {
     "commitTitle": "解释提交",

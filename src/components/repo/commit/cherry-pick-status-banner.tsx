@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { AlertTriangle, FastForward, SkipForward, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 export function CherryPickStatusBanner({ path }: { path: string }) {
   const { t } = useTranslation();
@@ -38,7 +38,7 @@ export function CherryPickStatusBanner({ path }: { path: string }) {
     setBusy(kind);
     try {
       const out = await fn();
-      toast.success(out.trim() || successMsg);
+      toastGitDone(successMsg, out);
     } catch (err) {
       toastError(String(err));
     } finally {

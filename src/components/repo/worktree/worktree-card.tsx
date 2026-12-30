@@ -27,6 +27,7 @@ import {
 import { m } from "motion/react";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import { shallow } from "zustand/shallow";
 import { WorktreeStatusBadge } from "./worktree-status-badge";
@@ -106,7 +107,7 @@ export const WorktreeCard = memo(function WorktreeCard({
     setBusy(true);
     try {
       const out = await worktreePrune(path);
-      toast.success(out || t("worktree.cardPrunedFallback"));
+      toastGitDone(t("worktree.cardPrunedFallback"), out);
     } catch (e) {
       toastError(String(e));
     } finally {

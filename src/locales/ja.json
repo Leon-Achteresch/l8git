@@ -31,6 +31,7 @@
     "saveAndGenerate": "保存して生成"
   },
   "common": {
+    "skipToContent": "コンテンツへ移動",
     "save": "保存",
     "cancel": "キャンセル",
     "close": "閉じる",
@@ -3543,7 +3544,8 @@
     "starting": "開始中 …",
     "cancel": "キャンセル",
     "canceling": "キャンセル中 …",
-    "canceledToast": "操作をキャンセルしました"
+    "canceledToast": "操作をキャンセルしました",
+    "doneToast": "{{action}} が完了しました"
   },
   "explain": {
     "commitTitle": "コミットを説明",

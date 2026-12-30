@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { invoke } from "@tauri-apps/api/core";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import {
   Archive,
@@ -122,7 +123,7 @@ const COMMIT_PICK_LIMIT = 500;
 const icon = (Icon: typeof GitBranch) => <Icon className="size-3.5" />;
 
 function success(t: TFunction, output?: string) {
-  toast.success(output?.trim() || t("toolbar.actionSuccess"));
+  toastGitDone(t("toolbar.actionSuccess"), output);
 }
 
 function fail(error: unknown) {
@@ -327,7 +328,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
         },
         run: ([from, to]) => {
           void invoke("rename_branch", { path, oldName: from, newName: to.trim() })
-            .then(() => store().reload(path))
+            .then(() => store().reload(path, true))
             .then(() => success(t))
             .catch(fail);
         },

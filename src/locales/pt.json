@@ -31,6 +31,7 @@
     "saveAndGenerate": "Salvar e gerar"
   },
   "common": {
+    "skipToContent": "Ir para o conteúdo",
     "save": "Salvar",
     "cancel": "Cancelar",
     "close": "Fechar",
@@ -3543,7 +3544,8 @@
     "starting": "Iniciando…",
     "cancel": "Cancelar",
     "canceling": "Cancelando…",
-    "canceledToast": "Operação cancelada"
+    "canceledToast": "Operação cancelada",
+    "doneToast": "{{action}} concluído"
   },
   "explain": {
     "commitTitle": "Explicar commit",

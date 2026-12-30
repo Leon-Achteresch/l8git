@@ -31,6 +31,7 @@ import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
 import { formatDate, formatRelative } from "@/lib/format";
 import { useRowT } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import { CommitAuthorDate } from "./commit-author-date";
 import { CommitAuthorHover, parseCoAuthors } from "./commit-author-hover";
@@ -553,7 +554,7 @@ function CommitRowActionsInner({
                     commit.hash,
                     isMergeCommit,
                   );
-                  toast.success(out.trim() || t("commitRow.revertToast"));
+                  toastGitDone(t("commitRow.revertToast"), out);
                 } catch (e) {
                   toastError(String(e));
                 }

@@ -10,7 +10,7 @@ import { open as pickDirectory } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, X } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 const BranchSelect = memo(function BranchSelect({ id, value, emptyLabel, branches, onChange }: {
   id: string;
@@ -100,7 +100,7 @@ export function WorktreeAddDialog({
           return;
         }
         const out = await worktreeAdd(path, trimPath, { branch: b });
-        toast.success(out || t("worktreeAdd.toastCreatedFallback"));
+        toastGitDone(t("worktreeAdd.toastCreatedFallback"), out);
       } else {
         const nb = newBranch.trim();
         if (!nb) {
@@ -112,7 +112,7 @@ export function WorktreeAddDialog({
           newBranch: nb,
           branch: baseBranch.trim() || undefined,
         });
-        toast.success(out || t("worktreeAdd.toastCreatedFallback"));
+        toastGitDone(t("worktreeAdd.toastCreatedFallback"), out);
       }
       onClose();
     } catch (err) {

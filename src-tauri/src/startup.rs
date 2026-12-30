@@ -288,6 +288,7 @@ pub fn open_window(app: &tauri::App, boot: Boot) -> tauri::Result<()> {
     {
         let fits = !config.fullscreen && boot.remembered.view.starts_with('d') == dark;
         picture::attach(&window, picture.filter(|_| fits));
+        fullscreen::keep_keyboard(&window);
         let handle = app.handle().clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(4));

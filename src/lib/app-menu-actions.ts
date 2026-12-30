@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { toast } from "sonner";
 
 import type { AppMenuOperation, AppMenuState } from "@/lib/app-menu-state";
 import { canStageWholeFile } from "@/lib/commit-actions";
 import { focusCommitMessage } from "@/lib/commit-focus";
 import { toastError } from "@/lib/error-toast";
+import { toastGitDone } from "@/lib/git-toast";
 import i18n from "@/lib/i18n";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { commitFullMessage } from "@/lib/reflog-store";
@@ -31,7 +31,7 @@ const fail = (error: unknown) => toastError(String(error));
 
 function succeed(result?: unknown) {
   const message = typeof result === "string" ? result : (result as { message?: string } | undefined)?.message;
-  toast.success(message?.trim() || i18n.t("toolbar.actionSuccess"));
+  toastGitDone(i18n.t("toolbar.actionSuccess"), message);
 }
 
 export function goTo(to: "/" | "/dashboard" | "/hub" | "/info" | "/changelog" | "/settings", hash?: string) {

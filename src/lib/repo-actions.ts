@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { toastGitDone } from '@/lib/git-toast';
 import { toast } from 'sonner';
 import { create } from 'zustand';
 
@@ -62,7 +63,7 @@ function setBusy(path: string, op: RemoteAction | undefined) {
 
 async function refresh(path: string) {
   const { reload, reloadStatus } = useRepoStore.getState();
-  await Promise.all([reload(path), reloadStatus(path)]);
+  await Promise.all([reload(path, true), reloadStatus(path)]);
 }
 
 export async function defaultPushRemote(path: string, remotes: readonly GitRemote[]): Promise<string | null> {
@@ -116,7 +117,7 @@ async function execute(op: RemoteAction, path: string, push: PushPlan) {
   try {
     const out = await runRemoteOp(op, path, opId => invokeRemote(op, path, push, opId));
     await refresh(path);
-    toast.success(out.trim() || i18n.t('toolbar.actionSuccess'));
+    toastGitDone(i18n.t('remoteProgress.doneToast', { action: i18n.t(`remoteProgress.op_${op}`) }), out);
   } catch (error) {
     if (isRemoteCanceled(error)) {
       toast.info(i18n.t('remoteProgress.canceledToast'));

@@ -15,6 +15,7 @@ import { open as pickDirectory } from "@tauri-apps/plugin-dialog";
 import { ChevronLeft, FolderOpen, Link2, Loader2, Server, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import { CloneRemoteRepoList } from "./clone-remote-repo-list";
 import { SpinIcon } from "@/components/motion/kit";
@@ -209,7 +210,7 @@ export function CloneRepoDialog({
     setBusy(true);
     try {
       const out = await cloneRepo(url, dest);
-      toast.success(out.trim() || t("clone.toastClonedDefault"));
+      toastGitDone(t("clone.toastClonedDefault"), out);
       reset();
       onClose();
     } catch (e) {

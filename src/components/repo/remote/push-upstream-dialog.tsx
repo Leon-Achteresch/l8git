@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 
 type GitRemoteRow = { name: string; url: string };
@@ -77,7 +78,7 @@ export function PushUpstreamDialog({
         }),
       );
       await Promise.all([reload(path), reloadStatus(path)]);
-      toast.success(out.trim() || t("pushUpstream.successFallback"));
+      toastGitDone(t("pushUpstream.successFallback"), out);
       onClose();
     } catch (e) {
       if (isRemoteCanceled(e)) toast.info(t("remoteProgress.canceledToast"));

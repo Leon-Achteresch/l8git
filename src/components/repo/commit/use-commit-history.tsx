@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { toastGitDone } from '@/lib/git-toast';
 
 import {
   AlertDialog,
@@ -276,12 +277,7 @@ export function useCommitHistory({
         const out = await useRepoStore
           .getState()
           .cherryPick(path, ordered, opts);
-        toast.success(
-          out.trim() ||
-            (ordered.length === 1
-              ? 'Commit cherry-gepickt.'
-              : `${ordered.length} Commits cherry-gepickt.`),
-        );
+        toastGitDone(t('remoteProgress.doneToast', { action: 'Cherry-Pick' }), out);
         setSelectedHashes(EMPTY_HASH_SET);
       } catch (err) {
         const state = useRepoStore.getState().cherryPickState[path];
@@ -290,7 +286,7 @@ export function useCommitHistory({
         }
       }
     },
-    [hashIndex, path],
+    [hashIndex, path, t],
   );
 
   const filterValue: HistoryFilter = { ...historyFilter, refs: [...selectedBranchNames] };

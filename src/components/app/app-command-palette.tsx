@@ -56,6 +56,7 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useRouter } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 
 import {
@@ -555,7 +556,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
                       .getState()
                       .stashPop(activePath, 0)
                       .then((out) =>
-                        toast.success(out.trim() || t("toolbar.actionSuccess")),
+                        toastGitDone(t("toolbar.actionSuccess"), out),
                       )
                       .catch((e) => toastError(String(e)));
                   },
@@ -591,7 +592,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
                       .getState()
                       .cherryPick(activePath, [selectedCommit.hash])
                       .then((out) =>
-                        toast.success(out.trim() || t("toolbar.actionSuccess")),
+                        toastGitDone(t("toolbar.actionSuccess"), out),
                       )
                       .catch((e) => toastError(String(e)));
                   },
