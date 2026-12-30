@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { chooseDiffOption, chooseFileListOption, openFileFilter } from './helpers';
 
 async function previewDiscard(page: Page, name = 'Stage first.txt') {
   await page.getByRole('button', { name, exact: true }).locator('..').click({ button: 'right' });
@@ -16,7 +17,7 @@ test('the working copy finds the original filename only in the section containin
   await expect(staged).toBeVisible();
   await expect(unstaged).toBeVisible();
   await expect(files.getByTitle('docs/previous.md → src/current.ts', { exact: true })).toHaveText(/← docs\/previous\.md/);
-  const filter = files.getByRole('textbox', { name: 'Filter files...', exact: true });
+  const filter = await openFileFilter(page);
   await filter.fill('*.md');
   await expect(staged).toBeVisible();
   await expect(unstaged).toHaveCount(0);
@@ -35,31 +36,29 @@ test('the working copy finds the original filename only in the section containin
     };
   });
   await staged.locator('..').click();
-  await page.getByRole('button', { name: 'Diff display options', exact: true }).click();
-  await page.getByRole('button', { name: 'Ignore whitespace', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await chooseDiffOption(page, 'Ignore whitespace', 'menuitemcheckbox');
   await expect(page.locator('html')).toHaveAttribute('data-rename-preview', JSON.stringify(['staged', 'src/current.ts', 'docs/previous.md']));
   await unstaged.locator('..').click();
   await expect(page.locator('html')).toHaveAttribute('data-rename-preview', JSON.stringify(['unstaged', 'src/current.ts', null]));
 });
 
-test('bulk staging reports mixed selections and disables actions for embedded repositories', async ({ page }) => {
+test('bulk staging follows the filter and disables actions for embedded repositories', async ({ page }) => {
   await page.goto('/?scene=working-rename&lang=en');
   const files = page.getByTestId('files');
-  const filter = files.getByRole('textbox', { name: 'Filter files...', exact: true });
-  const toolbar = files.locator('button[aria-pressed="mixed"]');
-  await expect(toolbar).toHaveAccessibleName('Stage all files');
+  const stage = files.getByRole('button', { name: /^Stage (?:all|matching files)$/ });
+  const unstage = files.getByRole('button', { name: /^Unstage (?:all|matching files)$/ });
+  await expect(stage).toHaveAccessibleName('Stage all');
+  await expect(unstage).toHaveAccessibleName('Unstage all');
+  const filter = await openFileFilter(page);
   await filter.fill('current.ts');
-  await expect(toolbar).toHaveAccessibleName('Stage matching files');
+  await expect(stage).toHaveAccessibleName('Stage matching files');
+  await expect(unstage).toHaveAccessibleName('Unstage matching files');
   await filter.fill('previous.md');
-  await expect(files.getByRole('button', { name: 'Unstage matching files', pressed: true })).toBeEnabled();
+  await expect(stage).toHaveCount(0);
+  await expect(unstage).toBeEnabled();
   await filter.fill('vendor/embedded');
-  const stageButtons = files.getByRole('button', { name: 'Stage matching files', exact: true });
-  await expect(stageButtons).toHaveCount(2);
-  await expect(stageButtons.first()).toHaveAttribute('aria-pressed', 'false');
-  await expect(stageButtons.first()).toBeDisabled();
-  await expect(stageButtons.nth(1)).toBeDisabled();
-  await expect(files.getByRole('button', { name: 'Unstage matching files', exact: true })).toBeDisabled();
+  await expect(stage).toBeDisabled();
+  await expect(unstage).toBeDisabled();
 });
 
 test('palette bulk actions recheck current files and preserve conflicts and embedded repositories', async ({ page }) => {
@@ -111,19 +110,19 @@ test('the file editor recovers from a failed read and compares a rename against 
       return invoke(command, args);
     };
   });
-  await page.getByRole('radio', { name: 'Edit', exact: true }).click();
+  await chooseDiffOption(page, 'Edit', 'menuitemradio');
   const alert = page.getByRole('alert').filter({ hasText: 'Fixture read failed' });
   await expect(alert).toBeVisible();
   await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
   await alert.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.locator('.monaco-diff-editor .modified .view-lines[role="presentation"]')).toContainText('working text');
-  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 });
 
 test('the editor saves the active repository once and preserves its UTF-8 BOM', async ({ page }) => {
   await page.goto('/?scene=worktree-catalog&lang=en');
-  await expect(page.getByRole('radio', { name: 'Edit', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Diff display options', exact: true })).toBeVisible();
   await page.evaluate(() => {
     const invoke = window.__L8GIT_TEST_INVOKE__;
     if (!invoke) throw Error('Missing fixture');
@@ -140,13 +139,13 @@ test('the editor saves the active repository once and preserves its UTF-8 BOM', 
       return invoke(command, args);
     };
   });
-  await page.getByRole('radio', { name: 'Edit', exact: true }).click();
+  await chooseDiffOption(page, 'Edit', 'menuitemradio');
   const modified = page.locator('.monaco-diff-editor .modified .view-lines[role="presentation"]');
   await expect(modified).toContainText('first');
   await page.getByRole('button', { name: 'Jump to branch, commit, file…', exact: true }).click();
   await page.getByRole('combobox').fill('l8git-catalog-other');
   await page.getByRole('option', { name: 'Switch to: l8git-catalog-other', exact: true }).click();
-  await page.getByRole('button', { name: 'Reload changes', exact: true }).click();
+  await chooseFileListOption(page, 'Reload changes');
   await expect(modified).toContainText('second');
   await modified.click();
   await page.keyboard.press('End');
@@ -155,7 +154,7 @@ test('the editor saves the active repository once and preserves its UTF-8 BOM', 
   const modifier = await page.evaluate(() => navigator.userAgent.includes('Macintosh') ? 'Meta' : 'Control');
   await expect(save).toBeEnabled();
   await page.keyboard.press(`${modifier}+z`);
-  await expect(save).toBeDisabled();
+  await expect(save).toHaveCount(0);
   await page.keyboard.insertText('?');
   await page.keyboard.press(`${modifier}+s`);
   await expect(page.locator('html')).toHaveAttribute('data-editor-writes', '1');
@@ -171,7 +170,7 @@ test('the editor saves the active repository once and preserves its UTF-8 BOM', 
 test('the editor compares external changes without losing unsaved input and checks the new disk version on save', async ({ page }) => {
   await page.setViewportSize({ width: 2200, height: 1100 });
   await page.goto('/?scene=worktree-catalog&lang=en');
-  await expect(page.getByRole('radio', { name: 'Edit', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Diff display options', exact: true })).toBeVisible();
   await page.evaluate(() => {
     let disk = 'initial';
     const invoke = window.__L8GIT_TEST_INVOKE__!;
@@ -190,7 +189,7 @@ test('the editor compares external changes without losing unsaved input and chec
       return invoke(command, args);
     };
   });
-  await page.getByRole('radio', { name: 'Edit', exact: true }).click();
+  await chooseDiffOption(page, 'Edit', 'menuitemradio');
   const modified = page.locator('.monaco-diff-editor .modified .view-lines[role="presentation"]');
   await expect(modified).toContainText('initial');
   await modified.click();
@@ -202,7 +201,7 @@ test('the editor compares external changes without losing unsaved input and chec
   await page.getByRole('button', { name: 'Compare with disk' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Review the disk version' })).toBeVisible();
   await expect(modified).toContainText('draft');
-  await page.getByRole('radio', { name: 'Side by side' }).click();
+  await chooseDiffOption(page, 'Side by side', 'menuitemradio');
   await expect(page.locator('.monaco-diff-editor .original .view-lines[role="presentation"]')).toContainText('external');
   await expect(save).toBeEnabled();
   await save.click();
@@ -284,13 +283,10 @@ test('a display-only diff refreshes with the working file and identifies a parti
         movedLines: [], truncated: n === 1, binary: false, baseSha: null, headSha: null };
     };
   });
-  const options = page.getByRole('button', { name: 'Diff display options', exact: true });
-  await options.click();
-  await page.getByRole('button', { name: 'Ignore whitespace', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await chooseDiffOption(page, 'Ignore whitespace', 'menuitemcheckbox');
   await expect(page.getByText(/Display diff truncated/)).toBeVisible();
   await expect(page.getByText('Preview for first.txt version 1 context 3', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Reload diff', exact: true }).click();
+  await chooseDiffOption(page, 'Reload diff');
   await expect(page.locator('html')).toHaveAttribute('data-held-preview', 'first.txt');
   await files.getByRole('button', { name: 'Stage second.txt', exact: true }).locator('..').click();
   const current = page.getByText('Preview for second.txt version 3 context 3', { exact: true });

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Commit, RepoInfo } from "../src/lib/repo-store";
+import { openFileFilter } from "./helpers";
 
 const hash = (index: number) => (120 - index).toString(16).padStart(40, "0");
 const historyViewport = (page: Page) => page.locator("[data-commit-hash]").first().locator("..").locator("..");
@@ -63,12 +64,12 @@ test("file selection, filter and scroll survive a panel switch without keeping t
   await page.goto("/?scene=performance");
   const files = page.getByTestId("files");
   await expect(files.getByText("file-0000.txt", { exact: true })).toBeVisible({ timeout: 15_000 });
-  const filter = files.getByRole("textbox", { name: "Filter files...", exact: true });
+  const filter = await openFileFilter(page);
   await filter.fill("file-0");
   await fileViewport(page).evaluate(node => { node.scrollTop = 3600; });
   const selected = files.getByText("file-0105.txt", { exact: true });
   await selected.click();
-  const detailPath = page.getByText('files/file-0105.txt', { exact: true });
+  const detailPath = page.getByTestId('diff').getByTitle('files/file-0105.txt', { exact: true });
   await expect(detailPath).toBeVisible();
   const offset = await fileViewport(page).evaluate(node => node.scrollTop);
   await page.getByRole("tab", { name: "History", exact: true }).click();

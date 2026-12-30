@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { chooseDiffOption } from './helpers';
 
 const labels = JSON.parse(readFileSync(new URL('../src/locales/en.json', import.meta.url), 'utf8'));
 
@@ -10,6 +11,7 @@ async function openHunks(page: Page) {
   await expect(page.getByTestId('commit-split-container')).toBeVisible({ timeout: 15_000 });
   return page.getByTestId('diff');
 }
+const touchFileOnDisk = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event('hunk-file-touched')); });
 async function selectFirstTwoHunks(diff: Locator) {
   for (const text of ['old change 0', 'new change 0', 'old change 1', 'new change 1']) {
     await diff.getByText(text, { exact: true }).locator('..').getByRole('button', { name: 'Select line', exact: true }).click();
@@ -21,11 +23,11 @@ test('two selected hunks apply as one checked batch, reject a late file edit, an
   await expect(diff.getByText('new change 1', { exact: true })).toBeVisible();
   await selectFirstTwoHunks(diff);
   await expect(diff.getByRole('button', { name: 'Stage 4 lines', exact: true })).toBeVisible();
-  await diff.getByRole('button', { name: 'Reload diff', exact: true }).click();
+  await chooseDiffOption(page, 'Reload diff');
   // An unchanged snapshot preserves selected line identity across a reload.
   await expect(diff.getByRole('button', { name: 'Stage 4 lines', exact: true })).toBeVisible();
   await page.evaluate(() => { window.__L8GIT_HUNK_FIXTURE__!.revision += 1; });
-  await diff.getByRole('button', { name: 'Reload diff', exact: true }).click();
+  await chooseDiffOption(page, 'Reload diff');
   // Same text with a changed snapshot also invalidates the old line selection.
   await expect(diff.getByText('new change 1', { exact: true })).toBeVisible();
   await expect(diff.getByRole('button', { name: 'Stage 4 lines', exact: true })).toHaveCount(0);
@@ -57,12 +59,12 @@ test('two selected hunks apply as one checked batch, reject a late file edit, an
 test('keyboard hunk staging and unstaging use the same checked batch command', async ({ page }) => {
   const diff = await openHunks(page);
   await expect(diff.getByText('new change 0', { exact: true })).toBeVisible();
-  await diff.getByRole('button', { name: 'Reload diff', exact: true }).focus();
+  await diff.getByRole('button', { name: 'Diff display options', exact: true }).focus();
   await page.keyboard.press(']'); await page.keyboard.press('s');
   await expect(page.getByRole('button', { name: 'Unstage example.txt', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Unstage example.txt', exact: true }).locator('..').click();
-  await expect(diff.getByRole('button', { name: 'unstage', exact: true })).toBeVisible();
-  await diff.getByRole('button', { name: 'Reload diff', exact: true }).focus();
+  await expect(diff.getByRole('button', { name: 'Unstage hunk', exact: true })).toBeVisible();
+  await diff.getByRole('button', { name: 'Diff display options', exact: true }).focus();
   await page.keyboard.press(']'); await page.keyboard.press('s');
   await expect(page.getByRole('button', { name: 'Unstage example.txt', exact: true })).toHaveCount(0);
   const calls = await batches(page);
@@ -78,8 +80,7 @@ test('discard confirmation keeps the original reviewed token when the diff refre
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('example.txt');
   await page.evaluate(() => { window.__L8GIT_HUNK_FIXTURE__!.revision += 1; });
-  // Refresh through the existing header control while the modal retains its captured plan.
-  await diff.locator('button[aria-label="Reload diff"]').evaluate((button: HTMLButtonElement) => button.click());
+  await touchFileOnDisk(page);
   await expect(diff.getByRole('status', { name: labels.diff.loading, exact: true, includeHidden: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click();
   await expect(page.getByText(/example\.txt.*changed after/)).toBeVisible();
@@ -117,7 +118,7 @@ test('a captured discard still runs while a background diff read is pending', as
       return original(command, args);
     };
   });
-  await diff.locator('button[aria-label="Reload diff"]').evaluate((button: HTMLButtonElement) => button.click());
+  await touchFileOnDisk(page);
   await expect.poll(() => page.evaluate(() => (window as Window & { __HUNK_PENDING__: { started: boolean } }).__HUNK_PENDING__.started)).toBe(true);
   await expect(diff.getByRole('status', { name: labels.diff.loading, exact: true, includeHidden: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click();

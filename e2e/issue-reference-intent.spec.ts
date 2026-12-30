@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openMessageHelp } from './helpers';
 
 test('F64 explains Refs and Closes during keyboard selection and preserves the editable trailers', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 720 });
@@ -6,7 +7,6 @@ test('F64 explains Refs and Closes during keyboard selection and preserves the e
 
   const subject = page.getByRole('textbox', { name: 'Commit message', exact: true });
   const description = page.getByRole('textbox', { name: 'Description (optional)', exact: true });
-  const help = page.getByRole('button', { name: 'Message help', exact: true });
   const trailerType = page.getByRole('button', { name: 'Commit trailer type', exact: true });
   const value = page.getByRole('textbox', { name: 'Issue reference or migration explanation', exact: true });
   const refs = page.getByRole('menuitem', { name: 'Refs', exact: true });
@@ -17,7 +17,8 @@ test('F64 explains Refs and Closes during keyboard selection and preserves the e
   await description.fill('Existing description.');
   const before = await page.evaluate(() => window.__L8GIT_TEST_CALLS__!.length);
 
-  await help.press('Enter');
+  await openMessageHelp(page);
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(trailerType).toBeFocused();
   await page.keyboard.press('Enter');
@@ -67,7 +68,8 @@ test('F64 explains Refs and Closes during keyboard selection and preserves the e
 test('F64 shows localized intent in the narrow Commit panel', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 800 });
   await page.goto('/?scene=git-workflow&lang=de');
-  await page.getByRole('button', { name: 'Nachrichtenhilfe', exact: true }).click();
+  await page.getByRole('button', { name: 'Commit-Optionen', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Nachrichtenhilfe', exact: true }).click();
   await page.getByRole('button', { name: 'Commit-Trailer-Typ', exact: true }).click();
   const refs = page.getByRole('menuitem', { name: 'Refs', exact: true });
   const closes = page.getByRole('menuitem', { name: 'Closes', exact: true });
