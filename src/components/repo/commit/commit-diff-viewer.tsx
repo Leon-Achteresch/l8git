@@ -1,14 +1,15 @@
 import { formatBackendError } from '@/lib/backend-error';
 import { SpinIcon } from "@/components/motion/kit";
-import { Toggle } from "@/components/ui/toggle";
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { loadDiffPreview, type DiffPreviewRequest, type DiffPreviewResponse } from "@/lib/diff-preview";
-import { DEFAULT_CONTEXT, isTransformed, nextContext, useDiffViewOptions } from "@/lib/workbench-ui/diff-view-options";
-import { Loader2, MoveVertical, SlidersHorizontal, UnfoldVertical, WrapText } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { DEFAULT_CONTEXT, isTransformed, useDiffViewOptions } from "@/lib/workbench-ui/diff-view-options";
+import { Loader2 } from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { DiffLayoutToggle } from "./diff-layout-toggle";
+import { DiffFileHeading, type DiffStats } from "./diff-file-heading";
+import { DiffLayoutItems, DiffOptionBar, DiffOptionItems } from "./diff-view-options";
+import { RemovableChip } from "./removable-chip";
 import { semanticKind } from "../github/semantic-kind";
 import { UnifiedDiffBody } from "./unified-diff-body";
 
@@ -18,8 +19,11 @@ const MonacoDiffViewer = lazy(() =>
 const SemanticDiffView = lazy(() =>
   import("../github/semantic-diff").then((m) => ({ default: m.SemanticDiffView })),
 );
-const IssueFromDiffButton = lazy(() =>
-  import("../github/issue-from-diff").then((m) => ({ default: m.IssueFromDiffButton })),
+const IssueFromDiffItem = lazy(() =>
+  import("../github/issue-from-diff").then((m) => ({ default: m.IssueFromDiffItem })),
+);
+const IssueFromDiffDialog = lazy(() =>
+  import("../github/issue-from-diff").then((m) => ({ default: m.IssueFromDiffDialog })),
 );
 
 export type DiffPreviewSource = {
@@ -69,100 +73,87 @@ export function useDiffPreview(source: DiffPreviewSource | undefined, revision?:
   return { opts, context, setContext, active, res: current?.res ?? null, error: current?.error ?? null, loading: active && !current };
 }
 
-/** Whitespace / moved-code / context toggles for a `useDiffPreview` state. */
-export function DiffOptionToggles({ p, compact = false }: { p: ReturnType<typeof useDiffPreview>; compact?: boolean }) {
-  const { t } = useTranslation();
-  const toggle = "h-6 gap-1 px-1.5 text-[11px]";
-  // Compact: one trigger, so dense headers (staging panel at large UI scale) never wrap.
-  if (compact) {
-    return (
-      <Popover>
-        <PopoverTrigger asChild>
-          <Toggle size="sm" className="h-6 w-6 min-w-6 px-0" pressed={p.active} aria-label={t("diffView.options")} title={t("diffView.options")}>
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </Toggle>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-auto p-1.5">
-          <DiffOptionToggles p={p} />
-        </PopoverContent>
-      </Popover>
-    );
-  }
-  return (
-    <span className="flex items-center gap-1">
-              <Toggle size="sm" className={toggle} pressed={p.opts.ignoreWhitespace} onPressedChange={(v) => p.opts.set({ ignoreWhitespace: v })} title={t("diffView.ignoreWhitespace")} aria-label={t("diffView.ignoreWhitespace")}>
-                <WrapText className="h-3 w-3" />
-              </Toggle>
-              <Toggle size="sm" className={toggle} pressed={p.opts.colorMoved} onPressedChange={(v) => p.opts.set({ colorMoved: v })} title={t("diffView.moved")} aria-label={t("diffView.moved")}>
-                <MoveVertical className="h-3 w-3" />
-              </Toggle>
-              <Toggle size="sm" className={toggle} pressed={p.context !== DEFAULT_CONTEXT} disabled={p.context >= 500}
-                onPressedChange={() => p.setContext(nextContext(p.context))}
-                title={t("diffView.moreContext", { lines: nextContext(p.context) })} aria-label={t("diffView.moreContext", { lines: nextContext(p.context) })}>
-                <UnfoldVertical className="h-3 w-3" />
-                {p.context !== DEFAULT_CONTEXT && <span>{p.context}</span>}
-              </Toggle>
-              {p.context !== DEFAULT_CONTEXT && (
-                <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => p.setContext(DEFAULT_CONTEXT)}>
-                  {t("common.reset")}
-                </button>
-              )}
-              {p.loading && <SpinIcon icon={Loader2} className="h-3 w-3 text-primary/60" />}
-                </span>
-  );
-}
+export type DiffPreviewState = ReturnType<typeof useDiffPreview>;
 
 /** Read-only diff of one file: virtualized rows inline, Monaco only side by side. */
 export function CommitDiffViewer({
   unifiedText,
   filename,
+  previousFilename,
+  stats,
   preview,
+  menu,
 }: {
   unifiedText: string;
-  filename?: string | null;
+  filename: string;
+  previousFilename?: string;
+  stats?: DiffStats;
   /** Enables whitespace / moved-code / context controls for this pinned file. */
   preview?: DiffPreviewSource;
+  menu?: ReactNode;
 }) {
   const { t } = useTranslation();
   const layoutMode = useCommitPrefs((s) => s.diffLayoutMode);
   const p = useDiffPreview(preview);
-  const semantic = preview?.revisions && filename ? semanticKind(filename) : null;
+  const semantic = preview?.revisions ? semanticKind(filename) : null;
   const [view, setView] = useState<"patch" | "semantic">("patch");
   useEffect(() => setView("patch"), [filename]);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const sha = preview?.request.head;
+  const showSemantic = view === "semantic" && !!semantic;
   const text = p.active && p.res ? p.res.patch : unifiedText;
   const moved = useMemo(() => new Set(p.active && p.res ? p.res.movedLines : []), [p.active, p.res]);
+  const status = p.error
+    ? t("diffView.previewFailed", { error: p.error })
+    : p.res?.truncated
+      ? t("diffView.truncated")
+      : p.opts.colorMoved && layoutMode === "sideBySide"
+        ? t("diffView.movedInlineOnly")
+        : null;
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-muted/15 px-4 py-2">
-        <span
-          title={filename ?? undefined}
-          className="min-w-0 truncate font-mono text-[11px] text-muted-foreground"
-        >
-          {filename}
-        </span>
-        <span className="flex shrink-0 items-center gap-1">
-          {semantic && (
-            <select value={view} onChange={(e) => setView(e.target.value as "patch" | "semantic")} aria-label={t("semantic.view")} className="h-6 rounded border border-input bg-transparent px-1 text-[11px]">
-              <option value="patch">{t("semantic.patch")}</option>
-              <option value="semantic">{t(`semantic.mode.${semantic}`)}</option>
-            </select>
-          )}
-          {preview && view === "patch" && <DiffOptionToggles p={p} />}
-          {preview?.request.head && filename && (
-            <Suspense fallback={null}>
-              <IssueFromDiffButton path={preview.path} file={filename} sha={preview.request.head} />
-            </Suspense>
-          )}
-          <DiffLayoutToggle className="shrink-0" />
-        </span>
-      </div>
-      {p.active && (p.error || p.res?.truncated || (p.opts.colorMoved && layoutMode === "sideBySide")) && (
-        <p role="status" className="shrink-0 border-b border-border bg-muted/30 px-4 py-1 text-[11px] text-muted-foreground">
-          {p.error ? t("diffView.previewFailed", { error: p.error }) : p.res?.truncated ? t("diffView.truncated") : t("diffView.movedInlineOnly")}
-        </p>
+      <DiffFileHeading
+        path={filename}
+        title={previousFilename ? `${previousFilename} → ${filename}` : filename}
+        stats={stats}
+        menu={
+          <>
+            {semantic && (
+              <>
+                <DropdownMenuRadioGroup value={view} onValueChange={(value) => setView(value as "patch" | "semantic")}>
+                  <DropdownMenuRadioItem value="patch">{t("semantic.patch")}</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="semantic">{t(`semantic.mode.${semantic}`)}</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DiffLayoutItems />
+            {preview && !showSemantic && (
+              <>
+                <DropdownMenuSeparator />
+                <DiffOptionItems preview={p} />
+              </>
+            )}
+            {(menu || sha) && <DropdownMenuSeparator />}
+            {menu}
+            {preview && sha && (
+              <Suspense fallback={null}>
+                <IssueFromDiffItem path={preview.path} sha={sha} onSelect={() => setIssueOpen(true)} />
+              </Suspense>
+            )}
+          </>
+        }
+      >
+        {showSemantic && <RemovableChip label={t(`semantic.mode.${semantic}`)} onRemove={() => setView("patch")} />}
+      </DiffFileHeading>
+      {!showSemantic && (
+        <DiffOptionBar preview={p}>
+          {p.loading && <SpinIcon icon={Loader2} className="size-3" />}
+          {status && <span role="status">{status}</span>}
+        </DiffOptionBar>
       )}
       <div className="min-h-0 flex-1">
-        {view === "semantic" && semantic && preview?.revisions && filename ? (
+        {showSemantic && preview?.revisions ? (
           <Suspense
             fallback={
               <div className="flex h-full items-center justify-center">
@@ -197,11 +188,15 @@ export function CommitDiffViewer({
             emptyHint={p.active && p.opts.ignoreWhitespace ? t("diffView.whitespaceOnly") : t("commitInspect.noTextChanges")}
             failedHint={t("diff.diffLoadFailedFallback")}
             filePath={filename}
-            lineNumbers
             movedLines={moved}
           />
         )}
       </div>
+      {issueOpen && preview && sha && (
+        <Suspense fallback={null}>
+          <IssueFromDiffDialog path={preview.path} file={filename} sha={sha} onClose={() => setIssueOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

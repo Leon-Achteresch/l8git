@@ -147,7 +147,7 @@ export function SuggestionBatchDialog({ open, onOpenChange, path, headSha, headR
                   <div className="border-b border-border/60 bg-muted/30 px-2 py-1 font-mono">{edit.file}</div>
                   <div className="h-40">
                     <UnifiedDiffBody loading={false} failed={false} isBinary={false} untrackedPlain={null} emptyHint="" failedHint=""
-                      unifiedText={diffs.get(edit.file) ?? ""} filePath={edit.file} lineNumbers />
+                      unifiedText={diffs.get(edit.file) ?? ""} filePath={edit.file} />
                   </div>
                 </div>
               ))}

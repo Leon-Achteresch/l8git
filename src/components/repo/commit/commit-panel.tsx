@@ -1072,6 +1072,7 @@ function CommitPanelContent() {
                 selectedRow={selectedRow}
                 isBinary={selectedBinary}
                 onReload={stableOnReload}
+                onBlame={stableOnBlame}
                 viewMode={diffViewMode}
                 onViewModeChange={setDiffViewMode}
                 diffPayload={diffPayload}

@@ -1,28 +1,28 @@
 import { useExplainSheet } from "@/components/ai/use-explain-sheet";
-import { Button } from "@/components/ui/button";
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { FileDiff, ListChecks, Pencil, RefreshCw, Sparkles } from "lucide-react";
 import { lazy, memo, Suspense, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CommitDiffViewMode } from "@/lib/commit-prefs";
+import { copyText } from "@/lib/copy-text";
+import { externalToolsSupported, openExternalDiff } from "@/lib/external-tools";
 import { looksLikeLfsPointerText } from "@/lib/media";
 import { useLfsPointer } from "@/lib/use-media-file";
 import type { ParsedDiff } from "@/lib/unified-diff";
 import { submodulePins } from "@/lib/submodule-pin-diff";
 
-import { previousPathForRow, type ChangeRow, type FileDiffResponse } from "./commit-panel-types";
-import { StatusIcon } from "./commit-panel-status-icon";
+import { canBlameRow, previousPathForRow, type ChangeRow, type FileDiffResponse } from "./commit-panel-types";
 import { UnifiedDiffBody } from "./unified-diff-body";
-import { DiffOptionToggles, useDiffPreview } from "./commit-diff-viewer";
+import { useDiffPreview } from "./commit-diff-viewer";
+import { DiffFileHeading } from "./diff-file-heading";
+import { DiffLayoutItems, DiffOptionBar, DiffOptionItems } from "./diff-view-options";
+import { RemovableChip } from "./removable-chip";
 
 const loadStagingDiff = () => import("./monaco-staging-diff");
 const MonacoStagingDiff = lazy(() =>
@@ -41,6 +41,7 @@ export const DiffViewer = memo(function DiffViewer({
   selectedRow,
   isBinary,
   onReload,
+  onBlame,
   viewMode,
   onViewModeChange,
   diffPayload,
@@ -59,6 +60,7 @@ export const DiffViewer = memo(function DiffViewer({
   selectedRow: ChangeRow | null;
   isBinary: boolean;
   onReload: () => void;
+  onBlame: (path: string) => void;
   viewMode: CommitDiffViewMode;
   onViewModeChange: (mode: CommitDiffViewMode) => void;
   diffPayload: FileDiffResponse | null;
@@ -76,8 +78,9 @@ export const DiffViewer = memo(function DiffViewer({
   const { t } = useTranslation();
   const explain = useExplainSheet();
   // Display-only options for tracked text diffs; staging always uses the original patch.
+  const untracked = selectedRow?.sector === "unstaged" && !!selectedRow.entry.untracked;
   const preview = useDiffPreview(
-    selectedRow && !diffPayload?.is_binary && !isBinary && selectedRow.sector !== "conflict" && !(selectedRow.sector === "unstaged" && selectedRow.entry.untracked) && viewMode === "stage"
+    selectedRow && !diffPayload?.is_binary && !isBinary && selectedRow.sector !== "conflict" && !untracked && viewMode === "stage"
       ? { path: repoPath, request: {
         kind: selectedRow.sector === "staged" ? "staged" : "unstaged",
         file: selectedRow.path,
@@ -134,125 +137,93 @@ export const DiffViewer = memo(function DiffViewer({
   const isLfs = pointerFromDiff || !!workingTreePointer.pointer?.isPointer;
   const showMedia = isBinary || !!diffPayload?.is_binary || isLfs;
 
-  if (!selectedRow) {
-    return (
-      <Empty className="h-full border-0 bg-transparent" data-testid="diff-empty">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <FileDiff className="size-5" aria-hidden />
-          </EmptyMedia>
-          <EmptyTitle>{t("commitPanel.noFileSelectedTitle", { defaultValue: "Select a file to preview" })}</EmptyTitle>
-          <EmptyDescription>
-            {t("commitPanel.noFileSelectedBody", { defaultValue: "Choose a changed file on the left to see its diff here." })}
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    );
-  }
+  if (!selectedRow) return <div data-testid="diff-empty" className="h-full" />;
 
-  const sector = selectedRow.sector === "staged" ? "staged" : "unstaged";
+  const { path, entry } = selectedRow;
+  const staged = selectedRow.sector === "staged";
+  const sector = staged ? "staged" : "unstaged";
+  const previousPath = previousPathForRow(selectedRow);
   const transformed = preview.active;
   const explainableDiff = showMedia ? null : unifiedText?.trim() || null;
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border/60 px-4 py-2.5">
-        <div className="flex min-w-0 flex-1 basis-40 items-center gap-2.5">
-          <StatusIcon entry={selectedRow.entry} sector={selectedRow.sector} />
-          <span className="truncate text-sm font-medium" title={selectedRow.path}>
-            {selectedRow.path}
-          </span>
-          <span className="shrink-0 rounded-sm border border-border/80 bg-muted/40 px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-            {selectedRow.sector === "staged" ? t("commitPanel.sectorStaged") : t("commitPanel.sectorUnstaged")}
-          </span>
-        </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {pins && (
-            <Suspense fallback={null}>
-              <SubmodulePinDiffDialog
-                key={JSON.stringify([repoPath, selectedRow.id, pins.before, pins.after])}
-                path={repoPath}
-                submodulePath={selectedRow.path}
-                pins={pins}
-              />
-            </Suspense>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 text-primary hover:bg-primary/10 hover:text-primary"
-            disabled={!explainableDiff}
-            title={t("commitPanel.explainDiff")}
-            onClick={() => {
-              if (!explainableDiff) return;
-              explain.open({
-                kind: "diff",
-                repoPath,
-                file: selectedRow.path,
-                diff: explainableDiff,
-              });
-            }}
-          >
-            <Sparkles className="h-4 w-4" />
-            {t("commitPanel.explainDiff")}
-          </Button>
-          <ToggleGroup
-            type="single"
-            value={viewMode}
-            onValueChange={(value) =>
-              value && onViewModeChange(value as CommitDiffViewMode)
-            }
-            variant="outline"
-            size="sm"
-          >
-            <ToggleGroupItem
-              value="stage"
-              aria-label={t("commitPanel.viewModeStage")}
-              title={t("commitPanel.viewModeStageTitle")}
+      <DiffFileHeading
+        path={path}
+        title={previousPath ? `${previousPath} → ${path}` : path}
+        stats={entry.binary ? undefined : {
+          additions: staged ? entry.additions_staged : entry.additions_unstaged,
+          deletions: staged ? entry.deletions_staged : entry.deletions_unstaged,
+        }}
+        menu={
+          <>
+            <DropdownMenuRadioGroup value={viewMode} onValueChange={(value) => onViewModeChange(value as CommitDiffViewMode)}>
+              <DropdownMenuRadioItem value="stage" title={t("commitPanel.viewModeStageTitle")}>
+                {t("commitPanel.viewModeStage")}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="edit" title={t("commitPanel.viewModeEditTitle")}>
+                {t("commitPanel.viewModeEdit")}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            {(viewMode === "edit" || (!untracked && !showMedia)) && (
+              <>
+                {viewMode === "edit" ? <DiffLayoutItems /> : <DiffOptionItems preview={preview} />}
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuItem
+              inset
+              disabled={!explainableDiff}
+              onSelect={() => {
+                if (explainableDiff) explain.open({ kind: "diff", repoPath, file: path, diff: explainableDiff });
+              }}
             >
-              <ListChecks />
-              {t("commitPanel.viewModeStage")}
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="edit"
-              aria-label={t("commitPanel.viewModeEdit")}
-              title={t("commitPanel.viewModeEditTitle")}
-            >
-              <Pencil />
-              {t("commitPanel.viewModeEdit")}
-            </ToggleGroupItem>
-          </ToggleGroup>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-md"
-            onClick={onReload}
-            aria-label={t("commitPanel.reloadDiff", { defaultValue: "Reload diff" })}
-            title={t("commitPanel.reloadDiff", { defaultValue: "Reload diff" })}
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden />
-          </Button>
-        </div>
-      </div>
+              {t("commitPanel.explainDiff")}
+            </DropdownMenuItem>
+            {canBlameRow(selectedRow) && (
+              <DropdownMenuItem inset onSelect={() => onBlame(path)}>{t("commitPanel.fileRowBlame")}</DropdownMenuItem>
+            )}
+            {externalToolsSupported() && !untracked && (
+              <DropdownMenuItem inset onSelect={() => void openExternalDiff(repoPath, path, { mode: sector })}>
+                {t("externalTools.openDiff")}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem inset onSelect={() => void copyText(path, t("worktree.cardPathCopied"), t("crash.copyFailed"))}>
+              {t("worktree.cardCopyPath")}
+            </DropdownMenuItem>
+            <DropdownMenuItem inset onSelect={onReload}>{t("commitPanel.reloadDiff")}</DropdownMenuItem>
+          </>
+        }
+      >
+        {pins && (
+          <Suspense fallback={null}>
+            <SubmodulePinDiffDialog
+              key={JSON.stringify([repoPath, selectedRow.id, pins.before, pins.after])}
+              path={repoPath}
+              submodulePath={path}
+              pins={pins}
+            />
+          </Suspense>
+        )}
+        {staged && <span className="shrink-0 text-xs text-muted-foreground">{t("commitPanel.sectorStaged")}</span>}
+        {viewMode === "edit" && (
+          <RemovableChip label={t("commitPanel.viewModeEdit")} onRemove={() => onViewModeChange("stage")} />
+        )}
+      </DiffFileHeading>
 
       {viewMode === "stage" && diffPayload?.preview_truncated && (
-        <p role="status" className="shrink-0 border-b border-border bg-muted/30 px-4 py-1 text-xs text-muted-foreground">
+        <p role="status" className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground">
           {t("commitPanel.untrackedPreviewLimit")}
         </p>
       )}
       <div className="relative flex-1 overflow-hidden">
-        {/* Overlay, not in the header: an extra header control wraps it at large UI scales. */}
-        {viewMode === "stage" && selectedRow.sector !== "conflict" && !(selectedRow.sector === "unstaged" && selectedRow.entry.untracked) && !showMedia && (
-          <div className="absolute right-3 top-1.5 z-10 rounded-md bg-background/90 shadow-xs backdrop-blur-xs">
-            <DiffOptionToggles p={preview} compact />
-          </div>
-        )}
         {showMedia ? (
           <Suspense fallback={<Skeleton className="h-full w-full" />}>
             <MediaDiffPanel
               key={selectedRow.id}
               repoPath={repoPath}
-              filePath={selectedRow.path}
+              filePath={path}
               beforeTreeish="HEAD"
               afterTreeish={null}
               beforeLabel={t("media.sideHead")}
@@ -262,10 +233,12 @@ export const DiffViewer = memo(function DiffViewer({
           </Suspense>
         ) : viewMode === "stage" && transformed ? (
           <div className="flex h-full flex-col">
-            <p role="status" className="shrink-0 border-b border-border bg-muted/30 px-4 py-1 text-[11px] text-muted-foreground">
-              {preview.error ? t("diffView.previewFailed", { error: preview.error }) : t("diffView.stagingDisabled")}
-              {preview.res?.truncated && <> · {t("diffView.truncated")}</>}
-            </p>
+            <DiffOptionBar preview={preview}>
+              <span role="status">
+                {preview.error ? t("diffView.previewFailed", { error: preview.error }) : t("diffView.stagingDisabled")}
+                {preview.res?.truncated && <> · {t("diffView.truncated")}</>}
+              </span>
+            </DiffOptionBar>
             <div className="min-h-0 flex-1">
               <UnifiedDiffBody
                 loading={preview.loading && !preview.res}
@@ -275,8 +248,7 @@ export const DiffViewer = memo(function DiffViewer({
                 untrackedPlain={null}
                 emptyHint={preview.opts.ignoreWhitespace ? t("diffView.whitespaceOnly") : t("commitInspect.noTextChanges")}
                 failedHint={t("commitPanel.diffLoadFailed")}
-                filePath={selectedRow.path}
-                lineNumbers
+                filePath={path}
                 movedLines={movedLines}
               />
             </div>
@@ -290,7 +262,7 @@ export const DiffViewer = memo(function DiffViewer({
             untrackedPlain={untrackedPlain}
             emptyHint={t("commitInspect.noTextChanges")}
             failedHint={t("commitPanel.diffLoadFailed")}
-            filePath={selectedRow?.path}
+            filePath={path}
             sector={sector}
             onStageHunk={onStageHunk}
             onUnstageHunk={onUnstageHunk}
@@ -317,10 +289,10 @@ export const DiffViewer = memo(function DiffViewer({
             }
           >
             <MonacoStagingDiff
-              key={JSON.stringify([repoPath, selectedRow.path, selectedRow.entry.previous_path])}
+              key={JSON.stringify([repoPath, path, entry.previous_path])}
               repoPath={repoPath}
-              filePath={selectedRow.path}
-              originalFilePath={selectedRow.entry.previous_path ?? selectedRow.path}
+              filePath={path}
+              originalFilePath={entry.previous_path ?? path}
               onSaved={onReload}
             />
           </Suspense>
