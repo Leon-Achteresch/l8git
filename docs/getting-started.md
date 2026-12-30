@@ -18,19 +18,22 @@ The app checks for updates on its own — you can trigger a check manually under
 
 ## First launch
 
-The welcome screen starts with opening a repository. The graph and commit panel work immediately. For AI commit messages, configure a provider and model under **Settings → AI**; a hosted provider may also need an API key.
+The start screen has one main button: **Open repository**. The graph and commit panel work immediately. For AI commit messages, configure a provider and model under **Settings → AI**; a hosted provider may also need an API key.
 
-Three ways to add a repository:
+Four ways to add a repository:
 
 - **Open local repository** — pick a folder that already contains a Git repository.
-- **Drop a folder** anywhere in the window.
+- **Drop a folder** anywhere in the window, or on the Dock icon on macOS.
+- **From the terminal or Finder** on macOS: `open -a l8git .`, or **Open With → l8git** on a folder. On Windows and Linux, pass the folder as an argument when you start l8git.
 - **Clone repository** — either paste any Git remote URL, or, if you are signed in to a Git host under **Settings → Accounts**, pick a repository from the list. Choose a destination folder and a folder name, then clone.
 
 There is also **Create empty repository** if you want to start from scratch.
 
 ## The workspace
 
-l8git keeps every repository you added open at the same time and restores the exact layout on the next launch.
+l8git keeps every repository you added open at the same time and restores the exact layout on the next launch. The window opens with the last view right away; fresh data follows in the background.
+
+On macOS, closing the window keeps l8git running, so the next click on the Dock icon brings it back at once. `Cmd+Q` quits the app.
 
 ### Repository tabs and groups
 
