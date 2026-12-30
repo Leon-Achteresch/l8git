@@ -1,6 +1,7 @@
 export type Theme = "light" | "dark" | "system";
 
 const STORAGE_KEY = "l8git.theme";
+export const THEME_EVENT = "l8git:theme";
 
 export function getStoredTheme(): Theme {
   const raw = localStorage.getItem(STORAGE_KEY);
@@ -9,6 +10,7 @@ export function getStoredTheme(): Theme {
 
 export function setStoredTheme(theme: Theme) {
   localStorage.setItem(STORAGE_KEY, theme);
+  window.dispatchEvent(new Event(THEME_EVENT));
 }
 
 export function resolveTheme(theme: Theme): "light" | "dark" {

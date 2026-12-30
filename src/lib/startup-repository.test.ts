@@ -114,3 +114,28 @@ it("reads from disk again when the page was reloaded", async () => {
   expect(useRepoStore.getState().repos["/r"].branch).toBe("from-disk");
   vi.restoreAllMocks();
 });
+
+it("ignores a late reply when another repository was opened meanwhile", async () => {
+  let finish!: (repo: StartupRepo) => void;
+  invoke.mockImplementation(async (command: string) =>
+    command === "startup_repository" ? new Promise<StartupRepo>((resolve) => { finish = resolve; }) : [],
+  );
+  await prepare({ repo: null, pending: true });
+  useRepoStore.setState({ activePath: "/other" });
+  finish(REPO);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(useRepoStore.getState().repos).toEqual({});
+  expect(commands()).not.toContain("open_repo");
+});
+
+it("starts the background work even when the repository cannot be opened", async () => {
+  const scheduleStartupServices = vi.fn();
+  vi.doMock("@/lib/startup-services", () => ({ scheduleStartupServices }));
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "open_repo") throw new Error("gone");
+    return command === "read_repo_favicon" ? null : [];
+  });
+  await prepare({ repo: null, pending: false });
+  expect(scheduleStartupServices).toHaveBeenCalledOnce();
+  vi.doUnmock("@/lib/startup-services");
+});

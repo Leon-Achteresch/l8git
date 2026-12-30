@@ -19,18 +19,23 @@ mod picture;
 const MAX_INLINE_REPO: usize = 2 * 1024 * 1024;
 #[cfg(not(target_os = "macos"))]
 const MAX_VIEW: usize = 3 * 1024 * 1024;
+const STATUS_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
 const LIGHT: tauri::webview::Color = tauri::webview::Color(245, 243, 238, 255);
 const DARK: tauri::webview::Color = tauri::webview::Color(14, 14, 18, 255);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-struct Geometry {
+struct Place {
     x: f64,
     y: f64,
     width: f64,
     height: f64,
-    #[serde(default)]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Geometry {
+    place: Option<Place>,
     maximized: bool,
-    #[serde(default)]
     fullscreen: bool,
 }
 
@@ -41,7 +46,7 @@ pub struct Remembered {
     hide_t3_checkpoints: bool,
     theme: Option<Theme>,
     view: String,
-    window: Option<Geometry>,
+    window: Geometry,
 }
 
 type RepoReply = Option<String>;
@@ -136,16 +141,15 @@ struct RepoSnapshot<'a> {
 fn read_repo(path: String, hide_t3_checkpoints: bool) -> oneshot::Receiver<RepoReply> {
     let (reply, receiver) = oneshot::channel();
     tauri::async_runtime::spawn(async move {
-        let (info, status) = tokio::join!(
-            git::open_repo(path.clone(), Some(hide_t3_checkpoints)),
-            git::repo_full_status(path.clone()),
-        );
+        let status = tauri::async_runtime::spawn(git::repo_full_status(path.clone()));
+        let info = git::open_repo(path.clone(), Some(hide_t3_checkpoints)).await;
+        let status = tokio::time::timeout(STATUS_GRACE, status).await;
         let snapshot = info.ok().and_then(|info| {
             serde_json::to_string(&RepoSnapshot {
                 path: &path,
                 hide_t3_checkpoints,
                 info,
-                status: status.ok(),
+                status: status.ok().and_then(|done| done.ok()?.ok()),
             })
             .ok()
         });
@@ -178,18 +182,16 @@ pub fn begin(config: &tauri::Config) -> Boot {
     }
 }
 
-fn visible_on(geometry: &Geometry, monitors: &[(f64, f64, f64, f64)]) -> bool {
+fn visible_on(place: &Place, monitors: &[(f64, f64, f64, f64)]) -> bool {
     const GRIP: f64 = 80.0;
-    let values = [geometry.x, geometry.y, geometry.width, geometry.height];
-    if values.iter().any(|value| !value.is_finite())
-        || geometry.width < 400.0
-        || geometry.height < 300.0
+    let values = [place.x, place.y, place.width, place.height];
+    if values.iter().any(|value| !value.is_finite()) || place.width < 400.0 || place.height < 300.0
     {
         return false;
     }
     monitors.iter().any(|&(x, y, width, height)| {
-        let across = (geometry.x + geometry.width).min(x + width) - geometry.x.max(x);
-        across >= GRIP && geometry.y >= y - 1.0 && geometry.y <= y + height - GRIP
+        let across = (place.x + place.width).min(x + width) - place.x.max(x);
+        across >= GRIP && place.y >= y - 1.0 && place.y <= y + height - GRIP
     })
 }
 
@@ -228,18 +230,18 @@ pub fn open_window(app: &tauri::App, boot: Boot) -> tauri::Result<()> {
             (position.x, position.y, size.width, size.height)
         })
         .collect();
-    let geometry = boot
-        .remembered
-        .window
-        .filter(|geometry| visible_on(geometry, &monitors));
-    if let Some(geometry) = geometry {
+    let geometry = boot.remembered.window;
+    config.maximized = geometry.maximized;
+    config.fullscreen = geometry.fullscreen;
+    if let Some(place) = geometry
+        .place
+        .filter(|place| visible_on(place, &monitors))
+    {
         config.center = false;
-        config.x = Some(geometry.x);
-        config.y = Some(geometry.y);
-        config.width = geometry.width;
-        config.height = geometry.height;
-        config.maximized = geometry.maximized;
-        config.fullscreen = geometry.fullscreen;
+        config.x = Some(place.x);
+        config.y = Some(place.y);
+        config.width = place.width;
+        config.height = place.height;
     }
 
     config.theme = boot.remembered.theme;
@@ -302,34 +304,34 @@ pub fn open_window(app: &tauri::App, boot: Boot) -> tauri::Result<()> {
     Ok(())
 }
 
-fn current_geometry(window: &WebviewWindow, previous: Option<Geometry>) -> Option<Geometry> {
+fn current_place(window: &WebviewWindow) -> Option<Place> {
+    let scale = window.scale_factor().ok()?;
+    let position: LogicalPosition<f64> = window.outer_position().ok()?.to_logical(scale);
+    let size: LogicalSize<f64> = window.inner_size().ok()?.to_logical(scale);
+    Some(Place {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+fn current_geometry(window: &WebviewWindow, previous: Geometry) -> Geometry {
     if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
         return previous;
     }
     let maximized = window.is_maximized().unwrap_or(false);
     let fullscreen = window.is_fullscreen().unwrap_or(false);
-    let flagged = |geometry: Geometry| Geometry {
+    let covers = fullscreen || (maximized && cfg!(not(target_os = "macos")));
+    Geometry {
+        place: if covers {
+            previous.place
+        } else {
+            current_place(window)
+        },
         maximized,
         fullscreen,
-        ..geometry
-    };
-    if let (Some(previous), true) = (
-        previous,
-        fullscreen || (maximized && cfg!(not(target_os = "macos"))),
-    ) {
-        return Some(flagged(previous));
     }
-    let scale = window.scale_factor().ok()?;
-    let position: LogicalPosition<f64> = window.outer_position().ok()?.to_logical(scale);
-    let size: LogicalSize<f64> = window.inner_size().ok()?.to_logical(scale);
-    Some(flagged(Geometry {
-        x: position.x,
-        y: position.y,
-        width: size.width,
-        height: size.height,
-        maximized,
-        fullscreen,
-    }))
 }
 
 impl Startup {
@@ -546,14 +548,12 @@ mod tests {
 
     const SCREEN: (f64, f64, f64, f64) = (0.0, 0.0, 1512.0, 982.0);
 
-    fn at(x: f64, y: f64) -> Geometry {
-        Geometry {
+    fn at(x: f64, y: f64) -> Place {
+        Place {
             x,
             y,
             width: 1200.0,
             height: 800.0,
-            maximized: false,
-            fullscreen: false,
         }
     }
 
@@ -570,7 +570,7 @@ mod tests {
         assert!(!visible_on(&at(100.0, -400.0), &[SCREEN]));
         assert!(!visible_on(&at(f64::NAN, 0.0), &[SCREEN]));
         assert!(!visible_on(
-            &Geometry {
+            &Place {
                 width: 10.0,
                 ..at(0.0, 0.0)
             },
@@ -588,7 +588,11 @@ mod tests {
             hide_t3_checkpoints: true,
             theme: Some(Theme::Dark),
             view: "key".into(),
-            window: Some(at(5.0, 6.0)),
+            window: Geometry {
+                place: Some(at(5.0, 6.0)),
+                maximized: true,
+                fullscreen: false,
+            },
         };
         write_private(
             &dir,

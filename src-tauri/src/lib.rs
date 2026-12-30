@@ -155,7 +155,12 @@ pub fn run() {
     let builder = builder.manage(git::DesktopWorkspaceFetch::default())
         .on_window_event(|window, event| {
             use tauri::Manager;
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+            let closes = match event {
+                tauri::WindowEvent::CloseRequested { .. } => cfg!(target_os = "linux"),
+                tauri::WindowEvent::Destroyed => true,
+                _ => false,
+            };
+            if closes {
                 window.state::<git::DesktopWorkspaceFetch>().close(window.label());
             }
         });

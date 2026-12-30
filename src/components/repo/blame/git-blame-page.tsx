@@ -177,7 +177,7 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
   const fileDir = displayedFile ? displayedFile.split("/").slice(0, -1).join("/") : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+    <div data-transient className="fixed inset-0 z-50 flex flex-col bg-background">
       <PageHeader
         title={t("blamePage.title")}
         detail={

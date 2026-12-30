@@ -144,7 +144,7 @@ export function ReflogPage({
   const hard = visiblePending?.mode === 'hard';
 
   return (
-    <div className='fixed inset-0 z-50 flex flex-col bg-background'>
+    <div data-transient className='fixed inset-0 z-50 flex flex-col bg-background'>
       <PageHeader
         title={t('reflog.title')}
         detail={t('reflog.subtitle', { repo: repoLabel(path), count: entries.length })}

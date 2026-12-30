@@ -770,7 +770,7 @@ html[data-animations="off"] *::after {
 :root[data-density="compact"] { --row-density: .8; }
 [data-density="compact"] [data-agent-overview-row] { padding-block: .625rem; }
 [hidden] { display: none !important; }
-html[data-picture] :is([data-sonner-toaster], [data-transient]) { display: none !important; }
+html[data-picture] :is([data-sonner-toaster], [data-transient], [data-slot$="-overlay"], [data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"]) { display: none !important; }
 
 @keyframes l8-commit-pulse {
   0%, 100% {

@@ -120,7 +120,7 @@ export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
   const visible = useMemo(() => filterCommandLog(entries, filter), [entries, filter]);
 
   return (
-    <div className='fixed inset-0 z-50 flex flex-col bg-background'>
+    <div data-transient className='fixed inset-0 z-50 flex flex-col bg-background'>
       <PageHeader
         title={t('cmdLog.title')}
         detail={t('cmdLog.subtitle', { count: visible.length })}

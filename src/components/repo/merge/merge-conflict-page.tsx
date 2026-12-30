@@ -217,7 +217,7 @@ export function MergeConflictPage({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+    <div data-transient className="fixed inset-0 z-50 flex flex-col bg-background">
       <PageHeader
         title={t(rebaseActive ? "mergeConflictPage.headerTitleRebase" : "mergeConflictPage.headerTitle")}
         detail={

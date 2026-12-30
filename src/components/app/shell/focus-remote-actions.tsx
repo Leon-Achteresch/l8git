@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronDown, CloudDownload, Loader2, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SpinIcon } from "@/components/motion/kit";
@@ -111,6 +111,12 @@ export function FocusRemoteActions({ path }: { path: string }) {
   const { remotes, remote } = usePushRemotes(path, armed);
   const pushTitle = usePushTitle(ahead, remotes.length > 1 ? remote : null);
   const pushWarning = usePushWarning();
+  const readAtStart = useRef(useRepoStore.getState().upstreamSync[path] ? path : null);
+
+  useEffect(() => {
+    if (readAtStart.current !== path) void useRepoStore.getState().reloadStatus(path);
+    readAtStart.current = null;
+  }, [path]);
 
   return (
     <div className="flex shrink-0 items-center gap-0.5">

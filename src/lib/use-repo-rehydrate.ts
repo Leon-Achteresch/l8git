@@ -3,6 +3,7 @@ import { useRepoStore } from "@/lib/repo-store";
 import { isPreviewRepo } from "@/lib/preview-repo";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { unpackRepoViewState } from "@/lib/repo-view-state";
+import { scheduleStartupServices } from "@/lib/startup-services";
 import { matchesStartupRepo, takeStartupData, type StartupRepo } from "@/lib/startup-data";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
@@ -11,18 +12,22 @@ let pollPreparedPath: string | null = null;
 
 /** Start native reads alongside the first React render, not in its passive effects. */
 export function prepareStartupRepository() {
-  const { activePath, setActive, reloadLocalStatus } = useRepoStore.getState();
+  const { activePath, setActive, reload, reloadLocalStatus } = useRepoStore.getState();
   if (!activePath || preparedPath === activePath) return;
   preparedPath = activePath;
   pollPreparedPath = activePath;
   const read = () => {
     setActive(activePath);
     void reloadLocalStatus(activePath);
+    void reload(activePath).then(() => {
+      if (!useRepoStore.getState().repos[activePath]) scheduleStartupServices();
+    });
   };
   const startup = takeStartupData();
   if (startup?.resume) unpackRepoViewState(startup.resume);
   if (startup?.pending) {
     void invoke<StartupRepo | null>("startup_repository").catch(() => null).then(repo => {
+      if (useRepoStore.getState().activePath !== activePath) return;
       if (!adoptStartupRepo(repo, activePath)) read();
     });
   } else if (!adoptStartupRepo(startup?.repo ?? null, activePath)) {
