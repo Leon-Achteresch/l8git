@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { toastError } from "@/lib/error-toast";
+import { onPress } from "@/lib/press";
 import { repoAvatarHue, repoInitialChar } from "@/lib/repo-avatar";
 import { useRepoGroupsStore } from "@/lib/repo-groups-store";
 import { useRepoStore } from "@/lib/repo-store";
@@ -275,10 +276,10 @@ export const RepoTab = memo(function RepoTab({
             ref={setNodeRef}
             style={style}
             type="button"
-            onClick={() => {
+            {...onPress(() => {
               useRepoStore.getState().setActive(path);
               void router.navigate({ to: "/" });
-            }}
+            })}
             onAuxClick={(e) => {
               if (e.button === 1) useRepoStore.getState().removeRepo(path);
             }}

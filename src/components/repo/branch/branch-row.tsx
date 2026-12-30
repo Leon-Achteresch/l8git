@@ -5,6 +5,7 @@ import {
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { toastError } from "@/lib/error-toast";
+import { onPress } from "@/lib/press";
 import type { Branch } from "@/lib/repo-store";
 import { useRepoStore } from "@/lib/repo-store";
 import { useBranchFocusStore } from "@/lib/use-branch-hotkeys";
@@ -105,11 +106,10 @@ function BranchRowInner({
       data-branch-name={branch.name}
       onFocus={() => useBranchFocusStore.getState().focusBranch(path, branch.name)}
       onBlur={() => useBranchFocusStore.getState().blurBranch(path, branch.name)}
-      onClick={(e) => {
-        if (e.button !== 0) return;
+      {...onPress(() => {
         useBranchFocusStore.getState().focusBranch(path, branch.name);
         useUiStore.getState().focusCommitFromBranchTip(path, branch.tip);
-      }}
+      })}
       onDoubleClick={(e) => {
         e.preventDefault();
         performCheckout();

@@ -95,6 +95,46 @@ test('keeps the commit selected on a second click and offers no close button', a
   await expectSelected(page, 3);
 });
 
+test('rows and tabs react to the press, buttons inside them only to the click', async ({ page }) => {
+  await open(page, 'focus-tabs');
+  const tabs = header(page).locator('[data-repo-path]');
+  await commit(page, 2).hover();
+  await page.mouse.down();
+  await expectSelected(page, 2);
+  const file = details(page).locator('[data-file-path]').nth(1);
+  await commit(page, 4).hover();
+  await page.mouse.up();
+  await expectSelected(page, 2);
+  await expect(list(page)).toBeFocused();
+
+  await commit(page, 5).hover();
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.press('Escape');
+  await expectSelected(page, 2);
+
+  await file.hover();
+  await page.mouse.down();
+  await expect(file).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.up();
+  const first = details(page).locator('[data-file-path]').first();
+  await first.focus();
+  await page.keyboard.press('Enter');
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+
+  const api = tabs.filter({ hasText: 'atlas-api' });
+  await api.hover();
+  await api.getByRole('button', { name: /^Close/ }).hover();
+  await page.mouse.down();
+  await expect(tabs.filter({ hasText: 'atlas-web' })).toHaveAttribute('aria-current', 'true');
+  await api.hover({ position: { x: 20, y: 12 } });
+  await page.mouse.up();
+  await expect(tabs).toHaveCount(3);
+  await page.mouse.down();
+  await expect(api).toHaveAttribute('aria-current', 'true');
+  await page.mouse.up();
+});
+
 test('uses one workspace for changes and commits and keeps the scroll position', async ({ page }) => {
   await open(page);
   const scroller = list(page).locator('ul').locator('..');

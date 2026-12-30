@@ -17,6 +17,7 @@ import { normalizeGitOid } from "@/lib/graph";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { onIdle } from "@/lib/idle";
 import { behindLayer } from "@/lib/open-layers";
+import { onPress } from "@/lib/press";
 import { useRepoStore, type Branch, type Commit } from "@/lib/repo-store";
 import { readRepoViewState } from "@/lib/repo-view-state";
 import { COMMITS_COLUMN_MAX_WIDTH, COMMITS_COLUMN_MIN_WIDTH, pageOpen, useUiStore } from "@/lib/ui-store";
@@ -46,7 +47,7 @@ const ChangesRow = memo(function ChangesRow({ path, active, total, onSelect }: {
       aria-selected={active}
       aria-posinset={1}
       aria-setsize={total}
-      onClick={onSelect}
+      {...onPress(onSelect)}
       className={cn("mx-1.5 my-1 flex h-8 select-none items-center gap-2 rounded-md pl-2.5 pr-10 text-[0.8125rem] tabular-nums", listRowTone(active))}
     >
       <span className={cn("truncate", count > 0 ? "font-medium" : "text-muted-foreground")}>

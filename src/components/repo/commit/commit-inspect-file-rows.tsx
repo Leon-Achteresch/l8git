@@ -6,6 +6,7 @@ import {
 } from "@/components/ui/context-menu";
 import { useRowT } from "@/lib/i18n";
 import { listNavigationIndex } from "@/lib/list-navigation";
+import { onPress } from "@/lib/press";
 import { useRecycledRows } from "@/lib/recycled-rows";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { cn } from "@/lib/utils";
@@ -226,7 +227,7 @@ const InspectFileRow = memo(function InspectFileRow({
     <button
       ref={rowRef}
       type="button"
-      onClick={() => onSelectFile(file.path)}
+      {...onPress(() => onSelectFile(file.path))}
       data-index={index}
       data-file-path={file.path}
       style={{ height, transform: `translateY(${start}px)` }}

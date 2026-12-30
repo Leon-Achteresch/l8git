@@ -21,6 +21,7 @@ import {
   laneColor,
   type GraphRow,
 } from "@/lib/graph";
+import { onPress } from "@/lib/press";
 import { useRepoStore, type Branch } from "@/lib/repo-store";
 import type { StackLabel } from "@/lib/stack";
 import { useUiStore } from "@/lib/ui-store";
@@ -157,7 +158,7 @@ function CommitRowInner({
     <div
       key={focusPulseToken != null ? `pulse-${focusPulseToken}` : "row"}
       ref={rowRef}
-      onClick={(e) => onSelectHash(commit.hash, selectMode(e))}
+      {...onPress((e) => onSelectHash(commit.hash, selectMode(e)))}
       className={commitRowClassName(
         selected,
         multiSelected,
@@ -355,7 +356,7 @@ function CompactCommitRowInner({
   const active = selected || multiSelected;
   return (
     <div
-      onClick={(e) => onSelectHash(commit.hash, selectMode(e))}
+      {...onPress((e) => onSelectHash(commit.hash, selectMode(e)))}
       className={`${COMPACT_ROW_CLASS} ${active ? "" : bisectRole ? BISECT_CLASSES[bisectRole] : searchHit ? "bg-git-branch/10" : ""} ${listRowTone(selected, multiSelected)}`}
     >
       <div className="shrink-0" style={{ width: colW }} />

@@ -9,6 +9,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { toastError } from "@/lib/error-toast";
 import { formatDate } from "@/lib/format";
+import { onPress } from "@/lib/press";
 import type { StashEntry } from "@/lib/repo-store";
 import { useRepoStore } from "@/lib/repo-store";
 import { Archive, GitBranch, Inbox, Layers, Trash2 } from "lucide-react";
@@ -37,7 +38,7 @@ export function StashRow({
       variant="accent"
       active={selected}
       aria-pressed={selected}
-      onClick={onSelect}
+      {...onPress(onSelect)}
       className="items-start rounded-lg"
     >
       <Archive className="mt-0.5 opacity-70" />

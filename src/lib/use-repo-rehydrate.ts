@@ -4,14 +4,12 @@ import { isPreviewRepo } from "@/lib/preview-repo";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { tokenizeAgentCode } from "@/lib/agents/agent-code-highlighter";
 import { languageFromPath } from "@/lib/agents/agent-code-types";
-import { prepareCommitDetails } from "@/lib/commit-details";
+import { prepareCommitDetails, readCommitFileDiff } from "@/lib/commit-details";
 import { readRepoViewState, rememberedCommitFile, unpackRepoViewState } from "@/lib/repo-view-state";
 import { restoreBeforeReveal, scheduleStartupServices } from "@/lib/startup-services";
 import { matchesStartupRepo, takeStartupData, type StartupRepo } from "@/lib/startup-data";
 import { applyScroll } from "@/lib/startup-view";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
-
-const WARM_CHARS = 3000;
 
 let preparedPath: string | null = null;
 let pollPreparedPath: string | null = null;
@@ -22,11 +20,13 @@ async function resumeView(path: string, packed: string) {
   const root = document.getElementById("root");
   if (root && startScroll) restoreBeforeReveal(() => applyScroll(root, startScroll));
   const commit = historySelection?.selectedHash;
-  if (workspaceTab !== "history" || !commit) return;
-  const file = rememberedCommitFile(path, commit);
-  if (file) void tokenizeAgentCode("", languageFromPath(file)).catch(() => {});
-  const shown = await prepareCommitDetails(path, commit, file);
-  if (shown?.diff) await tokenizeAgentCode(shown.diff.slice(0, WARM_CHARS), languageFromPath(shown.file));
+  const file = commit && rememberedCommitFile(path, commit);
+  if (workspaceTab !== "history" || !commit || !file) return;
+  await Promise.all([
+    prepareCommitDetails(path, commit, file),
+    readCommitFileDiff(path, commit, file),
+    tokenizeAgentCode("", languageFromPath(file)),
+  ]);
 }
 
 /** Start native reads alongside the first React render, not in its passive effects. */

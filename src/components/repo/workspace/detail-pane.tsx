@@ -21,7 +21,7 @@ function useShown(value: string | null, prepare: (value: string) => Promise<unkn
   useEffect(() => {
     const now = performance.now();
     const quick = now - changedAt.current < SETTLE_MS;
-    changedAt.current = now;
+    changedAt.current = filled.current ? now : 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     const show = () => {

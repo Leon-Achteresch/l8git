@@ -17,6 +17,7 @@ import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { outsideOverlay } from "@/lib/focus-actions";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { onIdle } from "@/lib/idle";
+import { onPress } from "@/lib/press";
 import { usePrCapabilities, usePrProviderStore } from "@/lib/pr-provider-store";
 import { useRepoStore, type Branch } from "@/lib/repo-store";
 import { useSidebarPrefs } from "@/lib/sidebar-prefs";
@@ -60,7 +61,7 @@ function LocationRow({
       type="button"
       data-location-row={tab}
       aria-current={active ? "page" : undefined}
-      onClick={onSelect ?? (() => useUiStore.getState().setSidebarTab(tab))}
+      {...onPress(onSelect ?? (() => useUiStore.getState().setSidebarTab(tab)))}
       className={cn(
         "flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[0.8125rem] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring",
         active ? "bg-foreground/[0.08] font-medium" : "hover:bg-foreground/[0.04]",

@@ -2,6 +2,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
 } from "@/components/ui/context-menu";
+import { onPress } from "@/lib/press";
 import type { StatusEntry } from "@/lib/repo-store";
 import {
   CheckSquare,
@@ -80,10 +81,7 @@ function FileRowInner({
       data-change-row-id={row.id}
       aria-current={selected || undefined}
       tabIndex={selected ? 0 : -1}
-      onClick={(e) => {
-        if (e.shiftKey) e.preventDefault();
-        onSelect(row.id, e.shiftKey);
-      }}
+      {...onPress((e) => onSelect(row.id, e.shiftKey))}
       className={rowSurface(selected, inMultiSelection)}
       style={depth ? { paddingLeft: depth * TREE_INDENT_PX } : undefined}
     >
