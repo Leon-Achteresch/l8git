@@ -6,6 +6,7 @@ export function parseCommitInspectMetadata(header: string) {
     return {
       hash: null,
       author: null,
+      email: null,
       date: null,
       subject: lines.find((line) => line.trim())?.trim() ?? "",
       body: "",
@@ -21,13 +22,13 @@ export function parseCommitInspectMetadata(header: string) {
   }
   const message = messageLines.join("\n").trim();
   const [subject = "", ...body] = message.split("\n");
+  const author = lines
+    .find((line) => line.startsWith("Author:"))
+    ?.replace(/^Author:\s*/, "");
   return {
     hash,
-    author:
-      lines
-        .find((line) => line.startsWith("Author:"))
-        ?.replace(/^Author:\s*/, "")
-        .replace(/\s*<[^>]*>$/, "") ?? null,
+    author: author?.replace(/\s*<[^>]*>$/, "") ?? null,
+    email: author?.match(/<([^>]*)>$/)?.[1] ?? null,
     date:
       lines
         .find((line) => line.startsWith("AuthorDate:"))
@@ -35,4 +36,10 @@ export function parseCommitInspectMetadata(header: string) {
     subject,
     body: body.join("\n").trim(),
   };
+}
+
+export function rawCommitHeader(header: string) {
+  const lines = header.split(/\r?\n/);
+  const messageStart = lines.findIndex((line) => line.startsWith("    "));
+  return (messageStart === -1 ? lines : lines.slice(0, messageStart)).join("\n").trim();
 }

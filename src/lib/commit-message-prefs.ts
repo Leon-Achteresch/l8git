@@ -101,7 +101,7 @@ type CommitMessagePrefs = {
   cancelAiDraft: (path: string) => void;
 };
 
-const draftJsonStorage = createJSONStorage<Pick<CommitMessagePrefs, "drafts" | "guidanceExpanded">>(() => commitDraftStorage);
+const draftJsonStorage = createJSONStorage<Pick<CommitMessagePrefs, "drafts">>(() => commitDraftStorage);
 
 export const useCommitMessagePrefs = create<CommitMessagePrefs>()(
   persist(
@@ -161,10 +161,10 @@ export const useCommitMessagePrefs = create<CommitMessagePrefs>()(
     {
       name: "l8git-commit-message-prefs",
       storage: draftJsonStorage && deferredDraftStorage(draftJsonStorage),
-      partialize: ({ drafts, guidanceExpanded }) => ({ drafts, guidanceExpanded }),
+      partialize: ({ drafts }) => ({ drafts }),
       merge: (persisted, current) => {
         const state = persisted && typeof persisted === "object" ? persisted as Partial<CommitMessagePrefs> : {};
-        return { ...current, drafts: sanitizeCommitDrafts(state.drafts), guidanceExpanded: state.guidanceExpanded === true };
+        return { ...current, drafts: sanitizeCommitDrafts(state.drafts) };
       },
     },
   ),

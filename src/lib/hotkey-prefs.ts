@@ -224,6 +224,12 @@ const ACTION_DEFS = [
     labelKey: 'hotkeys.commitClearSelection',
   },
   {
+    id: 'commitFilterFiles',
+    group: 'commit',
+    defaultHotkey: 'Mod+Alt+F',
+    labelKey: 'hotkeys.commitFilterFiles',
+  },
+  {
     id: 'branchNew',
     group: 'branch',
     defaultHotkey: 'N',

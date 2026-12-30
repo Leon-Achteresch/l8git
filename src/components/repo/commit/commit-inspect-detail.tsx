@@ -11,25 +11,26 @@ import {
 import { useExplainSheet } from "@/components/ai/use-explain-sheet";
 import { GitBlameSheet } from "@/components/repo/blame/git-blame-sheet";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { backendErrorCode } from "@/lib/backend-error";
+import { rawCommitHeader } from "@/lib/commit-inspect-metadata";
+import { copyText } from "@/lib/copy-text";
 import { toastError } from "@/lib/error-toast";
 import { externalToolsSupported, openExternalDiff } from "@/lib/external-tools";
+import { isTarget, useGithubTarget } from "@/lib/github-ui/target";
 import { isHubPath } from "@/lib/hub/store";
 import { useRepoStore } from "@/lib/repo-store";
 import { invoke } from "@tauri-apps/api/core";
-import { Loader2, Sparkles } from "lucide-react";
+import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CommitInspectHeader } from "./commit-inspect-header";
-import { CommitSignatureBadge } from "./commit-signature-badge";
-import { CommitInspectMessage } from "./commit-inspect-message";
-import { CommitInspectNote } from "./commit-inspect-note";
 import { CommitDecisionTrail } from "../github/commit-decision-trail";
+import { CommitInspectDiff, type FileDiffPayload } from "./commit-inspect-diff";
+import type { CommitChangedFile } from "./commit-inspect-file-item";
 import { CommitInspectFileTabs } from "./commit-inspect-file-tabs";
-import { CommitInspectDiff, FileDiffPayload } from "./commit-inspect-diff";
-import { CommitChangedFile } from "./commit-inspect-file-item";
-import { SpinIcon, pulseKeyframes, pulseTransition } from "@/components/motion/kit";
-import { m } from "motion/react";
+import { CommitInspectNote } from "./commit-inspect-note";
+import { CommitInspectSummary } from "./commit-inspect-summary";
+import { OverflowMenu } from "./overflow-menu";
 
 type InspectPayload = {
   header: string;
@@ -37,6 +38,7 @@ type InspectPayload = {
   file_stats_unavailable?: boolean;
 };
 type DiffError = "readFailed" | "missingLocalContent" | null;
+type ExtraPanel = "note" | "trail" | "metadata";
 
 export function CommitInspectDetail({
   path,
@@ -69,7 +71,8 @@ export function CommitInspectDetail({
   const setSelectedFile = useCallback((next: string | null | ((current: string | null) => string | null)) => {
     setFileSelection(previous => ({ key: inspectKey, file: typeof next === 'function' ? next(previous.key === inspectKey ? previous.file : null) : next }));
   }, [inspectKey]);
-  const previousFile = useMemo(() => payload?.files.find(file => file.path === selectedFile)?.previous_path ?? undefined, [payload, selectedFile]);
+  const selectedEntry = useMemo(() => payload?.files.find(file => file.path === selectedFile), [payload, selectedFile]);
+  const previousFile = selectedEntry?.previous_path ?? undefined;
   const diffKey = JSON.stringify([path, commitHash, selectedFile, previousFile]);
   const [diffState, setDiffState] = useState({ key: '', data: null as FileDiffPayload | null, loading: false, error: null as DiffError });
   const fileDiff = diffState.key === diffKey ? diffState.data : null;
@@ -79,6 +82,13 @@ export function CommitInspectDetail({
   const [fileQuery, setFileQuery] = useState("");
   const [restoreDialog, setRestoreDialog] = useState<{ path: string; commitHash: string; files: string[] } | null>(null);
   const explain = useExplainSheet();
+  const target = useGithubTarget(path);
+  const trailTarget = isTarget(target) && !!commitHash && /^[0-9a-f]{40,64}$/i.test(commitHash) ? target : null;
+  const [extraState, setExtraState] = useState<{ key: string; panel: ExtraPanel } | null>(null);
+  const extraPanel = extraState?.key === inspectKey ? extraState.panel : null;
+  const rootRef = useRef<HTMLElement>(null);
+  const extraRef = useRef<HTMLElement>(null);
+  const focusExtraRef = useRef(false);
 
   const loadInspect = useCallback(async () => {
     const epoch = ++inspectEpoch.current;
@@ -200,95 +210,152 @@ export function CommitInspectDetail({
   }, [loadInspect, loadFileDiff]);
 
   if (!commitHash) {
-    return null;
+    return <p className="px-4 py-3 text-[0.8125rem] text-muted-foreground">{t("commitInspect.pickCommit")}</p>;
   }
 
+  const extraTitles: Record<ExtraPanel, string> = {
+    note: t("commitInspect.localNote.title"),
+    trail: t("decision.title"),
+    metadata: t("commitInspect.metadata"),
+  };
+  const extraItem = (panel: ExtraPanel) => (
+    <DropdownMenuCheckboxItem
+      checked={extraPanel === panel}
+      disabled={!payload}
+      onCheckedChange={(open) => {
+        focusExtraRef.current = open;
+        setExtraState(open ? { key: inspectKey, panel } : null);
+      }}
+    >
+      {extraTitles[panel]}
+    </DropdownMenuCheckboxItem>
+  );
+
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background">
-      <CommitInspectHeader
-        title={t("commitInspect.panelTitle")}
-        badge={<CommitSignatureBadge path={path} commitHash={commitHash} />}
-        actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 rounded-lg border border-border/70 bg-background text-foreground shadow-xs hover:bg-muted"
-            onClick={() =>
-              explain.open({ kind: "commit", repoPath: path, commitHash })
-            }
-          >
-            <Sparkles className="h-4 w-4" />
-            {t("commitInspect.explainCommit")}
-          </Button>
-        }
-        onRefresh={refreshAll}
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      aria-label={t("commitInspect.panelTitle")}
+      className="flex h-full min-w-0 flex-col overflow-hidden bg-background outline-none"
+    >
+      <CommitInspectSummary
+        path={path}
+        commitHash={commitHash}
+        header={payload?.header ?? null}
+        placeholder={t(failed ? "commitInspect.detailLoadFailed" : "commitInspect.loadingDetails")}
         onClose={onClose}
-        loading={loading}
+        menu={
+          <OverflowMenu
+            label={t("commitInspect.actions")}
+            onCloseAutoFocus={(event) => {
+              if (!focusExtraRef.current) return;
+              focusExtraRef.current = false;
+              event.preventDefault();
+              extraRef.current?.focus();
+            }}
+          >
+            <DropdownMenuItem inset onSelect={() => explain.open({ kind: "commit", repoPath: path, commitHash })}>
+              {t("commitRow.explainCommit")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {!isHubPath(path) && extraItem("note")}
+            {trailTarget && extraItem("trail")}
+            {extraItem("metadata")}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem inset disabled={loading} onSelect={refreshAll}>
+              {t("common.refresh")}
+            </DropdownMenuItem>
+          </OverflowMenu>
+        }
       />
-      <div className="relative min-h-0 flex-1">
-        {loading ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4">
-            <SpinIcon icon={Loader2} className="h-8 w-8 text-primary" />
-            <m.span animate={pulseKeyframes} transition={pulseTransition} className="text-sm font-medium tracking-wide text-muted-foreground">
-              {t("commitInspect.loadingDetails")}
-            </m.span>
+      {failed && (
+        <div className="px-4 py-3">
+          <Button variant="outline" size="sm" onClick={() => void loadInspect()}>{t("common.retry")}</Button>
+        </div>
+      )}
+      {payload && extraPanel && (
+        <section
+          ref={extraRef}
+          tabIndex={-1}
+          aria-label={extraTitles[extraPanel]}
+          className="flex max-h-[35%] shrink-0 flex-col border-b border-border/60 text-xs outline-none"
+        >
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 pr-2 pl-4 font-medium">
+            {extraTitles[extraPanel]}
+            <Button
+              type="button"
+              variant="subtle"
+              size="icon-xs"
+              aria-label={`${t("common.close")}: ${extraTitles[extraPanel]}`}
+              title={t("common.close")}
+              onClick={() => {
+                setExtraState(null);
+                rootRef.current?.focus();
+              }}
+            >
+              <X aria-hidden />
+            </Button>
           </div>
-        ) : failed ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <div className="rounded-full bg-destructive/10 p-3 text-destructive">
-              <Loader2 className="h-6 w-6" />
-            </div>
-            <span className="text-sm font-semibold text-foreground">
-              {t("commitInspect.detailLoadFailed")}
-            </span>
-            <Button variant="outline" size="sm" onClick={() => void loadInspect()}>{t("common.retry")}</Button>
-          </div>
-        ) : (
-          <div className="absolute inset-0 flex flex-col">
-            {payload?.header ? (
-              <CommitInspectMessage message={payload.header} />
-            ) : null}
-            {payload && !isHubPath(path) && (
-              <CommitInspectNote key={inspectKey} path={path} commit={commitHash} />
+          <div className="min-h-0 overflow-auto px-4 pb-3">
+            {extraPanel === "note" && <CommitInspectNote key={inspectKey} path={path} commit={commitHash} />}
+            {extraPanel === "trail" && trailTarget && <CommitDecisionTrail target={trailTarget} sha={commitHash} />}
+            {extraPanel === "metadata" && (
+              <pre className="font-mono break-all whitespace-pre-wrap text-muted-foreground">{rawCommitHeader(payload.header)}</pre>
             )}
-            {commitHash && <CommitDecisionTrail path={path} sha={commitHash} />}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/5">
-              <CommitInspectFileTabs
-                files={payload?.files ?? []}
-                statsUnavailable={payload?.file_stats_unavailable}
-                selectedFile={selectedFile}
-                onSelectFile={selectFile}
-                onBlame={blameFile}
-                onExternalDiff={externalToolsSupported() ? openFileDiff : undefined}
-                onDiscardFile={readOnly ? undefined : discardFile}
-                query={fileQuery}
-                onQueryChange={setFileQuery}
-              >
-                {blameActive && selectedFile ? (
-                  <GitBlameSheet
-                    path={path}
-                    file={selectedFile}
-                    commit={commitHash ?? undefined}
-                    onClose={() => setBlameActive(false)}
-                  />
-                ) : (
-                  <CommitInspectDiff
-                    repoPath={path}
-                    commitHash={commitHash}
-                    selectedFile={selectedFile}
-                    previousFile={previousFile}
-                    fileDiff={fileDiff}
-                    loading={diffLoading}
-                    failed={diffError === "readFailed"}
-                    missingLocalContent={diffError === "missingLocalContent"}
-                    previewable
-                  />
-                )}
-              </CommitInspectFileTabs>
-            </div>
           </div>
-        )}
-      </div>
+        </section>
+      )}
+      {payload && (
+        <CommitInspectFileTabs
+          files={payload.files}
+          statsUnavailable={payload.file_stats_unavailable}
+          selectedFile={selectedFile}
+          onSelectFile={selectFile}
+          onBlame={blameFile}
+          onExternalDiff={externalToolsSupported() ? openFileDiff : undefined}
+          onDiscardFile={readOnly ? undefined : discardFile}
+          query={fileQuery}
+          onQueryChange={setFileQuery}
+        >
+          {blameActive && selectedFile ? (
+            <GitBlameSheet
+              path={path}
+              file={selectedFile}
+              commit={commitHash}
+              onClose={() => setBlameActive(false)}
+            />
+          ) : payload.files.length > 0 ? (
+            <CommitInspectDiff
+              repoPath={path}
+              commitHash={commitHash}
+              selectedFile={selectedFile}
+              previousFile={previousFile}
+              stats={payload.file_stats_unavailable || selectedEntry?.binary ? undefined : selectedEntry}
+              fileDiff={fileDiff}
+              loading={diffLoading}
+              failed={diffError === "readFailed"}
+              missingLocalContent={diffError === "missingLocalContent"}
+              previewable
+              menu={selectedFile && (
+                <>
+                  <DropdownMenuItem inset onSelect={() => blameFile(selectedFile)}>{t("commitPanel.fileRowBlame")}</DropdownMenuItem>
+                  {externalToolsSupported() && (
+                    <DropdownMenuItem inset onSelect={() => openFileDiff(selectedFile)}>{t("externalTools.openDiff")}</DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem inset onSelect={() => void copyText(selectedFile, t("worktree.cardPathCopied"), t("crash.copyFailed"))}>
+                    {t("worktree.cardCopyPath")}
+                  </DropdownMenuItem>
+                  {!readOnly && (
+                    <DropdownMenuItem inset variant="destructive" onSelect={() => discardFile(selectedFile)}>
+                      {t("commitInspect.fileResetMenu")}
+                    </DropdownMenuItem>
+                  )}
+                </>
+              )}
+            />
+          ) : null}
+        </CommitInspectFileTabs>
+      )}
       <AlertDialog open={!!restoreDialog} onOpenChange={(open) => { if (!open) setRestoreDialog(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -308,6 +375,6 @@ export function CommitInspectDetail({
         </AlertDialogContent>
       </AlertDialog>
       {explain.element}
-    </div>
+    </section>
   );
 }

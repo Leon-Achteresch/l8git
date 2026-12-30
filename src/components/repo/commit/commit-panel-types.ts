@@ -16,6 +16,8 @@ export function previousPathForRow({ entry, sector }: { entry: Pick<StatusEntry,
   return (status === "R" || status === "C") ? entry.previous_path : undefined;
 }
 
+export const canBlameRow = ({ entry }: ChangeRow) => !entry.untracked && entry.index_status !== "A";
+
 export type FileDiffResponse = {
   staged: string | null;
   unstaged: string | null;
@@ -27,6 +29,11 @@ export type FileDiffResponse = {
 
 export function rowId(path: string, sector: ChangeSector): string {
   return `${path}\n${sector}`;
+}
+
+export function followedRowId(rows: readonly ChangeRow[], id: string | null): string | null {
+  const path = id?.slice(0, id.lastIndexOf("\n"));
+  return (rows.find((row) => row.id === id) ?? rows.find((row) => row.path === path) ?? rows[0])?.id ?? null;
 }
 
 export function checkState(entry: StatusEntry): CheckState {

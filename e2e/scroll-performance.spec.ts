@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { chooseDiffOption } from './helpers';
 
 // Structural guards for the scroll paths measured by scripts/benchmark-scroll.mjs.
 // FPS itself is too machine-dependent for CI; these pin the causes of the regressions.
@@ -39,7 +40,7 @@ test('the inline commit diff mounts a bounded window of rows instead of Monaco',
   page.on('console', message => {
     if (message.text().includes('Could not create web worker')) errors.push(message.text());
   });
-  await page.getByRole('radio', { name: 'Side by side' }).click();
+  await chooseDiffOption(page, 'Side by side', 'menuitemradio');
   await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => page.workers().some(worker => worker.url().includes('ts.worker')), { timeout: 15_000 }).toBe(true);
   await expect(page.locator('.monaco-diff-editor .line-insert').first()).toBeVisible();

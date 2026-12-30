@@ -245,7 +245,7 @@ test('opening and closing deep commit details preserves the scrolling element an
   });
   const commit = page.locator(`[data-commit-hash="${hash}"]`);
   await commit.click();
-  const close = page.getByText('Commit details', { exact: true }).locator('../..').getByRole('button', { name: 'Close', exact: true });
+  const close = page.getByRole('region', { name: 'Commit details', exact: true }).getByRole('button', { name: 'Close', exact: true });
   await expect(close).toBeVisible();
   const retained = page.locator('[data-history-scroll-retained="yes"]');
   await expect(retained).toHaveCount(1);

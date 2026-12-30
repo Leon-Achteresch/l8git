@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseDiffOption } from './helpers';
 
 const modePatch = 'diff --git a/example.txt b/example.txt\nold mode 100644\nnew mode 100755\n';
 const mixedPatch = modePatch + 'index 1111111..2222222\n--- a/example.txt\n+++ b/example.txt\n@@ -1 +1 @@\n-before\n+text edit\n';
-const modeLabel = 'File mode changed';
+const modeLabel = 'File mode changed: 100644 → 100755';
 const selectFile = (page: Page, action: 'Stage' | 'Unstage') =>
   page.getByRole('button', { name: `${action} example.txt`, exact: true }).locator('..').click();
 
@@ -29,7 +30,7 @@ async function openStaging(page: Page) {
   }, { modePatch, mixedPatch });
   await selectFile(page, 'Stage');
   const diff = page.getByTestId('diff');
-  await diff.getByRole('button', { name: 'Reload diff', exact: true }).click();
+  await chooseDiffOption(page, 'Reload diff');
   await expect(diff.getByText(modeLabel, { exact: true })).toBeVisible();
   return diff;
 }
@@ -37,17 +38,15 @@ async function openStaging(page: Page) {
 test('reads native-shaped mode headers in both sectors and uses only whole-file actions', async ({ page }) => {
   const diff = await openStaging(page);
   const hunks = diff.getByRole('button', { name: /^(?:stage|unstage|discard|select line)(?: |$)/i });
-  await expect(diff.getByText('old mode 100644', { exact: true })).toBeVisible();
-  await expect(diff.getByText('new mode 100755', { exact: true })).toBeVisible();
+  await expect(diff.getByText(/^(?:old|new) mode/)).toHaveCount(0);
   await expect(hunks).toHaveCount(0);
-  await diff.getByRole('button', { name: 'Reload diff', exact: true }).focus();
+  await diff.getByRole('button', { name: 'Diff display options', exact: true }).focus();
   await page.keyboard.press(']');
   await page.keyboard.press('s');
 
   await selectFile(page, 'Unstage');
   await expect(diff.getByText(modeLabel, { exact: true })).toBeVisible();
-  await expect(diff.getByText('old mode 100644', { exact: true })).toBeVisible();
-  await expect(diff.getByText('new mode 100755', { exact: true })).toBeVisible();
+  await expect(diff.getByText(/^(?:old|new) mode/)).toHaveCount(0);
   await expect(hunks).toHaveCount(0);
   await page.getByRole('button', { name: 'Unstage example.txt', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Stage example.txt', exact: true })).toBeVisible();
@@ -66,9 +65,9 @@ test('keeps mixed text, empty, binary and failed results in their existing views
     ['mixed', 'text edit'], ['empty', 'No changes'], ['binary', 'Binary file'], ['error', 'Could not load diff'],
   ]) {
     await page.evaluate((value) => sessionStorage.setItem('l8git-test-staging-diff', value), scenario);
-    await diff.getByRole('button', { name: 'Reload diff', exact: true }).click();
+    await chooseDiffOption(page, 'Reload diff');
     await expect(diff.getByText(visibleText, { exact: true })).toBeVisible();
-    await expect(diff.getByText(modeLabel, { exact: true })).toHaveCount(0);
-    if (scenario === 'mixed') await expect(diff.getByRole('button', { name: 'stage', exact: true })).toBeVisible();
+    await expect(diff.getByText(modeLabel, { exact: true })).toHaveCount(scenario === 'mixed' ? 1 : 0);
+    if (scenario === 'mixed') await expect(diff.getByRole('button', { name: 'Stage hunk', exact: true })).toBeVisible();
   }
 });

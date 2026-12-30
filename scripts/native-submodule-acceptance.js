@@ -66,11 +66,11 @@
     const compare = async (action, path) => {
       const selection = await wait(`${action} ${path}`, () => named('button', `${action} ${path}`));
       selection.parentElement.click();
-      const sector = action === 'Unstage' ? 'Staged' : 'Unstaged';
-      const trigger = await wait(`Compare ${sector} ${path}`, () => {
+      const staged = action === 'Unstage';
+      const trigger = await wait(`Compare ${staged ? 'staged' : 'unstaged'} ${path}`, () => {
         const diff = document.querySelector('[data-testid="diff"]');
         if (!diff?.querySelector(`[title="${CSS.escape(path)}"]`) ||
-            ![...diff.querySelectorAll('span')].some(label => label.textContent === sector)) return null;
+            [...diff.querySelectorAll('span')].some(label => label.textContent === 'Staged') !== staged) return null;
         return named('button', 'Compare submodule pins', diff);
       });
       trigger.click();

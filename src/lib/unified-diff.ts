@@ -1,3 +1,5 @@
+import { readDiffFileHeader, type DiffFileHeader } from './diff-file-header';
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Basic flat diff parser (used by non-interactive views)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -25,6 +27,7 @@ export function parseUnifiedDiff(text: string): DiffLine[] {
   let oldLine = 0;
   let newLine = 0;
   let numbered = false;
+  let inHeader = false;
 
   for (let start = 0; start <= text.length; ) {
     const newline = text.indexOf('\n', start);
@@ -48,6 +51,7 @@ export function parseUnifiedDiff(text: string): DiffLine[] {
     } else if (first === '@' && text.startsWith('@@', start)) {
       const line = text.slice(start, end);
       numbered = true;
+      inHeader = false;
       const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       if (m) {
         oldLine = parseInt(m[1], 10);
@@ -55,8 +59,11 @@ export function parseUnifiedDiff(text: string): DiffLine[] {
       }
       out.push({ kind: 'hunk', text: line });
     } else {
-      const meta = first === '+' || first === '-' || first === '\\' || isMetaLine(text, start);
-      if (meta && text.startsWith('diff ', start)) numbered = false;
+      if (text.startsWith('diff ', start)) {
+        numbered = false;
+        inHeader = true;
+      }
+      const meta = inHeader || first === '+' || first === '-' || first === '\\' || isMetaLine(text, start);
       out.push({ kind: meta ? 'meta' : 'ctx', text: text.slice(start, end) });
     }
     start = end + 1;
@@ -111,13 +118,15 @@ export type ParsedDiff = {
  * belongs to so that the UI can build per-hunk or per-line patches.
  */
 export type InteractiveDiffLine =
-  | { kind: 'meta'; text: string }
+  | { kind: 'meta'; text: string; header: DiffFileHeader }
   | { kind: 'hunk'; text: string; hunkIdx: number }
   | {
       kind: 'ctx' | 'add' | 'del';
       text: string;
       hunkIdx: number;
       hunkLineIdx: number;
+      oldLineNo?: number;
+      newLineNo?: number;
     };
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -188,33 +197,31 @@ export function parseDiffWithHunks(text: string): ParsedDiff {
   return { metaLines, hunks };
 }
 
-/** The single-file patch emitted by Git for a mode change without a blob change. */
-export function isModeOnlyDiff({ metaLines, hunks }: ParsedDiff): boolean {
-  if (hunks.length || metaLines.length !== 3) return false;
-  const [file, oldHeader, newHeader] = metaLines;
-  if (!file.startsWith('diff --git ')) return false;
-  const oldMode = /^old mode ([0-7]{6})$/.exec(oldHeader)?.[1];
-  const newMode = /^new mode ([0-7]{6})$/.exec(newHeader)?.[1];
-  return !!oldMode && !!newMode && oldMode !== newMode;
-}
-
 /**
  * Convert a `ParsedDiff` to a flat array of `InteractiveDiffLine` values
  * suitable for rendering with the virtualizer.
  */
 export function flattenParsedDiff(parsed: ParsedDiff): InteractiveDiffLine[] {
   const out: InteractiveDiffLine[] = [];
-
-  for (const meta of parsed.metaLines) {
-    if (meta.trim()) out.push({ kind: 'meta', text: meta });
-  }
+  const header = readDiffFileHeader(parsed.metaLines);
+  if (header.notes.length > 0) out.push({ kind: 'meta', text: '', header });
 
   for (let hunkIdx = 0; hunkIdx < parsed.hunks.length; hunkIdx++) {
     const hunk = parsed.hunks[hunkIdx];
+    let oldLine = hunk.oldStart;
+    let newLine = hunk.newStart;
     out.push({ kind: 'hunk', text: hunk.header, hunkIdx });
     for (let lineIdx = 0; lineIdx < hunk.lines.length; lineIdx++) {
       const l = hunk.lines[lineIdx];
-      out.push({ kind: l.kind, text: l.text, hunkIdx, hunkLineIdx: lineIdx });
+      const numbered = !l.raw.startsWith('\\');
+      out.push({
+        kind: l.kind,
+        text: l.text,
+        hunkIdx,
+        hunkLineIdx: lineIdx,
+        oldLineNo: numbered && l.kind !== 'add' ? oldLine++ : undefined,
+        newLineNo: numbered && l.kind !== 'del' ? newLine++ : undefined,
+      });
     }
   }
 

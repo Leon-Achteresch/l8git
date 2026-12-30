@@ -11,7 +11,6 @@ import { CommitInspectFileList } from "@/components/repo/commit/commit-inspect-f
 import type { CommitChangedFile } from "@/components/repo/commit/commit-inspect-file-item";
 import { CommitInspectHeader } from "@/components/repo/commit/commit-inspect-header";
 import { CommitInspectMessage } from "@/components/repo/commit/commit-inspect-message";
-import { CommitInspectSplitHeader } from "@/components/repo/commit/commit-inspect-split-header";
 import { toastError } from "@/lib/error-toast";
 import { invoke } from "@tauri-apps/api/core";
 import { writeLocalStorageDebounced } from "@/lib/utils";
@@ -24,22 +23,6 @@ import { m } from "motion/react";
 type InspectPayload = { header: string; files: CommitChangedFile[] };
 
 const innerLayoutKey = "l8git.stash-inspect-inner.v1";
-
-function readSplitFlexFromStorage(): { files: number; diff: number } {
-  const raw = localStorage.getItem(innerLayoutKey);
-  if (!raw) return { files: 34, diff: 66 };
-  try {
-    const p = JSON.parse(raw) as Record<string, number>;
-    const f = p.sifiles;
-    const d = p.sidiff;
-    if (typeof f === "number" && typeof d === "number" && f > 0 && d > 0) {
-      return { files: f, diff: d };
-    }
-  } catch {
-    return { files: 34, diff: 66 };
-  }
-  return { files: 34, diff: 66 };
-}
 
 export function StashInspectDetail({
   path,
@@ -71,7 +54,6 @@ export function StashInspectDetail({
   const fileDiff = diffState.key === diffKey ? diffState.data : null;
   const diffLoading = !!selectedFile && (diffState.key !== diffKey || diffState.loading);
   const diffFailed = diffState.key === diffKey && diffState.failed;
-  const [splitFlex, setSplitFlex] = useState(readSplitFlexFromStorage);
   const [defaultInnerLayout] = useState<Record<string, number> | undefined>(
     () => {
       const raw = localStorage.getItem(innerLayoutKey);
@@ -193,27 +175,12 @@ export function StashInspectDetail({
               <CommitInspectMessage message={payload.header} />
             ) : null}
             <div className="flex min-h-0 flex-1 flex-col bg-muted/5">
-              <CommitInspectSplitHeader
-                selectedFile={selectedFile}
-                filesFlex={splitFlex.files}
-                diffFlex={splitFlex.diff}
-              />
               <ResizablePanelGroup
                 orientation="horizontal"
                 id="stash-inspect-inner"
                 className="min-h-0 flex-1"
                 defaultLayout={defaultInnerLayout}
-                onLayoutChanged={(layout) => {
-                  writeLocalStorageDebounced(
-                    innerLayoutKey,
-                    JSON.stringify(layout),
-                  );
-                  const f = layout.sifiles;
-                  const d = layout.sidiff;
-                  if (typeof f === "number" && typeof d === "number") {
-                    setSplitFlex({ files: f, diff: d });
-                  }
-                }}
+                onLayoutChanged={(layout) => writeLocalStorageDebounced(innerLayoutKey, JSON.stringify(layout))}
               >
                 <ResizablePanel
                   id="sifiles"
@@ -255,6 +222,7 @@ export function StashInspectDetail({
                     commitHash={expectedHash ?? `stash@{${stashIndex}}`}
                     previousFile={previousFile}
                     stashSource={selectedEntry?.untracked ? "untracked" : "tracked"}
+                    stats={selectedEntry?.binary ? undefined : selectedEntry}
                     selectedFile={selectedFile}
                     fileDiff={fileDiff}
                     loading={diffLoading}

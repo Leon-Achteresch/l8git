@@ -11,6 +11,8 @@
   const next = () => named('button', 'Next search match');
   const row = sha => document.querySelector(`[data-commit-hash="${CSS.escape(sha)}"]`);
   const tab = path => document.querySelector(`[data-repo-path="${CSS.escape(path)}"]`);
+  const detail = () => named('section', 'Commit details');
+  const subject = testCase => detail() && find('h2', element => element.title === testCase.subject, detail());
   const { cases } = fixture;
   const steps = [];
   let operation = 'private storage and IPC scope';
@@ -67,8 +69,7 @@
     const focused = await focusMatch(testCase);
     focused.firstElementChild.click();
     return wait(`details for ${testCase.subject}`, () =>
-      find('[data-file-path="fixture.txt"]', () => true) &&
-      find('button[title]', button => button.title === `${testCase.subject}\nShow metadata`));
+      find('[data-file-path="fixture.txt"]', () => true) && subject(testCase));
   };
 
   const historyText = async () => {
@@ -114,9 +115,8 @@
           await wait('previous commit search cleared', () => next()?.disabled);
           await search(query, 1);
           if (query === entry.body) {
-            (await details(entry)).click();
-            await wait(`expanded body for ${entry.subject}`, () =>
-              find('div', element => element.childElementCount === 0 && element.textContent === entry.body));
+            await details(entry);
+            await wait(`body for ${entry.subject}`, () => find('p', element => element.textContent === entry.body, detail()));
           } else {
             await focusMatch(entry);
           }
@@ -203,9 +203,8 @@
       }
 
       row(entry.sha).firstElementChild.click();
-      const disclosure = await wait(`collapsed inspector for ${entry.subject}`, () =>
-        find('button[aria-expanded="false"]', button => button.title === `${entry.subject}\nShow metadata`));
-      const inspectorTime = disclosure.querySelector('time');
+      await wait(`inspector for ${entry.subject}`, () => subject(entry));
+      const inspectorTime = detail().querySelector('time');
       const authorDate = new Date(entry.authorISO);
       const authorText = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(authorDate);
       if (inspectorTime?.dateTime !== authorDate.toISOString() ||
@@ -216,12 +215,16 @@
         throw new Error(`Inspector rendered a different time or label: ${inspectorTime?.outerHTML}`);
       }
 
-      await activateByKeyboard(disclosure, key);
+      named('button', 'Commit actions', detail()).focus();
+      await ipc('native_history_key', { key });
+      (await wait(`metadata entry in the menu opened with ${key}`, () => named('[role="menuitemcheckbox"]', 'Metadata'))).click();
       const expectedHeader = [`AuthorDate: ${entry.authorRaw}`, `CommitDate: ${entry.committerRaw}`];
-      await wait('expanded Git dates and retained focus', () =>
-        disclosure.getAttribute('aria-expanded') === 'true' && document.activeElement === disclosure &&
-        find('pre', header => expectedHeader.every(line => header.textContent.split('\n').includes(line.trimEnd()))));
-      steps.push(`${entry.subject}: history committer date, compact author date and both Git header labels match; ${key} retained focus`);
+      await wait('Git dates and focus on the metadata', () => {
+        const metadata = named('section', 'Metadata', detail());
+        return metadata && document.activeElement === metadata &&
+          find('pre', header => expectedHeader.every(line => header.textContent.split('\n').includes(line.trimEnd())), metadata);
+      });
+      steps.push(`${entry.subject}: history committer date, compact author date and both Git header labels match; ${key} opened the menu`);
     }
   };
 
@@ -250,7 +253,7 @@
     await wait('ordinary fixture active', () => tab(fixture.child)?.dataset.active === 'true');
     await open(cases.ordinary);
     await wait('generic diff error', () => file('ordinary.txt')?.getAttribute('aria-pressed') === 'true' &&
-      named('div', 'Could not load diff.') && !missing());
+      named('[role="status"]', 'Could not load diff.') && !missing());
     steps.push('The ordinary missing object shows the generic diff failure after switching repositories.');
   };
 

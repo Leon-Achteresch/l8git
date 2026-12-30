@@ -2,12 +2,14 @@ import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 const labels = JSON.parse(readFileSync(new URL('../src/locales/en.json', import.meta.url), 'utf8'));
 import { test, expect } from '@playwright/test';
+import { chooseFileListOption, openFileFilter } from './helpers';
 
 test('the working copy opens and filters a tree with 150,000 changed files', async ({ page }) => {
   await page.goto('/?scene=performance&largeTree=1');
   const files = page.getByTestId('files');
   await expect(files.getByText('file-0000.txt', { exact: true })).toBeVisible({ timeout: 15_000 });
-  const filter = files.getByRole('textbox', { name: labels.commitPanel.fileListFilter });
+  await chooseFileListOption(page, labels.settings.fileTreeViewLabel);
+  const filter = await openFileFilter(page);
   await filter.fill('149999');
   await expect(files.getByText('file-149999.txt', { exact: true })).toBeVisible();
   await expect(files.getByText('file-0000.txt', { exact: true })).toHaveCount(0);
@@ -38,7 +40,7 @@ test('large file list remains correct after scrolling, filtering and clearing th
     scroller.scrollTop = scroller.scrollHeight;
   });
   await expect(files.getByText('file-0999.txt', { exact: true })).toBeVisible();
-  const filter = files.getByRole('textbox', { name: labels.commitPanel.fileListFilter });
+  const filter = await openFileFilter(page);
   await filter.fill('file-0500');
   await expect(files.getByText('file-0500.txt', { exact: true })).toBeVisible();
   await expect(files.getByText('file-0999.txt', { exact: true })).toHaveCount(0);
@@ -56,7 +58,7 @@ test('large file list remains correct after scrolling, filtering and clearing th
 
 test('stage, commit and undo through the real commit panel', async ({ page }) => {
   await page.goto('/?scene=git-workflow');
-  await page.getByTestId('files').getByRole('button', { name: 'Stage all files', exact: true }).first().click();
+  await page.getByTestId('files').getByRole('button', { name: 'Stage all', exact: true }).click();
   await expect(page.getByTestId('files').getByText('Staged', { exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: 'Commit message', exact: true }).fill('Fix example');
   await page.getByRole('button', { name: 'Commit to main', exact: true }).click();

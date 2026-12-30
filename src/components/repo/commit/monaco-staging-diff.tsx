@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import "@/lib/monaco-setup";
 import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
-import { CheckCircle2, Loader2, Save } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
@@ -11,7 +11,6 @@ import { toastError, translateKnownError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
 import { resolveTheme, getStoredTheme } from "@/lib/theme";
 import { useCommitPrefs } from "@/lib/commit-prefs";
-import { DiffLayoutToggle } from "./diff-layout-toggle";
 import { SpinIcon } from "@/components/motion/kit";
 
 const EXT_MAP: Record<string, string> = {
@@ -53,6 +52,7 @@ const BASE_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   renderSideBySide: false,
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
+  padding: { bottom: 44 },
   fontFamily: 'ui-monospace, monospace',
   fontSize: 12,
   lineHeight: 18,
@@ -236,56 +236,39 @@ export function MonacoStagingDiff({
     );
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border/60 px-3 py-1">
-        <DiffLayoutToggle className="mr-auto" />
-        {isDirty && (
-          <span className="h-1.5 w-1.5 rounded-full bg-git-modified" />
-        )}
-        <Button
-          type="button"
-          variant={isDirty && !saving ? "default" : "ghost"}
-          size="sm"
-          disabled={!isDirty || saving || !!diskReview && diskReview.state !== "review"}
-          onClick={() => void save()}
-        >
-          {saving ? (
-            <SpinIcon icon={Loader2} className="h-3 w-3" />
-          ) : savedFlash ? (
-            <CheckCircle2 className="h-3 w-3 text-git-added" />
-          ) : (
-            <Save className="h-3 w-3" />
-          )}
-          {saving
-            ? t("commitPanel.editFileSaving")
-            : savedFlash
-              ? t("commitPanel.editFileSaved")
-              : t("commitPanel.editFileSave")}
-        </Button>
-      </div>
+  const reviewing = !!diskReview && diskReview.state !== "review";
 
-      {diskReview && (
-        <div role="status" className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
-          <span className="flex-1">{t(diskReview.state === "review" ? "commitPanel.editFileCompareReady" : "commitPanel.editFileDiskChanged")}</span>
-          {diskReview.state !== "review" && (
-            <Button size="sm" variant="outline" disabled={diskReview.state === "reading"} onClick={() => void compareDisk()}>
+  return (
+    <div className="relative h-full min-h-0">
+      <DiffEditor
+        language={language}
+        original={diskReview?.state === "review" ? diskReview.content : source.original}
+        modified={source.modified}
+        theme={theme}
+        options={options}
+        onMount={handleMount}
+      />
+      {(isDirty || saving || savedFlash || diskReview) && (
+        <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center justify-end gap-1.5 border-t border-border bg-background px-3 py-1.5 text-xs">
+          {diskReview ? (
+            <span role="status" className="mr-auto">
+              {t(reviewing ? "commitPanel.editFileDiskChanged" : "commitPanel.editFileCompareReady")}
+            </span>
+          ) : savedFlash ? (
+            <span role="status" className="flex h-6 items-center text-muted-foreground">{t("commitPanel.editFileSaved")}</span>
+          ) : null}
+          {reviewing && (
+            <Button size="xs" variant="outline" disabled={diskReview.state === "reading"} onClick={() => void compareDisk()}>
               {t("commitPanel.editFileCompareDisk")}
+            </Button>
+          )}
+          {!savedFlash && (
+            <Button type="button" size="xs" disabled={!isDirty || saving || reviewing} onClick={() => void save()}>
+              {saving ? t("commitPanel.editFileSaving") : t("commitPanel.editFileSave")}
             </Button>
           )}
         </div>
       )}
-
-      <div className="min-h-0 flex-1">
-        <DiffEditor
-          language={language}
-          original={diskReview?.state === "review" ? diskReview.content : source.original}
-          modified={source.modified}
-          theme={theme}
-          options={options}
-          onMount={handleMount}
-        />
-      </div>
     </div>
   );
 }

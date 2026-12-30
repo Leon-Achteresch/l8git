@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { openFileFilter } from './helpers';
 
 const labels = JSON.parse(readFileSync(new URL('../src/locales/en.json', import.meta.url), 'utf8'));
 const horizontalKey = 'l8git.commit-panel.layout.v2';
@@ -81,7 +82,7 @@ test('stacking preserves desktop sizing, the live filter, selected diff and comm
   await expect.poll(async () => (await savedLayout(page, horizontalKey)).files).toBeGreaterThan(37);
   const horizontal = await savedLayout(page, horizontalKey);
   await expectFileRatio(page, 'horizontal', horizontal.files);
-  const filter = page.getByTestId('files').getByRole('textbox', { name: labels.commitPanel.fileListFilter });
+  const filter = await openFileFilter(page);
   await filter.fill('second');
   await filter.evaluate(node => { node.setAttribute('data-resize-retained', 'yes'); });
   await page.getByTestId('files').getByText('second.txt', { exact: true }).first().click();
@@ -131,7 +132,7 @@ test('150 percent text scale keeps a full file row and diff line visible at the 
     return row && files ? row.y + row.height - files.y - files.height : 1000;
   }).toBeLessThan(1);
   const diffScroller = page.getByTestId('diff').locator('[tabindex="0"].overflow-auto');
-  const firstLine = diffScroller.getByText('diff --git a/example.txt b/example.txt', { exact: true });
+  const firstLine = diffScroller.locator('[style*="translateY"]').first();
   await expect(firstLine).toBeAttached();
   await expect.poll(async () => {
     const line = await firstLine.boundingBox();
@@ -299,12 +300,12 @@ test('a thousand scaled file rows stay separate when virtualized and remain sele
     expect(await rows.count()).toBeLessThan(80);
   };
   await expectSeparateRows();
-  await scroller.evaluate(node => { node.scrollTop = 27_000; });
+  await scroller.evaluate(node => { node.scrollTop = 21_000; });
   await expect(files.getByText('file-0000.txt', { exact: true })).toHaveCount(0);
   await expect(files.getByText('file-0500.txt', { exact: true })).toBeAttached();
   await expectSeparateRows();
   await files.getByText('file-0500.txt', { exact: true }).click();
-  await expect(page.getByTestId('diff').getByText('files/file-0500.txt', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('diff').getByTitle('files/file-0500.txt', { exact: true })).toBeVisible();
   await files.getByText('file-0501.txt', { exact: true }).click();
-  await expect(page.getByTestId('diff').getByText('files/file-0501.txt', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('diff').getByTitle('files/file-0501.txt', { exact: true })).toBeVisible();
 });

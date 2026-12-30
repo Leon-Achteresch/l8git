@@ -59,6 +59,7 @@ Active while the commit panel has focus.
 | `[` | Previous hunk |
 | `]` | Next hunk |
 | `Escape` | Clear the line selection |
+| `Mod+Alt+F` | Filter files |
 
 ## Branch sidebar
 
@@ -79,6 +80,16 @@ Active while the commit panel has focus.
 ## Context keys that are not rebindable
 
 These are fixed keys inside specific surfaces:
+
+**Commit panel**
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Move between files; with `Shift` select a range |
+| `Space` / `Enter` | Stage or unstage the selection |
+| `Backspace` / `Delete` | Discard the selection, after a confirmation |
+| `→` / `←` | Go to the diff / back to the file list |
+| `Mod+Enter` | Commit |
 
 **Interactive rebase editor**
 
