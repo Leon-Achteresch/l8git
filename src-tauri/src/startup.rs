@@ -353,6 +353,15 @@ impl Startup {
             let _ = write_private(dir, "state.json", &bytes);
         }
     }
+
+    fn remember(&self, state: StartupState) {
+        self.update(|remembered| {
+            remembered.repo = state.repo;
+            remembered.hide_t3_checkpoints = state.hide_t3_checkpoints;
+            remembered.theme = state.theme;
+            remembered.view = state.view;
+        });
+    }
 }
 
 fn remember_window(window: &WebviewWindow) {
@@ -454,8 +463,11 @@ fn leave(app: &AppHandle) {
     };
     remember_window(&window);
     let shown = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
-    if let Some((dir, version)) = picture_place(app).filter(|_| shown) {
-        picture::capture_now(&dir, &version);
+    let state = picture_place(app)
+        .filter(|_| shown)
+        .and_then(|(dir, version)| picture::capture_now(&dir, &version));
+    if let Some(state) = state {
+        app.state::<Startup>().remember(state);
     }
 }
 
@@ -508,12 +520,7 @@ pub async fn startup_remember(
             .map_err(|error| error.to_string())?;
         write_private(dir, "view.json", &bytes).map_err(|error| error.to_string())?;
     }
-    startup.update(|remembered| {
-        remembered.repo = state.repo;
-        remembered.hide_t3_checkpoints = state.hide_t3_checkpoints;
-        remembered.theme = state.theme;
-        remembered.view = state.view;
-    });
+    startup.remember(state);
     Ok(())
 }
 

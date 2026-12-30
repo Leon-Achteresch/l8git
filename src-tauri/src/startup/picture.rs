@@ -44,14 +44,15 @@ struct Pixels {
 }
 
 #[derive(serde::Deserialize)]
-struct Live {
-    view: String,
+struct Page {
+    state: super::StartupState,
+    live: bool,
     resume: Option<String>,
 }
 
 struct Shot {
-    live: Live,
-    pixels: Pixels,
+    page: Page,
+    pixels: Option<Pixels>,
 }
 
 thread_local! {
@@ -238,39 +239,36 @@ fn read_pixels(image: &NSImage) -> Option<Pixels> {
 }
 
 fn snapshot(done: impl FnOnce(Option<Shot>) + 'static) {
-    let live = COVER.with_borrow(Option::is_none);
-    let Some(webview) = WEBVIEW.with_borrow(Clone::clone).filter(|_| live) else {
+    let uncovered = COVER.with_borrow(Option::is_none);
+    let Some(webview) = WEBVIEW.with_borrow(Clone::clone).filter(|_| uncovered) else {
         done(None);
         return;
     };
     let done = Rc::new(Cell::new(Some(done)));
-    let page = webview.clone();
-    let named = RcBlock::new(move |view: *mut AnyObject, _error: *mut NSError| {
-        let live = unsafe { view.as_ref() }
-            .and_then(|view| view.downcast_ref::<NSString>())
-            .and_then(|view| serde_json::from_str::<Live>(&view.to_string()).ok());
-        let (Some(live), Some(mtm)) = (live, MainThreadMarker::new()) else {
+    let source = webview.clone();
+    let named = RcBlock::new(move |answer: *mut AnyObject, _error: *mut NSError| {
+        let page = unsafe { answer.as_ref() }
+            .and_then(|answer| answer.downcast_ref::<NSString>())
+            .and_then(|answer| serde_json::from_str::<Page>(&answer.to_string()).ok());
+        let live = page.as_ref().is_some_and(|page| page.live);
+        let Some(mtm) = MainThreadMarker::new().filter(|_| live) else {
             if let Some(done) = done.take() {
-                done(None);
+                done(page.map(|page| Shot { page, pixels: None }));
             }
             return;
         };
         let done = done.clone();
-        let live = Cell::new(Some(live));
+        let page = Cell::new(page);
         let taken = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
             if let Some(done) = done.take() {
                 let pixels = unsafe { image.as_ref() }.and_then(read_pixels);
-                done(
-                    pixels
-                        .zip(live.take())
-                        .map(|(pixels, live)| Shot { live, pixels }),
-                );
+                done(page.take().map(|page| Shot { page, pixels }));
             }
         });
         unsafe {
             let config = WKSnapshotConfiguration::new(mtm);
             config.setAfterScreenUpdates(false);
-            page.takeSnapshotWithConfiguration_completionHandler(Some(&config), &taken);
+            source.takeSnapshotWithConfiguration_completionHandler(Some(&config), &taken);
         }
     });
     unsafe {
@@ -279,11 +277,12 @@ fn snapshot(done: impl FnOnce(Option<Shot>) + 'static) {
 }
 
 fn save(dir: &Path, version: &str, shot: &Shot) {
-    if let Some(png) = encode(
-        &shot.pixels,
-        &super::versioned(version, &shot.live.view),
-        shot.live.resume.as_deref(),
-    ) {
+    let view = super::versioned(version, &shot.page.state.view);
+    let png = shot
+        .pixels
+        .as_ref()
+        .and_then(|pixels| encode(pixels, &view, shot.page.resume.as_deref()));
+    if let Some(png) = png {
         let _ = super::write_private(dir, FILE, &png);
     }
 }
@@ -297,7 +296,7 @@ pub fn capture(dir: PathBuf, version: String, done: impl FnOnce() + 'static) {
     });
 }
 
-pub fn capture_now(dir: &Path, version: &str) {
+pub fn capture_now(dir: &Path, version: &str) -> Option<super::StartupState> {
     let result = Rc::new(RefCell::new(None));
     let slot = result.clone();
     snapshot(move |shot| {
@@ -313,10 +312,9 @@ pub fn capture_now(dir: &Path, version: &str) {
         let step = NSDate::dateWithTimeIntervalSinceNow(0.01);
         NSRunLoop::currentRunLoop().runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &step);
     }
-    let shot = result.take().flatten();
-    if let Some(shot) = shot {
-        save(dir, version, &shot);
-    }
+    let shot = result.take().flatten()?;
+    save(dir, version, &shot);
+    Some(shot.page.state)
 }
 
 #[cfg(test)]
@@ -327,21 +325,22 @@ mod tests {
     fn saved_picture_only_opens_for_the_same_view() {
         let dir = std::env::temp_dir().join(format!("l8git-picture-{}", std::process::id()));
         let bytes: Vec<u8> = (0..6u8).flat_map(|n| [n, 2 * n, 3 * n, 255]).collect();
-        let live = Live {
-            view: "drepo ü".into(),
-            resume: Some(r#"{"path":"/r"}"#.into()),
-        };
-        let shot = Shot {
-            live,
-            pixels: Pixels {
+        let mut shot = Shot {
+            page: serde_json::from_str(
+                r#"{"state":{"repo":"/r","hideT3Checkpoints":true,"theme":"dark","view":"drepo ü"},"live":true,"resume":"{}"}"#,
+            )
+            .unwrap(),
+            pixels: Some(Pixels {
                 bytes: bytes.clone(),
                 width: 3,
                 height: 2,
-            },
+            }),
         };
         save(&dir, "1.2.3", &shot);
+        shot.pixels = None;
+        save(&dir, "1.2.3", &shot);
         let (read, resume) = decode(&dir.join(FILE), "1.2.3 drepo ü").unwrap();
-        assert_eq!(resume, shot.live.resume);
+        assert_eq!(resume, shot.page.resume);
         assert_eq!((read.width, read.height), (3, 2));
         assert_eq!(read.bytes, bytes);
         assert!(to_image(&read).is_some());

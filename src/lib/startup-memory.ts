@@ -35,19 +35,22 @@ function currentResume() {
   return packRepoViewState(activePath);
 }
 
-let sent = "";
-
-function save() {
-  const view = currentView();
-  const root = document.getElementById("root");
-  const live = SAVES_MARKUP && root && viewIsLive(router.state.location.pathname);
+function currentState() {
   const theme = getStoredTheme();
-  const state = {
+  return {
     repo: useRepoStore.getState().activePath,
     hideT3Checkpoints: useWorkspacePrefs.getState().hideT3Checkpoints,
     theme: theme === "system" ? null : theme,
-    view,
+    view: currentView(),
   };
+}
+
+let sent = "";
+
+function save() {
+  const root = document.getElementById("root");
+  const live = SAVES_MARKUP && root && viewIsLive(router.state.location.pathname);
+  const state = currentState();
   const key = JSON.stringify(state);
   if (key === sent && !live) return;
   sent = key;
@@ -61,9 +64,9 @@ function save() {
 export function armStartupMemory() {
   const root = document.documentElement;
   window.__L8GIT_LIVE_VIEW__ = () => {
-    if (!viewIsLive(router.state.location.pathname)) return "";
-    root.setAttribute("data-picture", "");
-    return JSON.stringify({ view: currentView(), resume: currentResume() });
+    const live = viewIsLive(router.state.location.pathname);
+    if (live) root.setAttribute("data-picture", "");
+    return JSON.stringify({ state: currentState(), live, resume: live ? currentResume() : null });
   };
   window.addEventListener("focus", () => root.removeAttribute("data-picture"));
   const schedule = debounceIdle(save);
