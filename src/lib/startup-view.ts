@@ -1,3 +1,5 @@
+import type { SavedScroll } from "@/lib/repo-view-state";
+
 const SAVE_DELAY_MS = 1500;
 const MAX_NODES = 12_000;
 
@@ -17,6 +19,26 @@ export function serializeView(root: HTMLElement): string | null {
   for (const element of copy.querySelectorAll("script,iframe,object,embed,video,audio,[data-transient],[data-sonner-toaster]")) element.remove();
   for (const element of copy.querySelectorAll("[id]:not(svg *)")) element.removeAttribute("id");
   return copy.innerHTML;
+}
+
+export function readScroll(root: Element): SavedScroll {
+  const saved: SavedScroll = [];
+  for (const element of root.getElementsByTagName("*")) {
+    const { scrollTop, scrollLeft } = element;
+    if (!scrollTop && !scrollLeft) continue;
+    const at: number[] = [];
+    for (let node = element; node !== root && node.parentElement; node = node.parentElement) {
+      at.unshift([...node.parentElement.children].indexOf(node));
+    }
+    saved.push([at, scrollTop, scrollLeft]);
+  }
+  return saved;
+}
+
+export function applyScroll(root: Element, saved: SavedScroll) {
+  for (const [at, top, left] of saved) {
+    at.reduce<Element | undefined>((node, index) => node?.children[index], root)?.scrollTo({ top, left, behavior: "instant" });
+  }
 }
 
 export function viewIsLive(pathname: string): boolean {

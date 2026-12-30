@@ -20,6 +20,7 @@ describe("startup services", () => {
   let frames: Map<number, FrameRequestCallback>;
   let idle: (() => void) | undefined;
   let nextFrame: number;
+  let page: EventTarget;
   const paint = () => {
     const pending = [...frames.values()];
     frames.clear();
@@ -38,6 +39,8 @@ describe("startup services", () => {
     vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
     vi.stubGlobal("requestIdleCallback", (callback: () => void) => { idle = callback; return 1; });
     vi.stubGlobal("cancelIdleCallback", () => { idle = undefined; });
+    page = new EventTarget();
+    vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
     vi.stubGlobal("document", { getElementById: () => ({ remove: removeCover }), querySelector: busy });
   });
   afterEach(() => {
@@ -129,6 +132,46 @@ describe("startup services", () => {
     expect(removeCover).not.toHaveBeenCalled();
     paint();
     expect(removeCover).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pointerdown", "keydown"])("uncovers a busy view as soon as the user acts (%s)", async (type) => {
+    const { scheduleStartupServices } = await import("./startup-services");
+    busy.mockReturnValue({});
+    scheduleStartupServices();
+    for (let i = 0; i < 5; i++) paint();
+    page.dispatchEvent(new Event(type));
+    paint();
+    expect(removeCover).not.toHaveBeenCalled();
+    paint();
+    expect(removeCover).toHaveBeenCalledOnce();
+    busy.mockReturnValue(null);
+  });
+
+  it("puts the scroll places back right before the live view is shown", async () => {
+    const { restoreBeforeReveal, scheduleStartupServices } = await import("./startup-services");
+    const restore = vi.fn(() => expect(removeCover).not.toHaveBeenCalled());
+    restoreBeforeReveal(restore);
+    busy.mockReturnValue({});
+    scheduleStartupServices();
+    paint();
+    expect(restore).not.toHaveBeenCalled();
+    busy.mockReturnValue(null);
+    paint();
+    paint();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(removeCover).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the scroll places alone once the user acts", async () => {
+    const { restoreBeforeReveal, scheduleStartupServices } = await import("./startup-services");
+    const restore = vi.fn();
+    restoreBeforeReveal(restore);
+    scheduleStartupServices();
+    page.dispatchEvent(new Event("pointerdown"));
+    paint();
+    paint();
+    expect(removeCover).toHaveBeenCalledOnce();
+    expect(restore).not.toHaveBeenCalled();
   });
 
   it("uncovers a view that stays busy", async () => {

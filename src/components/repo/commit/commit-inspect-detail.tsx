@@ -28,6 +28,7 @@ import { toastError } from "@/lib/error-toast";
 import { externalToolsSupported, openExternalDiff } from "@/lib/external-tools";
 import { isTarget, useGithubTarget } from "@/lib/github-ui/target";
 import { isHubPath } from "@/lib/hub/store";
+import { hasRepoViewState, rememberedCommitFile, saveRepoViewState } from "@/lib/repo-view-state";
 import { useRepoStore } from "@/lib/repo-store";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -70,7 +71,10 @@ export function CommitInspectDetail({
   const payload = (inspectState.key === inspectKey ? inspectState.payload : null) ?? (commitHash ? knownCommitDetails(path, commitHash) : null) ?? null;
   const loading = !!commitHash && (inspectState.key !== inspectKey || inspectState.loading);
   const failed = inspectState.key === inspectKey && inspectState.failed;
-  const [fileSelection, setFileSelection] = useState({ key: '', file: null as string | null });
+  const [fileSelection, setFileSelection] = useState(() => {
+    const file = commitHash ? rememberedCommitFile(path, commitHash) : undefined;
+    return { key: file ? inspectKey : '', file: file ?? null };
+  });
   const selectedFile = fileSelection.key === inspectKey ? fileSelection.file : payload ? firstShownFile(payload.files, focusFile)?.path ?? null : null;
   const setSelectedFile = useCallback((next: string | null | ((current: string | null) => string | null)) => {
     setFileSelection(previous => ({ key: inspectKey, file: typeof next === 'function' ? next(previous.key === inspectKey ? previous.file : null) : next }));
@@ -154,6 +158,10 @@ export function CommitInspectDetail({
     void loadInspect();
     return () => { inspectEpoch.current++; };
   }, [loadInspect]);
+
+  useEffect(() => {
+    if (commitHash && selectedFile && hasRepoViewState(path)) saveRepoViewState(path, { commitFile: { commit: commitHash, file: selectedFile } });
+  }, [path, commitHash, selectedFile]);
 
   const diffStartedAt = useRef(-Infinity);
   useEffect(() => {

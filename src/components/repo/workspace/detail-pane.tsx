@@ -1,6 +1,7 @@
 import { memo, startTransition, useEffect, useRef, useState } from "react";
 
 import { prepareCommitDetails } from "@/lib/commit-details";
+import { rememberedCommitFile } from "@/lib/repo-view-state";
 import { commitPanel, inspectPanel } from "./panels";
 
 export const CHANGES = "changes";
@@ -58,7 +59,7 @@ export const DetailPane = memo(function DetailPane({
   fileOf: (hash: string) => string | undefined;
   onClose: () => void;
 }) {
-  const shown = useShown(target, (hash) => prepareCommitDetails(path, hash, fileOf(hash)));
+  const shown = useShown(target, (hash) => prepareCommitDetails(path, hash, fileOf(hash) ?? rememberedCommitFile(path, hash)));
   return (
     <div data-detail={shown ?? undefined} aria-busy={opening || shown !== target || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden [&_[data-inspect-close]]:hidden">
       {shown === CHANGES ? (

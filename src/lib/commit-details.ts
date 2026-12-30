@@ -100,5 +100,7 @@ export function firstShownFile(files: CommitChangedFile[], ...wanted: (string | 
 export async function prepareCommitDetails(path: string, commit: string, wantedFile?: string) {
   const { files } = await readCommitDetails(path, commit);
   const file = firstShownFile(files, wantedFile);
-  if (file) await readCommitFileDiff(path, commit, file.path, file.previous_path);
+  if (!file) return null;
+  const { diff } = await readCommitFileDiff(path, commit, file.path, file.previous_path);
+  return { file: file.path, diff };
 }

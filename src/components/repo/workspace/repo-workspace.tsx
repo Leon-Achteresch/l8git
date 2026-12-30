@@ -99,8 +99,8 @@ export function RepoWorkspace({ path }: { path: string }) {
 
   const focusList = useCallback(() => listRef.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
-    if (document.activeElement === document.body) focusList();
-  }, [focusList]);
+    if (document.activeElement === document.body) listRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+  }, []);
   const showTab = useCallback((tab: "commit" | "history") => {
     const ui = useUiStore.getState();
     if (ui.sidebarTab !== tab || ui.openingPath) ui.setSidebarTab(tab);

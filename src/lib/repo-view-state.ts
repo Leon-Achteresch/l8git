@@ -7,10 +7,14 @@ type HistorySelection = {
 
 type ScrollPosition = { context: string; offset: number };
 
+export type SavedScroll = [at: number[], top: number, left: number][];
+
 type RepoViewState = {
   workspaceTab?: "commit" | "history";
   historySelection?: HistorySelection;
   selectedFile?: string | null;
+  commitFile?: { commit: string; file: string };
+  startScroll?: SavedScroll;
   fileList?: {
     query: string;
     collapsed: ReadonlySet<"conflicts" | "staged" | "unstaged">;
@@ -43,6 +47,11 @@ export function forgetRepoViewState(path: string) {
 
 export function hasRepoViewState(path: string) {
   return views.has(path);
+}
+
+export function rememberedCommitFile(path: string, commit: string) {
+  const saved = readRepoViewState(path).commitFile;
+  return saved?.commit === commit ? saved.file : undefined;
 }
 
 export function packRepoViewState(path: string): string | null {

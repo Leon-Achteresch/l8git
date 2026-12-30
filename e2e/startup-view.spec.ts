@@ -39,6 +39,28 @@ test("the last view is visible, scrolled and inert before the app has loaded", a
   await expect(page.locator("#root")).toBeEmpty();
 });
 
+test("scroll places survive a restart and a changed view does no harm", async ({ page }) => {
+  await page.route("http://startup.test/**", route => route.fulfill({ contentType: "text/html", body: shell }));
+  await page.goto("http://startup.test/");
+  const result = await page.evaluate(async source => {
+    const { applyScroll, readScroll } = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+    const root = document.getElementById("root")!;
+    const box = '<div class="box" style="width:50px;height:50px;overflow:auto"><div style="width:500px;height:500px"></div></div>';
+    const fill = (html: string) => { root.innerHTML = html; return [...root.querySelectorAll(".box")]; };
+    const boxes = fill(`<p>one</p>${box}<section>${box}</section>`);
+    boxes[0].scrollTop = 40;
+    boxes[1].scrollTo(30, 20);
+    const saved = JSON.parse(JSON.stringify(readScroll(root)));
+    const again = fill(`<p>one</p>${box}<section>${box}</section>`);
+    applyScroll(root, saved);
+    const places = again.map(node => [node.scrollTop, node.scrollLeft]);
+    const [other] = fill(box);
+    applyScroll(root, saved);
+    return { places, other: other.scrollTop };
+  }, startupView);
+  expect(result).toEqual({ places: [[40, 0], [20, 30]], other: 0 });
+});
+
 test("the saved density, text size and motion setting apply before the first paint", async ({ page }) => {
   await page.route("http://startup.test/**", route => route.fulfill({ contentType: "text/html", body: shell }));
   await page.goto("http://startup.test/");

@@ -94,6 +94,28 @@ it("returns to the selection and scroll position shown by the saved picture", as
   expect(readRepoViewState("/r")).toEqual(view);
 });
 
+it("reads the commit and file of the saved picture while the page is still loading", async () => {
+  vi.stubGlobal("document", { getElementById: () => null });
+  const commit = "c".repeat(40);
+  const files = ["a.ts", "b.ts"].map(path => ({ path, additions: 1, deletions: 0, binary: false }));
+  saveRepoViewState("/r", {
+    workspaceTab: "history",
+    historySelection: { selectedHash: commit, selectedHashes: new Set([commit]), anchorHash: commit, cursorHash: commit },
+    commitFile: { commit, file: "b.ts" },
+  });
+  const resume = packRepoViewState("/r")!;
+  forgetRepoViewState("/r");
+  invoke.mockImplementation(async (command: string) =>
+    command === "repo_commit_inspect" ? { header: "", files } : command === "repo_commit_file_diff" ? { diff: "x", is_binary: false } : [],
+  );
+  await prepare({ repo: REPO, pending: false, resume });
+  expect(invoke.mock.calls.filter(([command]) => command === "repo_commit_file_diff")).toEqual([
+    ["repo_commit_file_diff", { path: "/r", commit, file: "b.ts" }],
+  ]);
+  forgetRepoViewState("/r");
+  vi.unstubAllGlobals();
+});
+
 it("starts normally when the saved view is damaged", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await prepare({ repo: REPO, pending: false, resume: "{broken" });

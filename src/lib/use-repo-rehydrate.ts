@@ -2,13 +2,32 @@ import { useEffect, useRef } from "react";
 import { useRepoStore } from "@/lib/repo-store";
 import { isPreviewRepo } from "@/lib/preview-repo";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { unpackRepoViewState } from "@/lib/repo-view-state";
-import { scheduleStartupServices } from "@/lib/startup-services";
+import { tokenizeAgentCode } from "@/lib/agents/agent-code-highlighter";
+import { languageFromPath } from "@/lib/agents/agent-code-types";
+import { prepareCommitDetails } from "@/lib/commit-details";
+import { readRepoViewState, rememberedCommitFile, unpackRepoViewState } from "@/lib/repo-view-state";
+import { restoreBeforeReveal, scheduleStartupServices } from "@/lib/startup-services";
 import { matchesStartupRepo, takeStartupData, type StartupRepo } from "@/lib/startup-data";
+import { applyScroll } from "@/lib/startup-view";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
+
+const WARM_CHARS = 3000;
 
 let preparedPath: string | null = null;
 let pollPreparedPath: string | null = null;
+
+async function resumeView(path: string, packed: string) {
+  unpackRepoViewState(packed);
+  const { workspaceTab, historySelection, startScroll } = readRepoViewState(path);
+  const root = document.getElementById("root");
+  if (root && startScroll) restoreBeforeReveal(() => applyScroll(root, startScroll));
+  const commit = historySelection?.selectedHash;
+  if (workspaceTab !== "history" || !commit) return;
+  const file = rememberedCommitFile(path, commit);
+  if (file) void tokenizeAgentCode("", languageFromPath(file)).catch(() => {});
+  const shown = await prepareCommitDetails(path, commit, file);
+  if (shown?.diff) await tokenizeAgentCode(shown.diff.slice(0, WARM_CHARS), languageFromPath(shown.file));
+}
 
 /** Start native reads alongside the first React render, not in its passive effects. */
 export function prepareStartupRepository() {
@@ -24,7 +43,7 @@ export function prepareStartupRepository() {
     });
   };
   const startup = takeStartupData();
-  if (startup?.resume) unpackRepoViewState(startup.resume);
+  if (startup?.resume) void resumeView(activePath, startup.resume).catch(() => {});
   if (startup?.pending) {
     void invoke<StartupRepo | null>("startup_repository").catch(() => null).then(repo => {
       if (useRepoStore.getState().activePath !== activePath) return;

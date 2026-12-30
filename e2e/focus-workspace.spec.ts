@@ -246,12 +246,16 @@ test('shows one repository as a name and several as tabs, and restores each one'
   await expect(header(page).getByRole('button', { name: /Browse open repositories/ })).toHaveCount(0);
   await commit(page, 2).click();
   await expectSelected(page, 2);
+  const secondFile = details(page).locator('[data-file-path]').nth(1);
+  await secondFile.click();
+  await expect(secondFile).toHaveAttribute('aria-pressed', 'true');
   await tabs.filter({ hasText: 'atlas-api' }).click();
   await expect(changes(page)).toHaveText('No changes');
   await expect(list(page).getByText('Return the page size with every list')).toBeVisible();
   await expect(details(page).getByText('Return the page size with every list', { exact: true })).toBeVisible();
   await tabs.filter({ hasText: 'atlas-web' }).click();
   await expectSelected(page, 2);
+  await expect(secondFile).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('shows the page name and a way back outside the repository', async ({ page }) => {

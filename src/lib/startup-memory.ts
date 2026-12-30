@@ -2,9 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { useLocalePrefs } from "@/lib/locale-prefs";
 import { useRepoStore } from "@/lib/repo-store";
-import { packRepoViewState } from "@/lib/repo-view-state";
+import { packRepoViewState, saveRepoViewState } from "@/lib/repo-view-state";
 import { router } from "@/lib/router";
-import { debounceIdle, serializeView, startupViewKey, viewIsLive } from "@/lib/startup-view";
+import { debounceIdle, readScroll, serializeView, startupViewKey, viewIsLive } from "@/lib/startup-view";
 import { getStoredTheme, THEME_EVENT } from "@/lib/theme";
 import { useUiStore } from "@/lib/ui-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
@@ -29,7 +29,10 @@ function currentView() {
 
 function currentResume() {
   const { activePath } = useRepoStore.getState();
-  return activePath && packRepoViewState(activePath);
+  const root = document.getElementById("root");
+  if (!activePath || !root) return null;
+  saveRepoViewState(activePath, { startScroll: readScroll(root) });
+  return packRepoViewState(activePath);
 }
 
 let sent = "";

@@ -27,6 +27,12 @@ function startServices() {
     .catch(error => console.error("[l8git] App menu startup failed", error));
 }
 
+let restore: (() => void) | undefined;
+
+export function restoreBeforeReveal(run: () => void) {
+  restore = run;
+}
+
 let revealed = false;
 let revealFallback: ReturnType<typeof setTimeout> | undefined;
 
@@ -53,23 +59,35 @@ export function scheduleStartupServices(): () => void {
   let idle: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  const input = new AbortController();
   const run = () => {
     if (!disposed) startServices();
   };
   const settle = (framesLeft: number) => {
+    cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       if (framesLeft > 0 && document.querySelector('[aria-busy="true"]')) return settle(framesLeft - 1);
+      restore?.();
+      restore = undefined;
       frame = requestAnimationFrame(() => {
+        input.abort();
         revealStartupView();
         if (typeof requestIdleCallback === "function") idle = requestIdleCallback(run, { timeout: 5000 });
         else timer = setTimeout(run, 0);
       });
     });
   };
+  for (const type of ["pointerdown", "keydown"]) {
+    addEventListener(type, () => {
+      restore = undefined;
+      settle(0);
+    }, { capture: true, once: true, signal: input.signal });
+  }
   settle(MAX_HOLD_FRAMES);
   return () => {
     disposed = true;
     scheduled = false;
+    input.abort();
     cancelAnimationFrame(frame);
     if (idle !== undefined) cancelIdleCallback(idle);
     if (timer !== undefined) clearTimeout(timer);
