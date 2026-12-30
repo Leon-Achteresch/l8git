@@ -83,7 +83,7 @@ export function SubmoduleAddDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("submoduleAdd.aria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div

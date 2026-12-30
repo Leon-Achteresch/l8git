@@ -194,7 +194,7 @@ export function AllReposTable({ paths }: { paths: string[] }) {
                     <TableRow
                       key={r.path}
                       {...staggerEnter(i)}
-                      className="relative cursor-pointer border-border/40 hover:bg-muted/40 focus-within:bg-muted/40"
+                      className="relative border-border/40 hover:bg-muted/40 focus-within:bg-muted/40"
                     >
                       <TableCell className="py-2.5 pr-3">
                         <button type="button" onClick={() => onOpen(r.path)}

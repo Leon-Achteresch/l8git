@@ -13,7 +13,7 @@ export function PrReviewersPopover({ reviewers }: { reviewers: PrReviewer[] }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer hover:opacity-80 transition-opacity"
+          className="flex items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring hover:opacity-80 transition-opacity"
           title={t("prInspect.reviewerTitle")}
         >
           {shown.length === 0 ? (

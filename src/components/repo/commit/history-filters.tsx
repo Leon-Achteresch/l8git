@@ -234,7 +234,7 @@ export function HistoryFilters({ path, value, commits, onChange, compact = false
               {dirty && <Button type="button" size="xs" variant="ghost" onClick={() => setDraft(value)}>{t('historyFilters.discardDraft')}</Button>}
             </div>
             <details className="text-xs text-muted-foreground">
-              <summary className="w-fit cursor-pointer hover:text-foreground">{t('historyFilters.searchHelp')}</summary>
+              <summary className="w-fit hover:text-foreground">{t('historyFilters.searchHelp')}</summary>
               <p className="mt-1 max-w-3xl leading-relaxed">{t('historyFilters.searchHelpText')}</p>
             </details>
           </div>

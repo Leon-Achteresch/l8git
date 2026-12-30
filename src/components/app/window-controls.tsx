@@ -39,7 +39,7 @@ export function WindowControls() {
   if (!IS_TAURI) return null;
 
   const base =
-    "inline-flex h-full w-[46px] items-center justify-center text-muted-foreground transition-colors cursor-pointer hover:bg-muted hover:text-foreground";
+    "inline-flex h-full w-[46px] items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
   return (
     <div

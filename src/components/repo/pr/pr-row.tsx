@@ -57,7 +57,7 @@ export const PrRow = memo(function PrRow({
         active={selected}
         onClick={() => onSelect(pr.number)}
         className={[
-          "group relative items-start rounded-xl border px-3 py-2.5 transition-all cursor-pointer",
+          "group relative items-start rounded-xl border px-3 py-2.5 transition-all",
           selected
             ? "border-primary/50 bg-primary/8 shadow-xs"
             : "border-transparent bg-transparent hover:border-border/60 hover:bg-muted/30",

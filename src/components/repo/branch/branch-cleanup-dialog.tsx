@@ -53,7 +53,7 @@ const CandidateRow = memo(function CandidateRow({
         />
         <label
           htmlFor={rowId}
-          className="min-w-0 flex-1 cursor-pointer truncate font-mono text-[0.75rem] text-foreground"
+          className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-foreground"
           title={candidate.name}
         >
           {candidate.name}
@@ -83,7 +83,7 @@ const CandidateRow = memo(function CandidateRow({
           <label
             htmlFor={`${rowId}-remote`}
             className={cn(
-              "min-w-0 flex-1 cursor-pointer truncate text-[0.6875rem] text-muted-foreground",
+              "min-w-0 flex-1 truncate text-[0.6875rem] text-muted-foreground",
               !checked && "opacity-60",
             )}
           >
@@ -257,7 +257,7 @@ export function BranchCleanupDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("branchCleanup.title")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div

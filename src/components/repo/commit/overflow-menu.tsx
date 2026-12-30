@@ -58,7 +58,7 @@ export function MenuSubmenu({
 }) {
   return (
     <MenuPrimitive.Sub>
-      <MenuPrimitive.SubTrigger className="flex cursor-pointer items-center gap-4 rounded-md py-1 pr-1.5 pl-7 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent">
+      <MenuPrimitive.SubTrigger className="flex items-center gap-4 rounded-md py-1 pr-1.5 pl-7 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent">
         {label}
         <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
           {value}

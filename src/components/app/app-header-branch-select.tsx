@@ -188,8 +188,8 @@ export function AppHeaderBranchSelect({ className, still = false }: { className?
             disabled
               ? !unborn && "opacity-50"
               : still
-                ? "cursor-pointer transition-colors"
-                : "cursor-pointer transition-[scale] duration-100 hover:bg-muted/50 active:scale-95",
+                ? "transition-colors"
+                : "transition-[scale] duration-100 hover:bg-muted/50 active:scale-95",
             className,
           )}
         >

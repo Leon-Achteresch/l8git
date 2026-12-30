@@ -772,7 +772,6 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
                   <SectionHeader
                     key={vi.key}
                     style={style}
-                    separated={vi.index > 0}
                     collapsed={collapsed.has(item.id)}
                     label={item.label}
                     count={item.count}
@@ -886,7 +885,6 @@ function SectionHeader({
   label,
   count,
   collapsed,
-  separated,
   conflict,
   onToggle,
   className,
@@ -896,7 +894,6 @@ function SectionHeader({
   label: string;
   count: number;
   collapsed: boolean;
-  separated: boolean;
   conflict?: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -904,13 +901,13 @@ function SectionHeader({
   return (
     <div
       {...props}
-      className={`flex items-center px-1.5 ${separated ? "border-t border-border/60" : ""} ${className ?? ""}`}
+      className={`flex items-center px-1.5 ${className ?? ""}`}
     >
       <button
         type="button"
         aria-expanded={!collapsed}
         onClick={onToggle}
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center rounded-lg text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex h-full min-w-0 flex-1 items-center rounded-lg text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="flex w-7 shrink-0 justify-center text-muted-foreground">
           <MorphIcon icon={collapsed ? ChevronRightData : ChevronDownData} className="size-3.5" />

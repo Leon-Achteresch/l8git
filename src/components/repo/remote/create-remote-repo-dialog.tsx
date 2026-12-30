@@ -174,7 +174,7 @@ export function CreateRemoteRepoDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("createRemote.dialogAria")}
-      className="fixed inset-0 z-[110] grid place-items-center bg-black/50 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[110] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={(e) => {
         e.stopPropagation();
         dismiss();

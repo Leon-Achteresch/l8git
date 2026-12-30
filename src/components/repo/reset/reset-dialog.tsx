@@ -82,7 +82,7 @@ export function ResetDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("reset.dialogAriaLabel")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div
@@ -119,7 +119,7 @@ export function ResetDialog({
               <label
                 key={m.value}
                 className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                  "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
                   mode === m.value
                     ? m.danger
                       ? "border-destructive/60 bg-destructive/5"

@@ -131,7 +131,7 @@ export function CommitInspectSummary({
             title={`${t("reflog.copyHash")}\n${commitHash}`}
             aria-label={`${t("reflog.copyHash")}: ${commitHash.slice(0, 8)}`}
             onClick={() => void copyText(commitHash, t("reflog.hashCopied"), t("crash.copyFailed"))}
-            className="-mx-1 flex h-5 cursor-pointer items-center gap-1 rounded-md px-1 font-mono outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="-mx-1 flex h-5 items-center gap-1 rounded-md px-1 font-mono outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             {commitHash.slice(0, 8)}
             <Copy aria-hidden className="size-3" />

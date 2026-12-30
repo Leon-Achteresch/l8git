@@ -23,7 +23,7 @@ import { FilePathLabel, PATH_DETAIL } from "./file-path-label";
 export const TREE_INDENT_PX = 14;
 
 export const rowSurface = (selected: boolean, inMultiSelection = false) =>
-  "group mx-1.5 flex h-full cursor-pointer select-none items-center rounded-lg pr-2 text-[0.8125rem] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring " +
+  "group mx-1.5 flex h-full select-none items-center rounded-lg pr-2 text-[0.8125rem] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring " +
   (selected ? "bg-accent" : inMultiSelection ? "bg-accent/60" : "hover:bg-muted");
 
 // Cache interpolated label templates per translator identity so pooled file rows
@@ -90,7 +90,7 @@ function FileRowInner({
       <button
         type="button"
         tabIndex={-1}
-        className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex h-full w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
         disabled={embedded}
         aria-label={toggleLabel}
         title={toggleLabel}
@@ -121,7 +121,7 @@ function FileRowInner({
             e.stopPropagation();
             onDiscard(row.id);
           }}
-          className="ml-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 outline-none hover:text-destructive focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+          className="ml-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 outline-none hover:text-destructive focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Undo2 className="size-3.5" />
         </button>

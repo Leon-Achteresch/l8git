@@ -50,11 +50,11 @@ function splitRemote(name: string): { prefix: string; rest: string } {
 }
 
 const ROW_BASE_CLASS =
-  "group/row relative flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-xl py-1.5 pl-2 pr-1.5 text-[0.8125rem] outline-none transition-[background-color,box-shadow,color,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:ring-1 focus-visible:ring-ring";
+  "group/row relative flex min-w-0 max-w-full items-center gap-2 rounded-xl py-1.5 pl-2 pr-1.5 text-[0.8125rem] outline-none transition-[background-color,box-shadow,color,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:ring-1 focus-visible:ring-ring";
 const ROW_CURRENT_CLASS = `${ROW_BASE_CLASS} bg-background font-medium text-foreground shadow-[0_1px_2px_rgb(54_44_24/0.08),0_0_0_1px_rgb(54_44_24/0.05)] dark:bg-white/10 dark:shadow-none`;
 const ROW_INACTIVE_CLASS = `${ROW_BASE_CLASS} text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground`;
 const COMPACT_ROW_CLASS =
-  "group/row relative flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-[0.8125rem] text-foreground outline-none hover:bg-foreground/[0.04] focus-visible:ring-1 focus-visible:ring-ring";
+  "group/row relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-[0.8125rem] text-foreground outline-none hover:bg-foreground/[0.04] focus-visible:ring-1 focus-visible:ring-ring";
 
 function BranchRowInner({
   path,

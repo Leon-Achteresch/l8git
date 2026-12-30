@@ -1648,7 +1648,8 @@ export function AppCommandPalette({ open, setOpen, request }: {
     <>
       <Dialog shielded open={open} onOpenChange={setOpenTracked}>
         <DialogContent
-          className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-3xl"
+          position="top"
+          className="flex max-h-[min(32rem,calc(100vh-6rem))] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-2xl"
           showCloseButton={false}
           onEscapeKeyDown={(event) => escapeRef.current?.(event)}
           onKeyDownCapture={ignoreKeyWhenClosed}

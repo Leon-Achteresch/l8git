@@ -123,7 +123,7 @@ export function WorktreeAddDialog({
   if (!open) return null;
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={t("worktreeAdd.aria")} className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={dismiss}>
+    <div role="dialog" aria-modal="true" aria-label={t("worktreeAdd.aria")} className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45" onClick={dismiss}>
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <header className="mb-3 flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold">{t("worktreeAdd.title")}</h2>

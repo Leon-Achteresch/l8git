@@ -55,7 +55,7 @@ export function TagSection({
 
   return (
     <section
-      className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden"
+      className="flex w-full min-w-0 max-w-full flex-col overflow-x-clip"
       onContextMenu={(event) => {
         if (!path || event.defaultPrevented) return;
         const row = (event.target as Element | null)?.closest<HTMLElement>("[data-tag-name]");

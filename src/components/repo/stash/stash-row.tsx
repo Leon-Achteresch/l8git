@@ -37,7 +37,7 @@ export function StashRow({
       active={selected}
       aria-pressed={selected}
       onClick={onSelect}
-      className="cursor-pointer items-start rounded-lg"
+      className="items-start rounded-lg"
     >
       <Archive className="mt-0.5 opacity-70" />
       <div className="min-w-0 flex-1">

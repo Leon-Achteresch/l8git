@@ -56,7 +56,7 @@ export function RepoLanguageStats({
       role="dialog"
       aria-modal="true"
       aria-label={t("languageStats.dialogAria")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={onClose}
     >
       <div

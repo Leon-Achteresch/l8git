@@ -40,7 +40,7 @@ function DiscardFilePreview({ file }: { file: DiscardFilePlan }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return <details className="mb-1 ml-7 rounded border border-border/40 px-2 py-1" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer text-[0.6875rem] text-muted-foreground">{t("commitActions.previewChanges")}</summary>
+    <summary className="text-[0.6875rem] text-muted-foreground">{t("commitActions.previewChanges")}</summary>
     {open && <DiscardPreviewPages key={file.diff?.fingerprint} file={file} />}
   </details>;
 }
@@ -72,7 +72,7 @@ export function CommitDiscardDialog({ plan, busy, error, onClose, onConfirm, onS
           {plan?.files.map((file) => {
             const totals = discardFileTotals(file);
             return <li key={file.path}>
-              <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1.5 hover:bg-muted/40">
+              <label className="flex items-start gap-2 rounded-md px-1 py-1.5 hover:bg-muted/40">
                 <Checkbox checked={included.has(file.path)} disabled={busy} aria-label={t("commitActions.includeDiscardFile", { path: file.path })} onCheckedChange={(checked) => setIncluded((previous) => {
                   const next = new Set(previous); if (checked === true) next.add(file.path); else next.delete(file.path); return next;
                 })} className="mt-0.5" />

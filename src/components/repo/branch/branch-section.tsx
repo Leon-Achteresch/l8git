@@ -171,7 +171,7 @@ export function BranchSection({
 
   return (
     <section
-      className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden"
+      className="flex w-full min-w-0 max-w-full flex-col overflow-x-clip"
       onContextMenu={(event) => {
         if (!path || event.defaultPrevented) return;
         const row = (event.target as Element | null)?.closest<HTMLElement>("[data-branch-name]");
@@ -242,7 +242,7 @@ export function BranchSection({
         <>
           {grouping.flat.length > 0 && (
             <ChunkedList
-              className="mb-0.5 min-w-0"
+              className={compact ? "min-w-0" : "mb-0.5 min-w-0"}
               rowsClassName={compact ? "" : "space-y-0.5"}
               gap={compact ? "0px" : "0.125rem"}
               rowRem={compact ? COMPACT_ROW_REM : BRANCH_ROW_REM}
@@ -276,7 +276,7 @@ export function BranchSection({
                     </span>
                   </AccordionTrigger>
                   )}
-                  <AccordionContent className="pb-0 pt-0 [&>div]:pb-1 [&>div]:pt-0.5">
+                  <AccordionContent className={compact ? "[&>div]:pt-0 [&>div]:pb-0" : "pb-0 pt-0 [&>div]:pb-1 [&>div]:pt-0.5"}>
                     <ChunkedList
                       className={compact ? "min-w-0 pl-4" : "min-w-0 pl-1"}
                       rowsClassName={compact ? "" : "space-y-0.5"}

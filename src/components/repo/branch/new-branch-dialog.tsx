@@ -142,7 +142,7 @@ export function NewBranchDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("newBranchDialog.dialogAria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div
@@ -206,7 +206,7 @@ export function NewBranchDialog({
           <label
             className={cn(
               "flex items-center gap-2 text-sm",
-              fromCommit ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+              fromCommit ? "opacity-50" : "",
             )}
           >
             <Checkbox
@@ -218,7 +218,7 @@ export function NewBranchDialog({
               parent: (fromCommit ? "" : base.trim()) || currentName || "HEAD",
             })}
           </label>
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={!fromCommit && asStackBranch ? true : checkoutAfter}
               disabled={!fromCommit && asStackBranch}

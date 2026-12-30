@@ -64,7 +64,7 @@ function AlertDialogOverlay({
     >
       <m.div
         className={cn(
-          "fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs",
+          "fixed inset-0 z-50 bg-black/20 dark:bg-black/45",
           className
         )}
         variants={overlayVariants}

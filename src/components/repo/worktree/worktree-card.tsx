@@ -123,7 +123,7 @@ export const WorktreeCard = memo(function WorktreeCard({
       onClick={() => onSelectPath(selected ? null : entry.path)}
       disabled={busy}
       className={cn(
-        "group relative block cursor-pointer overflow-hidden rounded-xl border",
+        "group relative block overflow-hidden rounded-xl border",
         "px-3.5 py-3",
         selected
           ? "border-primary/30 bg-primary/8 shadow-sm ring-1 ring-primary/20"

@@ -88,7 +88,7 @@ const JobRow = memo(function JobRow({ job }: { job: WorkflowJob }) {
   return (
     <div className="flex flex-col">
       <div
-        className="group flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/30"
+        className="group flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/30"
         onClick={() => job.steps.length > 0 && setStepsOpen((o) => !o)}
       >
         <RunStatusIcon status={job.status} conclusion={job.conclusion} size="sm" />
@@ -247,7 +247,7 @@ export const WorkflowRunRow = memo(function WorkflowRunRow({
     >
       {/* ── Main row ── */}
       <div
-        className="ci-run-main flex cursor-pointer items-start gap-3"
+        className="ci-run-main flex items-start gap-3"
         aria-label={`${run.name} #${run.run_number} · ${key.replace(/_/g, " ")}`}
         role="button"
         tabIndex={0}

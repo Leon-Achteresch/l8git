@@ -76,7 +76,7 @@ export function CiCheckRow({
   return (
     <m.div className="ci-check-row group flex flex-col rounded-xl border border-border/60 bg-background p-3 transition-colors hover:bg-muted/30">
       <div
-        className="flex cursor-pointer items-center gap-4"
+        className="flex items-center gap-4"
         role="button"
         tabIndex={0}
         aria-expanded={expanded}

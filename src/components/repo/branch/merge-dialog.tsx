@@ -158,7 +158,7 @@ export function MergeDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("merge.dialogAria")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div
@@ -195,7 +195,7 @@ export function MergeDialog({
                 <label
                   key={s.id}
                   className={cn(
-                    "flex cursor-pointer items-start gap-2 rounded-md border border-border p-2 text-sm transition-colors",
+                    "flex items-start gap-2 rounded-md border border-border p-2 text-sm transition-colors",
                     checked ? "border-primary bg-accent/40" : "hover:bg-accent/30",
                   )}
                 >
@@ -216,7 +216,7 @@ export function MergeDialog({
             <div className="grid gap-2">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="merge-msg">{t("merge.messageLabel")}</Label>
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Checkbox
                     checked={useCustomMessage}
                     onCheckedChange={(checked) => setUseCustomMessage(checked === true)}

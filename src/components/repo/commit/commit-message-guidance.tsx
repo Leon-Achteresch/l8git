@@ -238,7 +238,7 @@ export function CommitCleanupNotes() {
   const { t } = useTranslation();
   return (
     <details className="space-y-1.5 border-t border-border/60 pt-2 text-muted-foreground">
-      <summary className="cursor-pointer rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {t("commitGuidance.cleanup.title")}
       </summary>
       <p>{t("commitGuidance.cleanup.input")}</p>

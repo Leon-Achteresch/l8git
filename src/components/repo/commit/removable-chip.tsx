@@ -33,7 +33,7 @@ export function RemovableChip({
           disabled={disabled}
           onClick={onRemove}
           aria-label={`${t("common.remove")}: ${label}`}
-          className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+          className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
         >
           <X className="size-3" aria-hidden />
         </button>

@@ -52,7 +52,7 @@ export const CommitInspectFileItem = memo(function CommitInspectFileItem({
       title={file.previous_path ? `${file.previous_path} → ${file.path}` : file.path}
       aria-pressed={isSelected}
       onClick={() => onSelect(isSelected ? null : file.path)}
-      className={`group grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring @[15rem]:grid-cols-[auto_minmax(0,1fr)_auto] ${
+      className={`group grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring @[15rem]:grid-cols-[auto_minmax(0,1fr)_auto] ${
         isSelected ? "bg-primary/15 text-primary ring-1 ring-primary/20" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
       }`}
     >

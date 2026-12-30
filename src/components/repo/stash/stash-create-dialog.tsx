@@ -64,7 +64,7 @@ export function StashCreateDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("stash.createAriaDialog")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div
@@ -97,14 +97,14 @@ export function StashCreateDialog({
               className="resize-none"
             />
           </div>
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={includeUntracked}
               onCheckedChange={(checked) => setIncludeUntracked(checked === true)}
             />
             {t("stash.includeUntracked")}
           </label>
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={keepIndex}
               onCheckedChange={(checked) => setKeepIndex(checked === true)}

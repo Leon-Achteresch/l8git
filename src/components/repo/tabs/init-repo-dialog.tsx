@@ -81,7 +81,7 @@ export function InitRepoDialog({
       role="dialog"
       aria-modal="true"
       aria-label={t("initRepo.dialogAriaLabel")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
       onClick={dismiss}
     >
       <div

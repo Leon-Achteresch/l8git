@@ -235,7 +235,7 @@ export const BranchTree = memo(function BranchTree({
       )}
 
       <ScrollArea className="min-h-0 min-w-0 flex-1">
-        <div className="w-full min-w-0 max-w-full overflow-x-hidden px-1.5 pb-3 pt-0.5">
+        <div className="w-full min-w-0 max-w-full overflow-x-clip px-1.5 pb-3 pt-0.5">
           <Accordion
             type="multiple"
             value={
