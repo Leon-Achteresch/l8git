@@ -73,7 +73,7 @@ export function CommitInspectSummary({
   const dateLabel = t("commitInspect.authorDate");
 
   return (
-    <header className="flex max-h-[45%] shrink-0 select-text flex-col gap-1.5 border-b border-border/60 px-4 py-3">
+    <header className="flex max-h-[45%] shrink-0 select-text flex-col gap-1.5 border-b border-border/60 px-3 py-3">
       <div className="flex shrink-0 items-start gap-2">
         {header === null ? (
           <p role="status" className="min-w-0 flex-1 text-[0.8125rem] leading-5 text-muted-foreground">

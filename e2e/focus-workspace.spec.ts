@@ -298,6 +298,22 @@ test('stays quiet in a clean repository', async ({ page }) => {
   expect(await controls.count()).toBeLessThanOrEqual(9);
 });
 
+test('commit files sit above the diff in a narrow window and next to it in a wide one', async ({ page }) => {
+  await open(page, 'focus', { width: 1280, height: 800 });
+  await commit(page, 1).click();
+  await expectSelected(page, 1);
+  const file = details(page).locator('[data-file-path]').last();
+  const diff = details(page).locator('[data-diff-scroller]');
+  const boxes = async () => ({ file: (await file.boundingBox())!, diff: (await diff.boundingBox())! });
+  await expect(diff).toBeVisible();
+  const narrow = await boxes();
+  expect(narrow.file.y + narrow.file.height).toBeLessThan(narrow.diff.y);
+  expect(narrow.diff.y - narrow.file.y - narrow.file.height).toBeLessThan(80);
+  expect(Math.abs(narrow.file.width - narrow.diff.width)).toBeLessThan(24);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await expect.poll(async () => { const wide = await boxes(); return wide.file.x + wide.file.width <= wide.diff.x; }).toBe(true);
+});
+
 test('Escape closes blame first and then goes back to the list', async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
@@ -342,6 +358,51 @@ test('finishes a commit although another row is clicked right after the shortcut
   await expect.poll(() => calls(page, 'commit_changes')).toMatchObject([{ message: 'Commit and move on' }]);
 });
 
+test('a running commit stays locked after leaving and coming back', async ({ page }) => {
+  await open(page);
+  await message(page).fill('Commit with a slow hook');
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command !== 'commit_changes') return invoke(command, args);
+      window.__L8GIT_TEST_CALLS__?.push({ command, args });
+      await new Promise<void>(resolve => window.addEventListener('release-hook', () => resolve(), { once: true }));
+      return null;
+    };
+  });
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect.poll(() => calls(page, 'commit_changes')).toHaveLength(1);
+  await commit(page, 2).click();
+  await expectSelected(page, 2);
+  await changes(page).click();
+  await expect(message(page)).toHaveValue('Commit with a slow hook');
+  await expect(message(page)).not.toBeEditable();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-hook')));
+  await expect(message(page)).toHaveValue('');
+  await expect(message(page)).toBeEditable();
+  expect(await calls(page, 'commit_changes')).toHaveLength(1);
+});
+
+test('says why a commit did not happen although the panel was left', async ({ page }) => {
+  await open(page);
+  await message(page).fill('Commit without files');
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command !== 'repo_status') return invoke(command, args);
+      await new Promise<void>(resolve => window.addEventListener('release-commit', () => resolve(), { once: true }));
+      return [];
+    };
+  });
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await commit(page, 3).click();
+  await expectSelected(page, 3);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-commit')));
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Stage the changes you want to commit.' })).toBeVisible();
+  expect(await calls(page, 'commit_changes')).toEqual([]);
+});
+
 test('keeps unsaved text of the file editor while another commit is shown', async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
@@ -368,6 +429,33 @@ test('keeps unsaved text of the file editor while another commit is shown', asyn
   await page.keyboard.press(`${await page.evaluate(() => navigator.userAgent.includes('Macintosh') ? 'Meta' : 'Control')}+z`);
   await expect(save).toHaveCount(0);
   await expect(modified).not.toContainText('draft');
+});
+
+test('unsaved text never hides that the file changed on disk meanwhile', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    let disk = 'working';
+    window.addEventListener('agent-writes', () => { disk = 'written by an agent'; });
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'repo_file_content_at') return 'committed';
+      return command === 'repo_read_file' ? disk : invoke(command, args);
+    };
+  });
+  await chooseDiffOption(page, 'Edit', 'menuitemradio');
+  const modified = page.locator('.monaco-diff-editor .modified .view-lines[role="presentation"]');
+  await expect(modified).toContainText('working');
+  await modified.click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' draft');
+  await commit(page, 2).click();
+  await expectSelected(page, 2);
+  await page.evaluate(() => window.dispatchEvent(new Event('agent-writes')));
+  await changes(page).click();
+  await expect(modified).toContainText('working draft');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Compare with disk', exact: true }).click();
+  await expect(page.locator('.monaco-diff-editor .original .view-lines[role="presentation"]')).toContainText('written by an agent');
 });
 
 test('a remembered file filter does not take the keyboard away from the list', async ({ page }) => {

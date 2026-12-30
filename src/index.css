@@ -626,6 +626,7 @@
 
 .terminal-viewport .xterm-viewport {
   overflow-y: auto !important;
+  background-color: transparent !important;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent) transparent;
 }
@@ -751,7 +752,7 @@ html[data-window-inactive="true"] .l8-shimmer {
   *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }
@@ -761,7 +762,7 @@ html[data-animations="off"] *::before,
 html[data-animations="off"] *::after {
   animation-duration: 0.001ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.001ms !important;
+  transition: none !important;
   scroll-behavior: auto !important;
 }
 

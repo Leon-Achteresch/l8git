@@ -466,7 +466,7 @@ export const CommitComposer = memo(function CommitComposer({
         ) : null}
 
         <div className="flex flex-wrap items-end justify-end gap-2">
-          <div className="min-w-0 flex-1 basis-80 rounded-lg border border-border bg-background focus-within:border-ring">
+          <div className="min-w-0 flex-1 basis-[32rem] rounded-lg border border-border bg-background focus-within:border-ring">
             <div className="flex h-[2.125rem] items-center gap-1 pl-3 pr-1">
               <Input
                 ref={subjectRef}

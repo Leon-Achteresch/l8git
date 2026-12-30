@@ -4,18 +4,27 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import { useContainerSize } from "@/hooks/use-container-size";
 import { filterChangedFiles } from "@/lib/file-path-filter";
-import { useMemo, useRef, type ReactNode } from "react";
-import { useDefaultLayout } from "react-resizable-panels";
+import { commitPanelOrientation, workspaceScale, type CommitPanelOrientation } from "@/lib/responsive-workspace";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useDefaultLayout, type GroupImperativeHandle } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
 import type { CommitChangedFile } from "./commit-inspect-file-item";
-import { InspectFileRows, type InspectFileRowsHandle } from "./commit-inspect-file-rows";
+import { InspectFileRows, ROW_HEIGHT_PX, type InspectFileRowsHandle } from "./commit-inspect-file-rows";
 import { GIT_TONE } from "./git-tone";
 
 // Below this a filter field is just noise.
 const FILTER_MIN_FILES = 6;
 // v2: the list moved from above the diff to its left.
 const LAYOUT_ID = "l8git.commit-inspect-split.v2";
+const LAYOUTS = {
+  horizontal: { id: LAYOUT_ID, sizes: { cifiles: 26, cidiff: 74 } },
+  vertical: { id: "l8git.commit-inspect-split.stacked.v1", sizes: { cifiles: 32, cidiff: 68 } },
+} as const;
+const LIST_CHROME_PX = 44;
+const FILTER_CHROME_PX = 34;
 
 export function CommitInspectFileTabs({
   files,
@@ -39,11 +48,24 @@ export function CommitInspectFileTabs({
   /** Owned by the parent so the filter survives the reload spinner. */
   query: string;
   onQueryChange: (query: string) => void;
-  /** The diff pane, rendered right of the draggable split. */
+  /** The diff pane, rendered right of the draggable split, or below it in a narrow pane. */
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const layout = useDefaultLayout({ id: LAYOUT_ID, storage: localStorage });
+  const splitRef = useRef<HTMLDivElement>(null);
+  const groupRef = useRef<GroupImperativeHandle>(null);
+  const orientationRef = useRef<CommitPanelOrientation>("horizontal");
+  const { width } = useContainerSize(splitRef);
+  const scale = workspaceScale(useWorkspacePrefs((s) => s.uiScale));
+  const orientation = commitPanelOrientation(width, scale, orientationRef.current);
+  const stacked = orientation === "vertical";
+  const layout = useDefaultLayout({ id: LAYOUTS[orientation].id, storage: localStorage, onlySaveAfterUserInteractions: true });
+  const sizes = layout.defaultLayout ?? LAYOUTS[orientation].sizes;
+  useLayoutEffect(() => {
+    if (orientationRef.current === orientation) return;
+    orientationRef.current = orientation;
+    groupRef.current?.setLayout(sizes);
+  }, [orientation, sizes]);
   const totals = useMemo(() => {
     let additions = 0;
     let deletions = 0;
@@ -60,20 +82,22 @@ export function CommitInspectFileTabs({
     [files, filterable, query],
   );
   const listRef = useRef<InspectFileRowsHandle>(null);
+  const listHeight = (LIST_CHROME_PX + (filterable ? FILTER_CHROME_PX : 0) + Math.max(1, files.length) * ROW_HEIGHT_PX) * scale;
 
   return (
     <ResizablePanelGroup
-      orientation="horizontal"
+      elementRef={splitRef}
+      groupRef={groupRef}
+      orientation={orientation}
       id={LAYOUT_ID}
       className="min-h-0 flex-1"
-      defaultLayout={layout.defaultLayout}
+      defaultLayout={sizes}
       onLayoutChanged={layout.onLayoutChanged}
     >
       <ResizablePanel
         id="cifiles"
-        defaultSize="26%"
-        minSize="180px"
-        maxSize="50%"
+        minSize={stacked ? Math.min(listHeight, 92 * scale) : 180}
+        maxSize={stacked ? listHeight : "50%"}
         className="flex min-h-0 min-w-0 flex-col"
       >
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium tabular-nums">

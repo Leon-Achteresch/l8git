@@ -218,7 +218,7 @@ export function CommitInspectDetail({
   }, [loadInspect, loadFileDiff]);
 
   if (!commitHash) {
-    return <p className="px-4 py-3 text-[0.8125rem] text-muted-foreground">{t("commitInspect.pickCommit")}</p>;
+    return <p className="px-3 py-3 text-[0.8125rem] text-muted-foreground">{t("commitInspect.pickCommit")}</p>;
   }
 
   const extraTitles: Record<ExtraPanel, string> = {
@@ -277,7 +277,7 @@ export function CommitInspectDetail({
         }
       />
       {failed && (
-        <div className="px-4 py-3">
+        <div className="px-3 py-3">
           <Button variant="outline" size="sm" onClick={() => void loadInspect()}>{t("common.retry")}</Button>
         </div>
       )}
@@ -288,7 +288,7 @@ export function CommitInspectDetail({
           aria-label={extraTitles[extraPanel]}
           className="flex max-h-[35%] shrink-0 flex-col border-b border-border/60 text-xs outline-none"
         >
-          <div className="flex h-8 shrink-0 items-center justify-between gap-2 pr-2 pl-4 font-medium">
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 pr-2 pl-3 font-medium">
             {extraTitles[extraPanel]}
             <Button
               type="button"
@@ -304,7 +304,7 @@ export function CommitInspectDetail({
               <X aria-hidden />
             </Button>
           </div>
-          <div className="min-h-0 overflow-auto px-4 pb-3">
+          <div className="min-h-0 overflow-auto px-3 pb-3">
             {extraPanel === "note" && <CommitInspectNote key={inspectKey} path={path} commit={commitHash} />}
             {extraPanel === "trail" && trailTarget && <CommitDecisionTrail target={trailTarget} sha={commitHash} />}
             {extraPanel === "metadata" && (

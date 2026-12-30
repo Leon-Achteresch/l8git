@@ -27,7 +27,7 @@ import type { CommitChangedFile } from "./commit-inspect-file-item";
 import { FilePathLabel, PATH_DETAIL } from "./file-path-label";
 import { GIT_TONE } from "./git-tone";
 
-const ROW_HEIGHT_PX = 24;
+export const ROW_HEIGHT_PX = 24;
 
 export type InspectFileRowsHandle = {
   moveSelection: (event: KeyboardEvent, fromFilter: boolean) => void;
