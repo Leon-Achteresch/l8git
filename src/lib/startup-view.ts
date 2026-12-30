@@ -47,7 +47,8 @@ export function releaseHeldPress(): boolean {
   if (!press || !target || target.closest('[aria-busy="true"]')) return false;
   delete window.__L8GIT_PRESS__;
   const taken = target.closest("[data-press]") && !target.dispatchEvent(new MouseEvent("mousedown", press));
-  if (!taken) target.closest<HTMLElement>("input, textarea, [tabindex]")?.focus();
+  const place = taken ? null : target.closest<HTMLElement>('input, textarea, [tabindex="0"]');
+  place?.focus({ focusVisible: place.matches("input, textarea") } as FocusOptions);
   return true;
 }
 

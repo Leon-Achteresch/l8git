@@ -172,6 +172,7 @@ describe("startup services", () => {
       const row = {
         closest: (selector: string) => (selector.includes("busy") ? (loading ? row : null) : row),
         dispatchEvent: (event: MouseEvent) => seen.push(`${event.type} ${event.clientX}`),
+        matches: () => false,
         focus: () => seen.push("focus"),
       };
       removeCover.mockImplementation(() => seen.push("shown"));
