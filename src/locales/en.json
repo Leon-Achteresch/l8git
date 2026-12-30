@@ -842,6 +842,11 @@
     "sidebarHooks": "Sidebar: Hooks",
     "sidebarTools": "Sidebar: Tools",
     "sidebarSlot": "Sidebar panel {{index}}",
+    "sidebarToggle": "Show or hide the sidebar",
+    "branchFilter": "Filter branches in the sidebar",
+    "commitFilter": "Search commits",
+    "selectHead": "Select the current commit (HEAD)",
+    "focusCommitMessage": "Write the commit message",
     "historyCheckoutCommit": "History: Check out selected commit",
     "historyRebaseInteractive": "History: Interactive rebase from selection",
     "historyCopyHash": "History: Copy commit hash",
@@ -3791,6 +3796,19 @@
     "providerRateLimit": "Provider rate limit reached. Requests can resume at {{time}}.",
     "filteredHistory_one": "{{count}} commit loaded",
     "filteredHistory_other": "{{count}} commits loaded"
+  },
+  "focusLayout": {
+    "backTo": "Back to {{name}}",
+    "commits": "Commits",
+    "changesTitle": "Changes",
+    "changes_one": "{{count}} change",
+    "changes_other": "{{count}} changes",
+    "staged": "{{count}} staged",
+    "noChanges": "No changes",
+    "find": "Search and filter commits",
+    "listLabel": "Changes and commits",
+    "resizeCommits": "Change the width of the commit column",
+    "details": "Details"
   },
   "historyFilters": {
     "pathMergeHelp": "Git simplifies path history. It can omit a merge and a line of ancestry when the selected path matches one parent. Remove the path filter to view the graph without that path restriction. Other filters stay active.",

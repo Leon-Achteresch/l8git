@@ -842,6 +842,11 @@
     "sidebarHooks": "Barra lateral: Hooks",
     "sidebarTools": "Barra lateral: Herramientas",
     "sidebarSlot": "Panel lateral {{index}}",
+    "sidebarToggle": "Mostrar u ocultar la barra lateral",
+    "branchFilter": "Filtrar ramas en la barra lateral",
+    "commitFilter": "Buscar commits",
+    "selectHead": "Seleccionar el commit actual (HEAD)",
+    "focusCommitMessage": "Escribir el mensaje del commit",
     "historyCheckoutCommit": "Historial: hacer checkout del commit seleccionado",
     "historyRebaseInteractive": "Historial: rebase interactivo desde la selección",
     "historyCopyHash": "Historial: copiar el hash del commit",
@@ -3791,6 +3796,19 @@
     "providerRateLimit": "Provider rate limit reached. Requests can resume at {{time}}.",
     "filteredHistory_one": "{{count}} commit cargado",
     "filteredHistory_other": "{{count}} commits cargados"
+  },
+  "focusLayout": {
+    "backTo": "Volver a {{name}}",
+    "commits": "Commits",
+    "changesTitle": "Cambios",
+    "changes_one": "{{count}} cambio",
+    "changes_other": "{{count}} cambios",
+    "staged": "{{count}} preparados",
+    "noChanges": "Sin cambios",
+    "find": "Buscar y filtrar commits",
+    "listLabel": "Cambios y commits",
+    "resizeCommits": "Cambiar el ancho de la columna de commits",
+    "details": "Detalles"
   },
   "historyFilters": {
     "pathMergeHelp": "Git simplifica el historial por ruta. Puede omitir una fusión y una línea de ascendencia si la ruta seleccionada coincide con uno de sus padres. Quita el filtro de ruta para ver el gráfico sin esa restricción. Los demás filtros siguen activos.",

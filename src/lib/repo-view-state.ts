@@ -8,6 +8,7 @@ type HistorySelection = {
 type ScrollPosition = { context: string; offset: number };
 
 type RepoViewState = {
+  workspaceTab?: "commit" | "history";
   historySelection?: HistorySelection;
   selectedFile?: string | null;
   fileList?: {

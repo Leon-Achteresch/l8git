@@ -3,11 +3,13 @@ import { useHotkeys, type UseHotkeyDefinition } from "@tanstack/react-hotkeys";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
+import { focusCommitMessage, selectHead } from "@/lib/focus-actions";
 import { useHotkeyBindings, type HotkeyActionId } from "@/lib/hotkey-prefs";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { useRepoStore } from "@/lib/repo-store";
 import { useSidebarPrefs } from "@/lib/sidebar-prefs";
 import { useUiStore, type SidebarTab } from "@/lib/ui-store";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 const TAB_HOTKEY_SLOT_IDS = [
   "sidebarSlot1",
@@ -46,6 +48,7 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
   const tabOrder = useSidebarPrefs((s) => s.tabOrder);
   const hiddenTabs = useSidebarPrefs((s) => s.hiddenTabs);
   const bindings = useHotkeyBindings();
+  const focusLayout = useWorkspacePrefs((s) => s.shellLayout === "focus");
 
   const list = useMemo((): Array<UseHotkeyDefinition> => {
     const refreshActive = () => {
@@ -97,6 +100,35 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
       },
       ...sidebarHotkeys,
       {
+        hotkey: bindings.sidebarToggle,
+        callback: () => {
+          const ui = useUiStore.getState();
+          ui.setSidebarCollapsed(!ui.sidebarCollapsed);
+        },
+        options: {
+          enabled: focusLayout && !!activePath,
+          meta: { name: t("hotkeys.sidebarToggle") },
+        },
+      },
+      {
+        hotkey: bindings.selectHead,
+        callback: () => {
+          if (activePath) void selectHead(activePath);
+        },
+        options: {
+          enabled: focusLayout && !!activePath,
+          meta: { name: t("hotkeys.selectHead") },
+        },
+      },
+      {
+        hotkey: bindings.focusCommitMessage,
+        callback: () => focusCommitMessage(),
+        options: {
+          enabled: focusLayout && !!activePath,
+          meta: { name: t("hotkeys.focusCommitMessage") },
+        },
+      },
+      {
         hotkey: bindings.openRepo,
         callback: () => {
           void pickRepo();
@@ -119,6 +151,7 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
   }, [
     activePath,
     bindings,
+    focusLayout,
     hiddenTabs,
     onShowShortcuts,
     pickRepo,

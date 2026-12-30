@@ -662,7 +662,7 @@ type RepoState = {
   stashApply: (path: string, index: number, expectedHash?: string) => Promise<string>;
   stashDrop: (path: string, index: number, expectedHash?: string) => Promise<void>;
   stashBranch: (path: string, index: number, name: string, expectedHash?: string) => Promise<string>;
-  reloadSubmodules: (path: string) => Promise<void>;
+  reloadSubmodules: (path: string, quiet?: boolean) => Promise<void>;
   submoduleInit: (path: string, submodulePath?: string) => Promise<string>;
   submoduleUpdate: (
     path: string,
@@ -1968,7 +1968,7 @@ export const useRepoStore = create<RepoState>()(
         return out.trim();
       },
 
-      async reloadSubmodules(path) {
+      async reloadSubmodules(path, quiet = false) {
         set(s => ({
           submodulesLoading: { ...s.submodulesLoading, [path]: true },
         }));
@@ -1983,7 +1983,7 @@ export const useRepoStore = create<RepoState>()(
           }));
         } catch (e) {
           if (!get().paths.includes(path)) return;
-          toastError(String(e));
+          if (!quiet) toastError(String(e));
           set(s => ({
             submodulesLoading: { ...s.submodulesLoading, [path]: false },
           }));

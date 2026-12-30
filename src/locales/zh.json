@@ -842,6 +842,11 @@
     "sidebarHooks": "侧边栏：钩子",
     "sidebarTools": "侧边栏：工具",
     "sidebarSlot": "侧边栏面板 {{index}}",
+    "sidebarToggle": "显示或隐藏侧边栏",
+    "branchFilter": "在侧边栏中筛选分支",
+    "commitFilter": "搜索提交",
+    "selectHead": "选择当前提交（HEAD）",
+    "focusCommitMessage": "撰写提交信息",
     "historyCheckoutCommit": "历史：检出所选提交",
     "historyRebaseInteractive": "历史：从所选提交开始交互式变基",
     "historyCopyHash": "历史：复制提交哈希",
@@ -3791,6 +3796,19 @@
     "providerRateLimit": "Provider rate limit reached. Requests can resume at {{time}}.",
     "filteredHistory_one": "已加载 {{count}} 个提交",
     "filteredHistory_other": "已加载 {{count}} 个提交"
+  },
+  "focusLayout": {
+    "backTo": "返回 {{name}}",
+    "commits": "提交",
+    "changesTitle": "更改",
+    "changes_one": "{{count}} 个更改",
+    "changes_other": "{{count}} 个更改",
+    "staged": "{{count}} 个已暂存",
+    "noChanges": "没有更改",
+    "find": "搜索和筛选提交",
+    "listLabel": "更改和提交",
+    "resizeCommits": "调整提交列的宽度",
+    "details": "详情"
   },
   "historyFilters": {
     "pathMergeHelp": "Git 会简化路径历史。当所选路径与某个父提交一致时，Git 可能省略该合并及一条祖先路径。移除路径筛选即可查看没有该路径限制的提交图。其他筛选条件仍然有效。",
