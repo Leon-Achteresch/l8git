@@ -64,7 +64,7 @@ export async function recordVideo(options: {
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
     ctx.fillStyle = theme.text;
-    ctx.font = '600 20px "Geist Variable", system-ui, sans-serif';
+    ctx.font = '600 20px system-ui, sans-serif';
     ctx.fillText(`${options.formatDate(commit.ts)}  ·  ${commit.hash.slice(0, 7)}`, 20, top + 25, 500);
     ctx.textAlign = "right";
     ctx.fillText(options.title, VIDEO_WIDTH - 20, top + 25, 500);
@@ -74,7 +74,7 @@ export async function recordVideo(options: {
     ctx.arc(27, top + 52, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = theme.muted;
-    ctx.font = '400 16px "Geist Variable", system-ui, sans-serif';
+    ctx.font = '400 16px system-ui, sans-serif';
     const line = `${author}  ·  ${commit.subject}`;
     ctx.fillText(line.length > 140 ? `${line.slice(0, 140)}…` : line, 42, top + 53, VIDEO_WIDTH - 62);
   };

@@ -1,4 +1,3 @@
-import "./lib/preload-font";
 import "./lib/platform/tauri";
 
 import React from "react";

@@ -51,7 +51,7 @@ const DIFF_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   renderSideBySide: true,
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  fontFamily: '"Geist Mono", ui-monospace, monospace',
+  fontFamily: 'ui-monospace, monospace',
   fontSize: 12,
   lineHeight: 18,
   renderLineHighlight: "none",
@@ -73,7 +73,7 @@ const DIFF_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
 const RESULT_OPTIONS: Monaco.editor.IStandaloneEditorConstructionOptions = {
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  fontFamily: '"Geist Mono", ui-monospace, monospace',
+  fontFamily: 'ui-monospace, monospace',
   fontSize: 12,
   lineHeight: 18,
   renderLineHighlight: "line",

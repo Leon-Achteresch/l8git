@@ -140,7 +140,7 @@ export class TravelScene {
     ctx.beginPath();
     ctx.rect(box.x, box.y, box.w - 2, box.h);
     ctx.clip();
-    ctx.font = `${font} "Geist Variable", system-ui, sans-serif`;
+    ctx.font = `${font} system-ui, sans-serif`;
     if (halo) {
       ctx.strokeStyle = halo;
       ctx.lineWidth = 3;

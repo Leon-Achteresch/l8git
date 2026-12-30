@@ -1,4 +1,3 @@
-import { useOnboardingPrefs } from '@/lib/onboarding-prefs';
 import { useRepoStore, type Branch, type Commit, type RepoInfo } from '@/lib/repo-store';
 import { useUiStore } from '@/lib/ui-store';
 import { useWorkspaceStore } from '@/lib/workspace-store';
@@ -62,7 +61,6 @@ export function seedHistoryFixture(scene: string): boolean {
   const sha256Search = scene === 'sha256-search';
   const pathMerge = scene === 'history-path-merge';
   if (scene !== 'history-workflow' && !sha256Search && !pathMerge) return false;
-  useOnboardingPrefs.setState({ tourDone: true, tourActive: false, welcomeDismissed: true });
   const commits = sha256Search ? HISTORY_FIXTURE_COMMITS.slice(0, 3).map((commit, index) => ({
     ...commit,
     ...(index === 1 ? { subject: 'Café UTF-8', body: 'Crème et déjà vu.' } : {}),

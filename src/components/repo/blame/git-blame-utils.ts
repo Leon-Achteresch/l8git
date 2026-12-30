@@ -69,7 +69,7 @@ export const EDITOR_OPTIONS: Monaco.editor.IStandaloneEditorConstructionOptions 
   readOnly: true,
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, monospace',
+  fontFamily: 'ui-monospace, SFMono-Regular, monospace',
   fontSize: 13,
   lineHeight: LINE_HEIGHT,
   renderLineHighlight: "line",

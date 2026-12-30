@@ -1,4 +1,4 @@
-import { LazyMotion, MotionConfig } from "motion/react";
+import { LazyMotion, MotionConfig, MotionGlobalConfig } from "motion/react";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 
@@ -6,6 +6,12 @@ import { useAnimationPrefs } from "@/lib/animation-prefs";
 
 const loadMotionFeatures = () =>
   import("./motion-features").then((m) => m.default);
+
+function applyAnimationPrefs({ animationsEnabled }: { animationsEnabled: boolean }) {
+  MotionGlobalConfig.skipAnimations = !animationsEnabled;
+}
+applyAnimationPrefs(useAnimationPrefs.getState());
+useAnimationPrefs.subscribe(applyAnimationPrefs);
 
 export function MotionProvider({ children }: { children: ReactNode }) {
   const enabled = useAnimationPrefs((s) => s.animationsEnabled);

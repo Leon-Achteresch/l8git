@@ -9,7 +9,7 @@ type AnimationPrefs = {
 export const useAnimationPrefs = create<AnimationPrefs>()(
   persist(
     (set) => ({
-      animationsEnabled: true,
+      animationsEnabled: false,
       setAnimationsEnabled: (animationsEnabled) => set({ animationsEnabled }),
     }),
     {

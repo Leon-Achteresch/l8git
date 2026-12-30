@@ -22,7 +22,7 @@ const SNAPSHOT_SCROLLBACK_CAP = 5_000;
 const SCROLLBACK = 2_000;
 const FONT_SIZE = 13;
 const FONT_FAMILY =
-  '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const LINE_HEIGHT = 1.35;
 
 export type SlotAdapter = {

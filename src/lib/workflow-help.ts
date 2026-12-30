@@ -1,6 +1,6 @@
 /** Local, searchable guidance. Opening a guide never executes a Git command. */
 export type WorkflowCategory = 'daily' | 'history' | 'team' | 'recovery' | 'advanced';
-export type WorkflowTarget = 'commit' | 'history' | 'stash' | 'pr' | 'worktrees' | 'submodules' | 'hooks' | 'tools' | 'ci' | 'reflog' | 'commands' | 'settings' | 'tour';
+export type WorkflowTarget = 'commit' | 'history' | 'stash' | 'pr' | 'worktrees' | 'submodules' | 'hooks' | 'tools' | 'ci' | 'reflog' | 'commands' | 'settings';
 export type WorkflowGuide = {
   id: string;
   category: WorkflowCategory;
