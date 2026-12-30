@@ -3,10 +3,11 @@ import { Button } from "@/components/ui/button";
 import { ChunkedList } from "@/components/ui/chunked-list";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { StashEntry } from "@/lib/repo-store";
-import { Archive, Loader2, Plus, RefreshCw } from "lucide-react";
+import { Loader2, Plus, RefreshCw } from "lucide-react";
 import { Illustration } from "@/components/ui/illustration";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { ListHeader } from "@/components/repo/list-header";
 import { StashRow } from "./stash-row";
 import { SpinIcon, StaggerItem } from "@/components/motion/kit";
 import { WorkflowHelpLink } from '@/components/help/workflow-help-link';
@@ -60,50 +61,36 @@ export function StashList({
   const seen = new Map<string, number>();
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Archive className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold tracking-tight">
-              {t("stash.listTitle")}
-            </h2>
-            <p className="text-[0.6875rem] text-muted-foreground">
-              {query.trim() ? t("stash.matches", { shown: visible.length, total: stashes.length }) : t("stash.entries", { count: stashes.length })}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <WorkflowHelpLink guideId="stash-work" />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="h-8 w-8"
-            title={t("stash.createAria")}
-            aria-label={t("stash.createAria")}
-            onClick={() => onOpenCreate()}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="h-8 w-8"
-            title={t("worktree.reloadTooltip")}
-            aria-label={t("worktree.reloadTooltip")}
-            disabled={loading}
-            onClick={() => onRefresh()}
-          >
-            <SpinIcon icon={RefreshCw} active={loading} 
-              className={`h-4 w-4`}
-            />
-          </Button>
-        </div>
-      </div>
-      {hasStashes && <div className="border-b border-border/50 px-3 py-1.5">
+      <ListHeader
+        title={t("stash.listTitle")}
+        detail={query.trim() ? t("stash.matches", { shown: visible.length, total: stashes.length }) : t("stash.entries", { count: stashes.length })}
+      >
+        <WorkflowHelpLink guideId="stash-work" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          title={t("stash.createAria")}
+          aria-label={t("stash.createAria")}
+          onClick={() => onOpenCreate()}
+        >
+          <Plus className="h-4 w-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          title={t("worktree.reloadTooltip")}
+          aria-label={t("worktree.reloadTooltip")}
+          disabled={loading}
+          onClick={() => onRefresh()}
+        >
+          <SpinIcon icon={RefreshCw} active={loading} 
+            className={`h-4 w-4`}
+          />
+        </Button>
+      </ListHeader>
+      {(stashes.length > 1 || query) && <div className="border-b border-border/50 px-3 py-1.5">
         <Input type="search" inputSize="sm" aria-label={t("stash.search")} placeholder={t("stash.search")}
           value={query} onChange={event => onQueryChange(event.target.value)} onKeyDown={event => {
             if (event.key === "Escape" && query) {

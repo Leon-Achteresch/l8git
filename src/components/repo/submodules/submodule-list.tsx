@@ -14,6 +14,7 @@ import {
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { ListHeader } from "@/components/repo/list-header";
 import { SubmoduleDetail } from "./submodule-detail";
 import { SubmoduleRow } from "./submodule-row";
 import { getDisplayStatus } from "./submodule-status-badge";
@@ -21,34 +22,6 @@ import { SpinIcon, StaggerItem } from "@/components/motion/kit";
 import { WorkflowHelpLink } from '@/components/help/workflow-help-link';
 
 const EMPTY: SubmoduleEntry[] = [];
-
-function StatCard({
-  value,
-  label,
-  highlight,
-}: {
-  value: number;
-  label: string;
-  highlight?: "red" | "amber";
-}) {
-  return (
-    <div className="flex min-w-0 flex-col px-3 py-2.5">
-      <span
-        className={cn(
-          "text-xl font-bold leading-none tabular-nums",
-          highlight === "red" && "text-git-removed",
-          highlight === "amber" && "text-git-modified",
-          !highlight && "text-foreground",
-        )}
-      >
-        {value}
-      </span>
-      <span className="mt-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground">
-        {label}
-      </span>
-    </div>
-  );
-}
 
 export function SubmoduleList({
   path,
@@ -73,9 +46,6 @@ export function SubmoduleList({
 
   const selectedEntry = submodules.find((m) => m.path === selected) ?? null;
 
-  const syncCount = submodules.filter(
-    (m) => getDisplayStatus(m) === "synchronized",
-  ).length;
   const behindTotal = submodules.reduce(
     (s, m) => s + (m.behind_count ?? 0),
     0,
@@ -95,6 +65,13 @@ export function SubmoduleList({
       ds === "conflict"
     );
   }).length;
+
+  const summary = [
+    String(submodules.length),
+    behindTotal > 0 && `${t("submodule.statBehindLabel")}: ${behindTotal}`,
+    localModifiedCount > 0 && `${t("submodule.statLocalModifiedLabel")}: ${localModifiedCount}`,
+    detachedCount > 0 && `${t("submodule.statDetachedLabel")}: ${detachedCount}`,
+  ].filter(Boolean).join(" · ");
 
   const displayList = showProblems
     ? submodules.filter((m) => {
@@ -135,13 +112,12 @@ export function SubmoduleList({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Toolbar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-2">
+      <ListHeader title={t("submodule.statSubmodulesLabel")} detail={summary}>
         <WorkflowHelpLink guideId="submodule-work" />
         <div className="flex items-center gap-1">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="xs"
             className="gap-1.5 text-[0.6875rem]"
             disabled={bulkBusy || submodules.length === 0}
@@ -157,7 +133,7 @@ export function SubmoduleList({
           </Button>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="xs"
             className="gap-1.5 text-[0.6875rem]"
             disabled={bulkBusy || submodules.length === 0}
@@ -174,7 +150,7 @@ export function SubmoduleList({
           {behindTotal > 0 && (
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="xs"
               className="gap-1.5 text-[0.6875rem] text-git-removed hover:text-git-removed"
               disabled={bulkBusy}
@@ -210,8 +186,7 @@ export function SubmoduleList({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-7"
-            onClick={() => onOpenAdd()}
+                        onClick={() => onOpenAdd()}
             aria-label={t("submodule.addAria")}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -220,29 +195,14 @@ export function SubmoduleList({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-7"
-            disabled={loading}
+                        disabled={loading}
             onClick={() => void reloadSubmodules(path)}
             aria-label={t("submodule.reloadAria")}
           >
             <SpinIcon icon={RefreshCw} active={loading} className="h-3.5 w-3.5" />
           </Button>
         </div>
-      </div>
-
-      <div className="flex shrink-0 divide-x divide-border/50 border-b border-border/50 bg-muted/20">
-        <StatCard value={submodules.length} label={t("submodule.statSubmodulesLabel")} />
-        <StatCard value={syncCount} label={t("submodule.statSyncedLabel")} />
-        {behindTotal > 0 && (
-          <StatCard value={behindTotal} label={t("submodule.statBehindLabel")} highlight="red" />
-        )}
-        {localModifiedCount > 0 && (
-          <StatCard value={localModifiedCount} label={t("submodule.statLocalModifiedLabel")} highlight="amber" />
-        )}
-        {detachedCount > 0 && (
-          <StatCard value={detachedCount} label={t("submodule.statDetachedLabel")} />
-        )}
-      </div>
+      </ListHeader>
 
       <div className="flex min-h-0 flex-1">
         <div
