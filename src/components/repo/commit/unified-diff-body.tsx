@@ -29,7 +29,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { codeTokenClass, useAgentCodeTokens } from "@/components/agents/ui/agent-code";
+import { codeTokenClass, MAX_HIGHLIGHT_CHARS, useAgentCodeTokens } from "@/components/agents/ui/agent-code";
 import type { AgentCodeToken } from "@/lib/agents/agent-code-types";
 import { languageFromPath } from "@/lib/agents/agent-code-types";
 import { cn } from "@/lib/utils";
@@ -55,7 +55,7 @@ type SyntaxLookup = (index: number) => AgentCodeToken[] | undefined;
 function useSyntaxLookup(
   lines: readonly { kind: string; text: string }[],
   filePath: string | null | undefined,
-): SyntaxLookup {
+): { syntaxAt: SyntaxLookup; coloring: boolean } {
   const language = useMemo(() => languageFromPath(filePath), [filePath]);
   const code = useMemo(
     () =>
@@ -67,7 +67,8 @@ function useSyntaxLookup(
     [language, lines],
   );
   const tokens = useAgentCodeTokens(code, language, language !== "text");
-  return useCallback((index: number) => tokens?.[index], [tokens]);
+  const syntaxAt = useCallback((index: number) => tokens?.[index], [tokens]);
+  return { syntaxAt, coloring: !tokens && code !== "" && code.length <= MAX_HIGHLIGHT_CHARS };
 }
 
 function CodeText({
@@ -248,7 +249,7 @@ const DiffLineRow = memo(function DiffLineRow({
   );
 });
 
-type LineLookups = { wordDiffAt: WordDiffLookup; syntaxAt: SyntaxLookup };
+type LineLookups = { wordDiffAt: WordDiffLookup; syntaxAt: SyntaxLookup; coloring: boolean };
 
 type VirtualDiffListProps = {
   lines: DiffLine[];
@@ -266,9 +267,9 @@ function useDiffLayout(lines: DiffLine[], fileIsNamed: boolean) {
 
 const VirtualDiffList = memo(function VirtualDiffList({ filePath, ...props }: VirtualDiffListProps) {
   const wordDiffAt = useWordDiffLookup(props.lines);
-  const syntaxAt = useSyntaxLookup(props.lines, filePath);
+  const syntax = useSyntaxLookup(props.lines, filePath);
   const { rows, headers } = useDiffLayout(props.lines, !!filePath);
-  return <VirtualDiffRows {...props} rows={rows} headers={headers} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
+  return <VirtualDiffRows {...props} rows={rows} headers={headers} wordDiffAt={wordDiffAt} {...syntax} />;
 });
 
 type LaidOutRows = { rows: readonly number[]; headers: ReadonlyMap<number, string> };
@@ -280,6 +281,7 @@ function VirtualDiffRows({
   movedLines,
   wordDiffAt,
   syntaxAt,
+  coloring,
 }: Omit<VirtualDiffListProps, "filePath"> & LineLookups & LaidOutRows) {
   const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -296,7 +298,7 @@ function VirtualDiffRows({
   const slots = useDiffRowSlots(items.map((vi) => vi.index), scrollerRef);
 
   return (
-    <div ref={scrollerRef} data-diff-scroller tabIndex={0} className="h-full min-h-0 min-w-0 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring">
+    <div ref={scrollerRef} data-diff-scroller aria-busy={coloring || undefined} tabIndex={0} className="h-full min-h-0 min-w-0 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring">
       <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {items.map((vi) => {
           const index = rows[vi.index];
@@ -349,9 +351,9 @@ type AnnotatedVirtualDiffListProps = {
 
 const AnnotatedVirtualDiffList = memo(function AnnotatedVirtualDiffList({ filePath, ...props }: AnnotatedVirtualDiffListProps) {
   const wordDiffAt = useWordDiffLookup(props.lines);
-  const syntaxAt = useSyntaxLookup(props.lines, filePath);
+  const syntax = useSyntaxLookup(props.lines, filePath);
   const { rows, headers } = useDiffLayout(props.lines, true);
-  return <AnnotatedVirtualDiffRows {...props} rows={rows} headers={headers} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
+  return <AnnotatedVirtualDiffRows {...props} rows={rows} headers={headers} wordDiffAt={wordDiffAt} {...syntax} />;
 });
 
 const AnnotatedDiffRow = memo(function AnnotatedDiffRow({
@@ -442,6 +444,7 @@ function AnnotatedVirtualDiffRows({
   range,
   wordDiffAt,
   syntaxAt,
+  coloring,
 }: Omit<AnnotatedVirtualDiffListProps, "filePath"> & LineLookups & LaidOutRows) {
   const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
   const rangeEnabled = !!range;
@@ -459,7 +462,7 @@ function AnnotatedVirtualDiffRows({
   const items = virtualizer.getVirtualItems();
 
   return (
-    <div ref={scrollerRef} data-diff-scroller tabIndex={0} className="h-full min-h-0 min-w-0 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring">
+    <div ref={scrollerRef} data-diff-scroller aria-busy={coloring || undefined} tabIndex={0} className="h-full min-h-0 min-w-0 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring">
       <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {items.map((vi) => {
           const index = rows[vi.index];
@@ -646,9 +649,9 @@ const InteractiveVirtualDiffList = memo(function InteractiveVirtualDiffList({
   const first = flatLines[0];
   const header = first?.kind === "meta" ? headerText({ ...first.header, path: "" }) : undefined;
   const wordDiffAt = useWordDiffLookup(flatLines);
-  const syntaxAt = useSyntaxLookup(flatLines, filePath);
+  const syntax = useSyntaxLookup(flatLines, filePath);
   return (
-    <InteractiveVirtualDiffRows {...props} flatLines={flatLines} header={header} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />
+    <InteractiveVirtualDiffRows {...props} flatLines={flatLines} header={header} wordDiffAt={wordDiffAt} {...syntax} />
   );
 });
 
@@ -658,6 +661,7 @@ function InteractiveVirtualDiffRows({
   header,
   wordDiffAt,
   syntaxAt,
+  coloring,
   sector,
   focusedHunkIdx,
   selectedLines,
@@ -807,6 +811,7 @@ function InteractiveVirtualDiffRows({
       <div
         ref={scrollerRef}
         data-diff-scroller
+        aria-busy={coloring || undefined}
         className="h-full overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring"
         tabIndex={0}
         onKeyDown={handleKeyDown}

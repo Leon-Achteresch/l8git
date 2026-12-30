@@ -48,17 +48,19 @@ function useShown(value: string | null, prepare: (value: string) => Promise<unkn
 export const DetailPane = memo(function DetailPane({
   path,
   target,
+  opening,
   fileOf,
   onClose,
 }: {
   path: string;
   target: string | null;
+  opening: boolean;
   fileOf: (hash: string) => string | undefined;
   onClose: () => void;
 }) {
   const shown = useShown(target, (hash) => prepareCommitDetails(path, hash, fileOf(hash)));
   return (
-    <div data-detail={shown ?? undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden [&_[data-inspect-close]]:hidden">
+    <div data-detail={shown ?? undefined} aria-busy={opening || shown !== target || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden [&_[data-inspect-close]]:hidden">
       {shown === CHANGES ? (
         <Changes />
       ) : shown ? (

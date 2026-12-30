@@ -98,6 +98,9 @@ export function RepoWorkspace({ path }: { path: string }) {
   const activeId = opening ? undefined : onChanges ? CHANGES_ID : cursor && hashIndex.has(cursor) ? commitOptionId(cursor) : undefined;
 
   const focusList = useCallback(() => listRef.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    if (document.activeElement === document.body) focusList();
+  }, [focusList]);
   const showTab = useCallback((tab: "commit" | "history") => {
     const ui = useUiStore.getState();
     if (ui.sidebarTab !== tab || ui.openingPath) ui.setSidebarTab(tab);
@@ -352,7 +355,7 @@ export function RepoWorkspace({ path }: { path: string }) {
             />
           </>
         )}
-        <DetailPane path={path} target={target} fileOf={fileOf} onClose={focusList} />
+        <DetailPane path={path} target={target} opening={opening} fileOf={fileOf} onClose={focusList} />
       </section>
       {history.dialogs}
     </div>

@@ -30,6 +30,7 @@ test('opens on the changes and walks through changes and commits with the keyboa
   await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
   await expect(message(page)).toBeVisible();
   await expect(page.getByRole('option', { selected: true })).toHaveCount(1);
+  await expect(list(page)).toBeFocused();
 
   await page.keyboard.press('ArrowDown');
   await expect(list(page)).toBeFocused();
@@ -272,8 +273,10 @@ test('waits for the status before it picks a row and does not override the user'
   });
   await open(page, 'focus-slow-status');
   await expect(page.getByRole('option', { selected: true })).toHaveCount(0);
+  await expect(details(page).locator('[aria-busy="true"]')).toHaveCount(1);
   await page.evaluate(() => window.dispatchEvent(new Event('release-status')));
   await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(details(page).locator('[aria-busy="true"]')).toHaveCount(0);
 
   await page.goto('/?scene=focus-slow-status');
   await commit(page, 4).click();

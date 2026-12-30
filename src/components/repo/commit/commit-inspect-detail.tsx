@@ -243,6 +243,7 @@ export function CommitInspectDetail({
     <section
       ref={rootRef}
       tabIndex={-1}
+      aria-busy={(loading && !payload) || undefined}
       aria-label={t("commitInspect.panelTitle")}
       className="flex h-full min-w-0 flex-col overflow-hidden bg-background outline-none"
     >
