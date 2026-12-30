@@ -65,7 +65,7 @@ export const useCommitPrefs = create<CommitPrefs>()(
       showCommitDateGroups: true,
       setShowCommitDateGroups: (showCommitDateGroups) =>
         set({ showCommitDateGroups }),
-      fileTreeView: true,
+      fileTreeView: false,
       setFileTreeView: (fileTreeView) => set({ fileTreeView }),
       diffViewMode: "stage",
       setDiffViewMode: (diffViewMode) => set({ diffViewMode }),

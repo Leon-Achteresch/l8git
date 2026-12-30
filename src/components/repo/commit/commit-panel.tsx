@@ -17,11 +17,13 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { getCommitMessageTemplate, useCommitPrefs } from "@/lib/commit-prefs";
-import { useCommitMessagePrefs } from "@/lib/commit-message-prefs";
+import { flushCommitDrafts, useCommitMessagePrefs } from "@/lib/commit-message-prefs";
 import { commitPreflight, joinCommitMessage, splitCommitMessage } from "@/lib/commit-message";
 import { readCommitHead } from "@/lib/commit-message-preflight";
 import { createCommitDraftStream, EmptyGeneratedCommitDraft, generateFreshCommitDraft, StagedCommitContextChanged } from "@/lib/commit-ai-draft";
 import { useRepoPrefs } from "@/lib/repo-prefs";
+import { runRemoteAction } from "@/lib/repo-actions";
+import { focusCommitMessage } from "@/lib/commit-focus";
 import { toastError, translateKnownError } from "@/lib/error-toast";
 import { captureDiscardDiffs, changedDiscardContents, changedDiscardPaths, discardPlanGroups, discardPlanVerified, makeDiscardPlan, refreshDiscardPlan, rowStagingAction, stagingPaths, visibleSelectionRange, type DiscardPlan } from "@/lib/commit-actions";
 import { loadSigningInfo, type SigningInfo } from "@/lib/git-signing";
@@ -36,15 +38,16 @@ import { parseDiffWithHunks, type ParsedDiff } from "@/lib/unified-diff";
 import { useCommitPanelHotkeys } from "@/lib/use-commit-panel-hotkeys";
 import { applyReviewedHunks, captureReviewedHunks, type ReviewedHunkAction, type ReviewedHunks } from "@/lib/reviewed-hunks";
 import { invoke } from "@tauri-apps/api/core";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { DiffViewer } from "./commit-panel-diff-viewer";
-import { VirtualFileList } from "./commit-panel-file-list";
+import { VirtualFileList, type FileListHandle } from "./commit-panel-file-list";
 import { MergeStatusBanner } from "@/components/repo/merge/merge-status-banner";
 import { RebaseStatusBanner } from "@/components/repo/rebase/rebase-status-banner";
 import { CommitPanelConflictPlaceholder } from "@/components/repo/commit/commit-panel-conflict-placeholder";
 import { CommitComposer } from "@/components/repo/commit/commit-composer";
 import {
   buildChangeSections,
+  followedRowId,
   type ChangeRow,
   type FileDiffResponse,
 } from "./commit-panel-types";
@@ -77,6 +80,7 @@ type IdentityConfirmation = { revision: number; identity: CommitIdentity; profil
 
 const EMPTY_STATUS: StatusEntry[] = [];
 const EMPTY_LINES: ReadonlySet<string> = new Set();
+const HELD_KEY_SETTLE_MS = 120;
 
 export function CommitPanel() {
   const path = useRepoStore((s) => s.activePath);
@@ -297,19 +301,12 @@ function CommitPanelContent() {
   );
 
   useEffect(() => {
-    if (changeRows.length === 0) {
-      setSelectedRowId(null);
-      return;
-    }
-    setSelectedRowId((prev) =>
-      prev && changeRows.some((r) => r.id === prev) ? prev : changeRows[0].id,
-    );
-    setAnchorRowId((prev) =>
-      prev && changeRows.some((r) => r.id === prev) ? prev : changeRows[0].id,
-    );
+    const validIds = new Set(changeRows.map((r) => r.id));
+    setSelectedRowId((prev) => followedRowId(changeRows, prev));
+    setAnchorRowId((prev) => followedRowId(changeRows, prev));
     setMultiSelectedIds((prev) => {
-      if (prev.size === 0) return new Set([changeRows[0].id]);
-      return prev;
+      const next = new Set([...prev].filter((id) => validIds.has(id)));
+      return next.size === prev.size ? prev : next;
     });
   }, [changeRows]);
 
@@ -325,15 +322,6 @@ function CommitPanelContent() {
     setAnchorRowId(file);
     setMultiSelectedIds(new Set([file]));
   }, [branchRestore, activePath, currentBranch, changeRows]);
-
-  useEffect(() => {
-    const validIds = new Set(changeRows.map((r) => r.id));
-    setMultiSelectedIds((prev) => {
-      const next = new Set([...prev].filter((id) => validIds.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
-    setAnchorRowId((prev) => (prev && validIds.has(prev) ? prev : null));
-  }, [changeRows]);
 
   const selectedRow = useMemo(
     () => changeRows.find((r) => r.id === selectedRowId) ?? null,
@@ -414,8 +402,15 @@ function CommitPanelContent() {
   const latestLoadDiffRef = useRef(loadDiff);
   latestLoadDiffRef.current = loadDiff;
 
+  const settleRef = useRef(false);
   useEffect(() => {
-    void loadDiff();
+    if (!settleRef.current) {
+      void loadDiff();
+      return;
+    }
+    settleRef.current = false;
+    const timer = setTimeout(() => void loadDiff(), HELD_KEY_SETTLE_MS);
+    return () => clearTimeout(timer);
   }, [loadDiff, selectedSector, selectedSignature]);
 
   const stableOnReload = useCallback(() => {
@@ -520,6 +515,7 @@ function CommitPanelContent() {
     applyHunkPatches("discard", plan.patches, plan);
   }, [discardLinesDialog, applyHunkPatches]);
 
+  const fileListRef = useRef<FileListHandle>(null);
   const latestSelectedRowRef = useRef(selectedRow);
   latestSelectedRowRef.current = selectedRow;
 
@@ -558,19 +554,7 @@ function CommitPanelContent() {
     onToggleFile: stableOnToggleFile,
   });
 
-  const totals = useMemo(() => {
-    let additionsStaged = 0;
-    let deletionsStaged = 0;
-    let stagedFiles = 0;
-    for (const e of entries) {
-      if (e.staged) {
-        additionsStaged += e.additions_staged;
-        deletionsStaged += e.deletions_staged;
-        stagedFiles += 1;
-      }
-    }
-    return { additionsStaged, deletionsStaged, stagedFiles };
-  }, [entries]);
+  const stagedFiles = useMemo(() => entries.filter((entry) => entry.staged).length, [entries]);
 
   const latestChangeRowsRef = useRef(changeRows);
   latestChangeRowsRef.current = changeRows;
@@ -596,8 +580,9 @@ function CommitPanelContent() {
 
   const branchRef = useRef({ activePath, currentBranch });
   branchRef.current = { activePath, currentBranch };
-  const handleRowSelect = useCallback((id: string, shiftKey: boolean) => {
+  const handleRowSelect = useCallback((id: string, shiftKey: boolean, settle = false) => {
     if (hunkPendingRef.current) return;
+    settleRef.current = settle;
     setSelectedRowId(id);
     if (branchRef.current.activePath) rememberBranchFile(branchRef.current.activePath, branchRef.current.currentBranch, id);
     if (shiftKey) {
@@ -642,12 +627,11 @@ function CommitPanelContent() {
 
   const stableOnBlame = useCallback((path: string) => setBlameTarget(path), []);
 
+  const stageablePaths = useMemo(() => stagingPaths(unstagedRows), [unstagedRows]);
   const stableOnStageAll = useCallback(() => {
-    if (!activePath) return;
-    const paths = stagingPaths(unstagedRows);
-    if (paths.length === 0) return;
-    void stageFiles(activePath, paths).catch((e) => toastError(String(e)));
-  }, [activePath, unstagedRows, stageFiles]);
+    if (!activePath || stageablePaths.length === 0) return;
+    void stageFiles(activePath, stageablePaths).catch((e) => toastError(String(e)));
+  }, [activePath, stageablePaths, stageFiles]);
 
   const stableOnUnstageAll = useCallback(() => {
     if (!activePath) return;
@@ -864,15 +848,16 @@ function CommitPanelContent() {
 
   const preflightReason = useCommitMessagePrefs(s => commitPreflight({
     message: previewMessage ?? (activePath && s.drafts[activePath]?.message) ?? "",
-    stagedFiles: totals.stagedFiles,
+    stagedFiles,
     conflictFiles: conflictRows.length,
     amend,
   }));
   const showAiResult = useCommitMessagePrefs(s => aiResultShown && (aiGenerating ||
     !!(previewMessage ?? (activePath && s.drafts[activePath]?.message))?.trim()));
-  const latestComposerActionsRef = useRef({ commit: () => {}, toggleAmend: () => {} });
+  const latestComposerActionsRef = useRef({ commit: (_push?: boolean) => {}, toggleAmend: () => {} });
   const [composerActions] = useState(() => ({
     commit: () => latestComposerActionsRef.current.commit(),
+    commitAndPush: () => latestComposerActionsRef.current.commit(true),
     toggleAmend: () => latestComposerActionsRef.current.toggleAmend(),
     stash: () => setStashOpen(true),
     split: () => setSplitOpen(true),
@@ -897,9 +882,17 @@ function CommitPanelContent() {
       .then((file) => { if (file) toast.success(t("patches.exportedChangesToast", { file })); })
       .catch((e) => toastError(String(e)));
   }, [activePath, t]);
+  const nothingStaged = !amendMode && stagedFiles === 0;
+  const stageFirst = nothingStaged && stageablePaths.length > 0 && conflictRows.length === 0;
+  const blockReason = preflightReason === "missingSubject" && nothingStaged && !stageFirst ? "emptyIndex"
+    : preflightReason === "emptyIndex" && stageFirst ? null
+    : preflightReason;
+  const [commitAttempted, setCommitAttempted] = useState(false);
+  useEffect(() => setCommitAttempted(false), [blockReason]);
+  const pushAfterCommitRef = useRef(false);
   if (!activePath) return null;
 
-  const canCommit = draftsReady && !aiGenerating && !amendLoading && preflightReason === null;
+  const canCommit = draftsReady && !aiGenerating && !amendLoading && blockReason === null;
   const canStash = changeRows.length > 0;
   const amendMayBePublished = amendMode && hasUpstream && aheadCount === 0;
 
@@ -937,6 +930,7 @@ function CommitPanelContent() {
     setCommitting(true);
     setCommitError(null);
     try {
+      if (stageFirst) await stageFiles(activePath, stageablePaths);
       // A watcher can lag behind an external Git operation. Re-read before mutation.
       const [freshEntries, head] = await Promise.all([
         invoke<StatusEntry[]>("repo_status", { path: activePath }),
@@ -975,6 +969,7 @@ function CommitPanelContent() {
       }
       useCommitMessagePrefs.getState().completeCommit(activePath, getCommitMessageTemplate());
       setAiResultShown(false);
+      if (pushAfterCommitRef.current) void runRemoteAction(activePath, "push");
     } catch (e) {
       const rawError = e instanceof Error ? e.message : String(e);
       const error = rawError.includes("__COMMIT_IDENTITY_CHANGED__") ? t("commitIdentity.changed")
@@ -989,15 +984,43 @@ function CommitPanelContent() {
     }
   };
 
-  const onCommit = () => {
-    if (!canCommit || committingRef.current || identityConfirmation) return;
+  const onCommit = (push = false) => {
+    if (committingRef.current || identityConfirmation) return;
+    if (blockReason !== null) {
+      setCommitAttempted(true);
+      if (blockReason === "missingSubject") focusCommitMessage();
+      return;
+    }
+    if (!canCommit) return;
+    pushAfterCommitRef.current = push;
     if (amendMayBePublished) setPublishedAmendOpen(true);
     else void performCommit();
   };
   latestComposerActionsRef.current = { commit: onCommit, toggleAmend: () => void toggleAmend() };
 
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (event.defaultPrevented || !event.currentTarget.contains(target)) return;
+    const modifier = event.metaKey || event.ctrlKey;
+    if (modifier && event.key === "Enter" && !event.nativeEvent.isComposing && !target.closest(".monaco-editor")) {
+      event.preventDefault();
+      flushCommitDrafts();
+      onCommit();
+      return;
+    }
+    if (modifier || event.altKey || event.shiftKey) return;
+    const diff = event.currentTarget.querySelector<HTMLElement>("[data-diff-scroller]");
+    if (event.key === "ArrowRight" && diff && target.closest("[data-change-row-id]")) {
+      event.preventDefault();
+      diff.focus();
+    } else if (event.key === "ArrowLeft" && diff?.contains(target) && diff.scrollLeft <= 0) {
+      event.preventDefault();
+      fileListRef.current?.focusSelection();
+    }
+  };
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col outline-none" tabIndex={-1} onKeyDown={onPanelKeyDown}>
       {blameTarget && activePath && (
         <div className="absolute inset-0 z-50 overflow-hidden">
           <Suspense fallback={null}><GitBlameSheet
@@ -1032,6 +1055,7 @@ function CommitPanelContent() {
             className="flex flex-col"
           >
             <VirtualFileList
+              ref={fileListRef}
               key={activePath}
               conflictRows={conflictRows}
               stagedRows={stagedRows}
@@ -1055,10 +1079,7 @@ function CommitPanelContent() {
             />
           </ResizablePanel>
 
-          <ResizableHandle
-            withHandle
-            className="bg-border/50 transition-colors hover:bg-primary/20"
-          />
+          <ResizableHandle className="bg-border/60" />
 
           <ResizablePanel id="diff" defaultSize="68%" minSize={orientation === "horizontal" ? 340 * uiScale : splitSize.height > 0 ? Math.min(140 * uiScale, splitSize.height * 0.35) : "20%"} className="flex min-h-0 min-w-0 flex-col">
             {selectedIsConflict && activePath ? (
@@ -1092,53 +1113,60 @@ function CommitPanelContent() {
         </ResizablePanelGroup>
       </div>
 
-      {showAiResult ? (
-        <AiResultActions
-          className="mx-2 mt-1"
-          busy={aiGenerating}
-          disabled={totals.stagedFiles === 0}
-          onRegenerate={() => onGenerateAiMessage()}
-          onRefine={(hint) => onGenerateAiMessage(hint)}
-          onCancel={cancelAiGeneration}
-        />
-      ) : null}
+      <div className="shrink-0 border-t border-border/60">
+        {showAiResult ? (
+          <AiResultActions
+            className="px-1.5 pt-1.5"
+            busy={aiGenerating}
+            disabled={stagedFiles === 0}
+            onRegenerate={() => onGenerateAiMessage()}
+            onRefine={(hint) => onGenerateAiMessage(hint)}
+            onCancel={cancelAiGeneration}
+          />
+        ) : null}
 
-      <CommitComposer
-        key={activePath}
-        path={activePath}
-        previewMessage={previewMessage}
-        setCommitError={setCommitError}
-        onSubjectChange={handleSubjectChange}
-        onBodyChange={handleBodyChange}
-        canCommit={canCommit}
-        committing={committing}
-        draftsReady={draftsReady}
-        amendMode={amendMode}
-        amendHash={amend?.hash}
-        amendMayBePublished={amendMayBePublished}
-        canAmend={!!latestCommit && draftsReady && !amendLoading}
-        preflightReason={preflightReason}
-        commitError={commitError}
-        currentBranch={currentBranch}
-        canStash={canStash}
-        aiGenerating={aiGenerating}
-        stagedFiles={totals.stagedFiles}
-        effectiveLanguage={effectiveLanguage}
-        repoAiLanguage={repoAiLanguage}
-        globalAiLanguage={globalAiLanguage}
-        canUndo={!!latestCommit && (!hasUpstream || aheadCount > 0)}
-        signingInfo={signingInfo}
-        onCommit={composerActions.commit}
-        onGenerateAi={stableOnGenerateAi}
-        onSetLanguage={stableOnSetLanguage}
-        onToggleAmend={composerActions.toggleAmend}
-        onStash={composerActions.stash}
-        onUndo={stableOnUndo}
-        onSplitCommits={entries.length > 0 ? composerActions.split : undefined}
-        onExportPatch={patchFilesSupported() ? stableOnExportPatch : undefined}
-        onApplyPatch={patchFilesSupported() ? composerActions.applyPatch : undefined}
-        onExplainIgnore={composerActions.explainIgnore}
-      />
+        <CommitComposer
+          key={activePath}
+          path={activePath}
+          previewMessage={previewMessage}
+          setCommitError={setCommitError}
+          onSubjectChange={handleSubjectChange}
+          onBodyChange={handleBodyChange}
+          committing={committing}
+          draftsReady={draftsReady}
+          amendMode={amendMode}
+          amendHash={amend?.hash}
+          amendMayBePublished={amendMayBePublished}
+          canAmend={!!latestCommit && draftsReady && !amendLoading}
+          blockReason={blockReason}
+          commitAttempted={commitAttempted}
+          commitError={commitError}
+          cleanTree={changeRows.length === 0}
+          stageFirst={stageFirst}
+          commitFiles={stageFirst ? stageablePaths.length : stagedFiles}
+          currentBranch={currentBranch}
+          canStash={canStash}
+          aiGenerating={aiGenerating}
+          aiReady={aiReady}
+          stagedFiles={stagedFiles}
+          effectiveLanguage={effectiveLanguage}
+          repoAiLanguage={repoAiLanguage}
+          globalAiLanguage={globalAiLanguage}
+          canUndo={!!latestCommit && (!hasUpstream || aheadCount > 0)}
+          signingInfo={signingInfo}
+          onCommit={composerActions.commit}
+          onCommitAndPush={composerActions.commitAndPush}
+          onGenerateAi={stableOnGenerateAi}
+          onSetLanguage={stableOnSetLanguage}
+          onToggleAmend={composerActions.toggleAmend}
+          onStash={composerActions.stash}
+          onUndo={stableOnUndo}
+          onSplitCommits={entries.length > 0 ? composerActions.split : undefined}
+          onExportPatch={patchFilesSupported() ? stableOnExportPatch : undefined}
+          onApplyPatch={patchFilesSupported() ? composerActions.applyPatch : undefined}
+          onExplainIgnore={composerActions.explainIgnore}
+        />
+      </div>
 
       {applyPatchOpen && activePath ? (
         <Suspense fallback={null}><ApplyPatchDialog open path={activePath} onClose={() => setApplyPatchOpen(false)} /></Suspense>

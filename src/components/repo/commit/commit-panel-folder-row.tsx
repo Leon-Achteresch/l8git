@@ -6,10 +6,11 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { ChevronDown as ChevronDownData, ChevronRight as ChevronRightData } from "lucide";
-import { EyeOff, Folder, Minus, Plus, Undo2 } from "lucide-react";
+import { EyeOff, Minus, Plus, Undo2 } from "lucide-react";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MorphIcon } from "@/components/ui/morph-icon";
+import { rowSurface, TREE_INDENT_PX } from "./commit-panel-file-row";
 
 function FolderRowInner({
   folder,
@@ -39,16 +40,14 @@ function FolderRowInner({
       type="button"
       aria-expanded={!collapsed}
       onClick={onToggleCollapsed}
-      style={{ paddingLeft: 16 + depth * 14 }}
-      className="group flex h-full w-full cursor-pointer select-none items-center gap-2 pr-4 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+      style={{ paddingLeft: depth * TREE_INDENT_PX }}
+      className={`${rowSurface(false)} w-[calc(100%-0.75rem)] text-left text-muted-foreground`}
     >
-      <MorphIcon
-        icon={collapsed ? ChevronRightData : ChevronDownData}
-        className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40"
-      />
-      <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
-      <span className="min-w-0 flex-1 truncate font-medium">{folder.name}</span>
-      <span className="shrink-0 font-mono text-[0.6875rem] tabular-nums opacity-40">{folder.fileCount}</span>
+      <span className="flex w-7 shrink-0 justify-center">
+        <MorphIcon icon={collapsed ? ChevronRightData : ChevronDownData} className="size-3.5" />
+      </span>
+      <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+      <span className="shrink-0 text-xs tabular-nums">{folder.fileCount}</span>
     </button>
   );
 
