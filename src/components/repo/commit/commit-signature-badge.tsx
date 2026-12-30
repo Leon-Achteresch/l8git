@@ -29,12 +29,10 @@ const TONES: Record<SignatureState, string> = {
 export function CommitSignatureBadge({
   path,
   commitHash,
-  hideUnsigned,
   className,
 }: {
   path: string;
   commitHash: string;
-  hideUnsigned?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -53,8 +51,7 @@ export function CommitSignatureBadge({
     };
   }, [path, commitHash]);
 
-  if (!signature) return null;
-  if (hideUnsigned && signature.state === 'unsigned') return null;
+  if (!signature || signature.state === 'unsigned') return null;
 
   const Icon = ICONS[signature.state] ?? ShieldQuestion;
   const key = shortSigningKey(signature.key);

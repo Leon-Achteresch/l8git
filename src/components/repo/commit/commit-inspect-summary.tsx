@@ -96,6 +96,7 @@ export function CommitInspectSummary({
             aria-label={t("dialogs.closeAria")}
             title={t("dialogs.closeAria")}
             onClick={onClose}
+            data-inspect-close=""
           >
             <X aria-hidden />
           </Button>

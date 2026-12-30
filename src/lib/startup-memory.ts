@@ -10,6 +10,7 @@ import { useUiStore } from "@/lib/ui-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 const SAVES_MARKUP = !/Mac/i.test(navigator.platform);
+const LAYOUT_KEYS = ["sidebarTab", "sidebarWidth", "sidebarCollapsed", "commitsColumnWidth"] as const;
 
 function isDark() {
   return document.documentElement.classList.contains("dark");
@@ -17,11 +18,11 @@ function isDark() {
 
 function currentView() {
   const { activePath, paths } = useRepoStore.getState();
-  const { sidebarTab, sidebarWidth } = useUiStore.getState();
+  const ui = useUiStore.getState();
   const { shellLayout, uiDensity, uiScale } = useWorkspacePrefs.getState();
   const locale = useLocalePrefs.getState().locale;
   return startupViewKey(
-    [activePath, paths.length, sidebarTab, sidebarWidth, shellLayout, uiDensity, uiScale, locale],
+    [activePath, paths.length, ...LAYOUT_KEYS.map((key) => ui[key]), shellLayout, uiDensity, uiScale, locale],
     isDark(),
   );
 }
@@ -65,7 +66,7 @@ export function armStartupMemory() {
     if (state.activePath !== previous.activePath || state.paths !== previous.paths) schedule();
   });
   useUiStore.subscribe((state, previous) => {
-    if (state.sidebarTab !== previous.sidebarTab || state.sidebarWidth !== previous.sidebarWidth) schedule();
+    if (LAYOUT_KEYS.some((key) => state[key] !== previous[key])) schedule();
   });
   useWorkspacePrefs.subscribe(schedule);
   useLocalePrefs.subscribe(schedule);
