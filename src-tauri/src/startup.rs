@@ -65,14 +65,22 @@ pub struct OpenRequests(Mutex<Vec<String>>);
 
 impl OpenRequests {
     pub fn from_args() -> Self {
-        Self(Mutex::new(folders(std::env::args_os().skip(1).map(PathBuf::from))))
+        Self(Mutex::new(folders(
+            std::env::args_os().skip(1).map(PathBuf::from),
+        )))
     }
 }
 
 fn folders(paths: impl Iterator<Item = PathBuf>) -> Vec<String> {
     paths
         .filter(|path| path.is_dir())
-        .filter_map(|path| path.canonicalize().ok()?.into_os_string().into_string().ok())
+        .filter_map(|path| {
+            path.canonicalize()
+                .ok()?
+                .into_os_string()
+                .into_string()
+                .ok()
+        })
         .collect()
 }
 
@@ -171,7 +179,10 @@ pub fn begin(config: &tauri::Config) -> Boot {
 fn visible_on(geometry: &Geometry, monitors: &[(f64, f64, f64, f64)]) -> bool {
     const GRIP: f64 = 80.0;
     let values = [geometry.x, geometry.y, geometry.width, geometry.height];
-    if values.iter().any(|value| !value.is_finite()) || geometry.width < 400.0 || geometry.height < 300.0 {
+    if values.iter().any(|value| !value.is_finite())
+        || geometry.width < 400.0
+        || geometry.height < 300.0
+    {
         return false;
     }
     monitors.iter().any(|&(x, y, width, height)| {
@@ -180,8 +191,14 @@ fn visible_on(geometry: &Geometry, monitors: &[(f64, f64, f64, f64)]) -> bool {
     })
 }
 
-fn boot_script(repo: Option<&str>, pending: bool, view: Option<&str>, resume: Option<&str>) -> String {
-    let text = |value: Option<&str>| serde_json::to_string(&value).unwrap_or_else(|_| "null".into());
+fn boot_script(
+    repo: Option<&str>,
+    pending: bool,
+    view: Option<&str>,
+    resume: Option<&str>,
+) -> String {
+    let text =
+        |value: Option<&str>| serde_json::to_string(&value).unwrap_or_else(|_| "null".into());
     format!(
         "window.__L8GIT_STARTUP__={{repo:{},pending:{pending},view:{},resume:{}}};",
         repo.unwrap_or("null"),
@@ -234,16 +251,28 @@ pub fn open_window(app: &tauri::App, boot: Boot) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let picture = boot
         .picture
-        .and_then(|receiver| receiver.recv_timeout(std::time::Duration::from_millis(60)).ok())
+        .and_then(|receiver| {
+            receiver
+                .recv_timeout(std::time::Duration::from_millis(60))
+                .ok()
+        })
         .flatten();
     #[cfg(target_os = "macos")]
-    let (view, resume) = (None, picture.as_ref().and_then(|picture| picture.resume.as_deref()));
+    let (view, resume) = (
+        None,
+        picture
+            .as_ref()
+            .and_then(|picture| picture.resume.as_deref()),
+    );
     #[cfg(not(target_os = "macos"))]
-    let saved = boot.dir.as_deref().and_then(|dir| read_view(dir, &versioned(&boot.version, &boot.remembered.view)));
+    let saved = boot
+        .dir
+        .as_deref()
+        .and_then(|dir| read_view(dir, &versioned(&boot.version, &boot.remembered.view)));
     #[cfg(not(target_os = "macos"))]
-    let (view, resume) = saved
-        .as_ref()
-        .map_or((None, None), |saved| (Some(saved.html.as_str()), saved.resume.as_deref()));
+    let (view, resume) = saved.as_ref().map_or((None, None), |saved| {
+        (Some(saved.html.as_str()), saved.resume.as_deref())
+    });
 
     let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
         .initialization_script(boot_script(inline.as_deref(), repo.is_some(), view, resume))
@@ -282,7 +311,10 @@ fn current_geometry(window: &WebviewWindow, previous: Option<Geometry>) -> Optio
         fullscreen,
         ..geometry
     };
-    if let (Some(previous), true) = (previous, fullscreen || (maximized && cfg!(not(target_os = "macos")))) {
+    if let (Some(previous), true) = (
+        previous,
+        fullscreen || (maximized && cfg!(not(target_os = "macos"))),
+    ) {
         return Some(flagged(previous));
     }
     let scale = window.scale_factor().ok()?;
@@ -316,7 +348,8 @@ impl Startup {
 
 fn remember_window(window: &WebviewWindow) {
     if let Some(startup) = window.try_state::<Startup>() {
-        startup.update(|remembered| remembered.window = current_geometry(window, remembered.window));
+        startup
+            .update(|remembered| remembered.window = current_geometry(window, remembered.window));
     }
 }
 
@@ -457,7 +490,8 @@ pub async fn startup_remember(
     #[cfg(not(target_os = "macos"))]
     if let (Some(dir), Some(html)) = (&startup.dir, html.filter(|html| html.len() <= MAX_VIEW)) {
         let view = versioned(&startup.version, &state.view);
-        let bytes = serde_json::to_vec(&SavedView { view, html, resume }).map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec(&SavedView { view, html, resume })
+            .map_err(|error| error.to_string())?;
         write_private(dir, "view.json", &bytes).map_err(|error| error.to_string())?;
     }
     startup.update(|remembered| {
@@ -470,7 +504,9 @@ pub async fn startup_remember(
 }
 
 #[tauri::command]
-pub async fn startup_repository(startup: State<'_, Startup>) -> Result<Option<Box<RawValue>>, String> {
+pub async fn startup_repository(
+    startup: State<'_, Startup>,
+) -> Result<Option<Box<RawValue>>, String> {
     let receiver = startup.repo.lock().ok().and_then(|mut repo| repo.take());
     let Some(receiver) = receiver else {
         return Ok(None);
@@ -484,7 +520,11 @@ pub async fn startup_repository(startup: State<'_, Startup>) -> Result<Option<Bo
 
 #[tauri::command]
 pub fn take_open_requests(requests: State<'_, OpenRequests>) -> Vec<String> {
-    requests.0.lock().map(|mut requests| std::mem::take(&mut *requests)).unwrap_or_default()
+    requests
+        .0
+        .lock()
+        .map(|mut requests| std::mem::take(&mut *requests))
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -500,7 +540,14 @@ mod tests {
     const SCREEN: (f64, f64, f64, f64) = (0.0, 0.0, 1512.0, 982.0);
 
     fn at(x: f64, y: f64) -> Geometry {
-        Geometry { x, y, width: 1200.0, height: 800.0, maximized: false, fullscreen: false }
+        Geometry {
+            x,
+            y,
+            width: 1200.0,
+            height: 800.0,
+            maximized: false,
+            fullscreen: false,
+        }
     }
 
     #[test]
@@ -509,10 +556,19 @@ mod tests {
         assert!(visible_on(&at(-1100.0, 0.0), &[SCREEN]));
         assert!(!visible_on(&at(-1180.0, 0.0), &[SCREEN]));
         assert!(!visible_on(&at(1600.0, 100.0), &[SCREEN]));
-        assert!(visible_on(&at(1600.0, 100.0), &[SCREEN, (1512.0, 0.0, 1920.0, 1080.0)]));
+        assert!(visible_on(
+            &at(1600.0, 100.0),
+            &[SCREEN, (1512.0, 0.0, 1920.0, 1080.0)]
+        ));
         assert!(!visible_on(&at(100.0, -400.0), &[SCREEN]));
         assert!(!visible_on(&at(f64::NAN, 0.0), &[SCREEN]));
-        assert!(!visible_on(&Geometry { width: 10.0, ..at(0.0, 0.0) }, &[SCREEN]));
+        assert!(!visible_on(
+            &Geometry {
+                width: 10.0,
+                ..at(0.0, 0.0)
+            },
+            &[SCREEN]
+        ));
         assert!(!visible_on(&at(0.0, 0.0), &[]));
     }
 
@@ -527,7 +583,12 @@ mod tests {
             view: "key".into(),
             window: Some(at(5.0, 6.0)),
         };
-        write_private(&dir, "state.json", &serde_json::to_vec(&remembered).unwrap()).unwrap();
+        write_private(
+            &dir,
+            "state.json",
+            &serde_json::to_vec(&remembered).unwrap(),
+        )
+        .unwrap();
         assert_eq!(read_remembered(&dir), remembered);
         #[cfg(unix)]
         {
@@ -546,14 +607,24 @@ mod tests {
         let dir = std::env::temp_dir().canonicalize().unwrap();
         let file = dir.join(format!("l8git-open-{}", std::process::id()));
         std::fs::write(&file, "").unwrap();
-        let asked = [dir.clone(), file.clone(), dir.join("l8git-missing"), PathBuf::from("--flag")];
+        let asked = [
+            dir.clone(),
+            file.clone(),
+            dir.join("l8git-missing"),
+            PathBuf::from("--flag"),
+        ];
         assert_eq!(folders(asked.into_iter()), [dir.to_str().unwrap()]);
         std::fs::remove_file(file).unwrap();
     }
 
     #[test]
     fn boot_script_quotes_saved_markup() {
-        let script = boot_script(Some(r#"{"path":"/r"}"#), false, Some("<b class=\"x\">\n</b>"), Some("{}"));
+        let script = boot_script(
+            Some(r#"{"path":"/r"}"#),
+            false,
+            Some("<b class=\"x\">\n</b>"),
+            Some("{}"),
+        );
         assert_eq!(
             script,
             r#"window.__L8GIT_STARTUP__={repo:{"path":"/r"},pending:false,view:"<b class=\"x\">\n</b>",resume:"{}"};"#

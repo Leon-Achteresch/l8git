@@ -14,8 +14,8 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSImage, NSWindow};
 use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    kCGColorSpaceDisplayP3, CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext,
-    CGDataProvider, CGImage, CGImageAlphaInfo,
+    kCGColorSpaceDisplayP3, CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent,
+    CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSError, NSRunLoop, NSString};
 use objc2_quartz_core::{CALayer, CATransaction};
@@ -71,7 +71,13 @@ fn decode(path: &Path, view: &str) -> Option<(Pixels, Option<String>)> {
     let file = std::fs::File::open(path).ok()?;
     let mut reader = png::Decoder::new(BufReader::new(file)).read_info().ok()?;
     let info = reader.info();
-    let text = |keyword| info.utf8_text.iter().find(|chunk| chunk.keyword == keyword)?.get_text().ok();
+    let text = |keyword| {
+        info.utf8_text
+            .iter()
+            .find(|chunk| chunk.keyword == keyword)?
+            .get_text()
+            .ok()
+    };
     if text(VIEW)? != view || info.color_type != png::ColorType::Rgba {
         return None;
     }
@@ -79,7 +85,14 @@ fn decode(path: &Path, view: &str) -> Option<(Pixels, Option<String>)> {
     let (width, height) = (info.width as usize, info.height as usize);
     let mut bytes = vec![0; reader.output_buffer_size()?];
     reader.next_frame(&mut bytes).ok()?;
-    (bytes.len() == width * height * 4).then_some((Pixels { bytes, width, height }, resume))
+    (bytes.len() == width * height * 4).then_some((
+        Pixels {
+            bytes,
+            width,
+            height,
+        },
+        resume,
+    ))
 }
 
 fn encode(pixels: &Pixels, view: &str, resume: Option<&str>) -> Option<Vec<u8>> {
@@ -164,7 +177,10 @@ fn cover(window: &NSWindow, picture: &Picture) {
 pub fn attach(window: &tauri::WebviewWindow, picture: Option<Picture>) {
     let _ = window.with_webview(move |platform| {
         let webview = unsafe { Retained::retain(platform.inner().cast::<WKWebView>()) };
-        if let (Some(window), Some(picture)) = (unsafe { platform.ns_window().cast::<NSWindow>().as_ref() }, &picture) {
+        if let (Some(window), Some(picture)) = (
+            unsafe { platform.ns_window().cast::<NSWindow>().as_ref() },
+            &picture,
+        ) {
             cover(window, picture);
         }
         WEBVIEW.set(webview);
@@ -198,7 +214,10 @@ fn read_pixels(image: &NSImage) -> Option<Pixels> {
             opaque_rgb().0,
         )
     }?;
-    let area = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64));
+    let area = CGRect::new(
+        CGPoint::new(0.0, 0.0),
+        CGSize::new(width as f64, height as f64),
+    );
     CGContext::draw_image(Some(&context), area, Some(&image));
     drop(context);
     let mut samples = bytes.as_chunks::<4>().0.iter().step_by(991);
@@ -206,8 +225,16 @@ fn read_pixels(image: &NSImage) -> Option<Pixels> {
     if samples.all(|sample| sample[..3] == first[..3]) {
         return None;
     }
-    bytes.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
-    Some(Pixels { bytes, width, height })
+    bytes
+        .iter_mut()
+        .skip(3)
+        .step_by(4)
+        .for_each(|alpha| *alpha = 255);
+    Some(Pixels {
+        bytes,
+        width,
+        height,
+    })
 }
 
 fn snapshot(done: impl FnOnce(Option<Shot>) + 'static) {
@@ -233,7 +260,11 @@ fn snapshot(done: impl FnOnce(Option<Shot>) + 'static) {
         let taken = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
             if let Some(done) = done.take() {
                 let pixels = unsafe { image.as_ref() }.and_then(read_pixels);
-                done(pixels.zip(live.take()).map(|(pixels, live)| Shot { live, pixels }));
+                done(
+                    pixels
+                        .zip(live.take())
+                        .map(|(pixels, live)| Shot { live, pixels }),
+                );
             }
         });
         unsafe {
@@ -242,11 +273,17 @@ fn snapshot(done: impl FnOnce(Option<Shot>) + 'static) {
             page.takeSnapshotWithConfiguration_completionHandler(Some(&config), &taken);
         }
     });
-    unsafe { webview.evaluateJavaScript_completionHandler(&NSString::from_str(LIVE_VIEW), Some(&named)) };
+    unsafe {
+        webview.evaluateJavaScript_completionHandler(&NSString::from_str(LIVE_VIEW), Some(&named))
+    };
 }
 
 fn save(dir: &Path, version: &str, shot: &Shot) {
-    if let Some(png) = encode(&shot.pixels, &super::versioned(version, &shot.live.view), shot.live.resume.as_deref()) {
+    if let Some(png) = encode(
+        &shot.pixels,
+        &super::versioned(version, &shot.live.view),
+        shot.live.resume.as_deref(),
+    ) {
         let _ = super::write_private(dir, FILE, &png);
     }
 }
@@ -266,7 +303,9 @@ pub fn capture_now(dir: &Path, version: &str) {
     snapshot(move |shot| {
         slot.replace(Some(shot));
     });
-    if let Some(window) = WEBVIEW.with_borrow(|webview| webview.as_ref().and_then(|webview| webview.window())) {
+    if let Some(window) =
+        WEBVIEW.with_borrow(|webview| webview.as_ref().and_then(|webview| webview.window()))
+    {
         window.orderOut(None);
     }
     let deadline = Instant::now() + QUIT_BUDGET;
@@ -288,8 +327,18 @@ mod tests {
     fn saved_picture_only_opens_for_the_same_view() {
         let dir = std::env::temp_dir().join(format!("l8git-picture-{}", std::process::id()));
         let bytes: Vec<u8> = (0..6u8).flat_map(|n| [n, 2 * n, 3 * n, 255]).collect();
-        let live = Live { view: "drepo ü".into(), resume: Some(r#"{"path":"/r"}"#.into()) };
-        let shot = Shot { live, pixels: Pixels { bytes: bytes.clone(), width: 3, height: 2 } };
+        let live = Live {
+            view: "drepo ü".into(),
+            resume: Some(r#"{"path":"/r"}"#.into()),
+        };
+        let shot = Shot {
+            live,
+            pixels: Pixels {
+                bytes: bytes.clone(),
+                width: 3,
+                height: 2,
+            },
+        };
         save(&dir, "1.2.3", &shot);
         let (read, resume) = decode(&dir.join(FILE), "1.2.3 drepo ü").unwrap();
         assert_eq!(resume, shot.live.resume);
