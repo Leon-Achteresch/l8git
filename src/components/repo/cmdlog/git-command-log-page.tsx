@@ -1,4 +1,4 @@
-import { AppHeader } from '@/components/app/app-header';
+import { PageHeader } from '@/components/app/shell/page-header';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -121,79 +121,59 @@ export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
 
   return (
     <div className='fixed inset-0 z-50 flex flex-col bg-background'>
-      <AppHeader />
+      <PageHeader
+        title={t('cmdLog.title')}
+        detail={t('cmdLog.subtitle', { count: visible.length })}
+        closeLabel={t('common.close')}
+        onClose={onClose}
+      >
+        <Input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={e => {
+            if (e.key !== 'Escape' || e.nativeEvent.isComposing || !filter) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setFilter('');
+          }}
+          aria-label={t('cmdLog.filterPlaceholder')}
+          placeholder={t('cmdLog.filterPlaceholder')}
+          spellCheck={false}
+          className='h-8 w-52'
+        />
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-sm'
+          title={paused ? t('cmdLog.resume') : t('cmdLog.pause')}
+          aria-label={paused ? t('cmdLog.resume') : t('cmdLog.pause')}
+          onClick={() => void setPaused(!paused).catch(e => toastError(String(e)))}
+        >
+          <MorphIcon icon={paused ? PlayData : PauseData} className='size-4' />
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-sm'
+          title={t('cmdLog.refresh')}
+          aria-label={t('cmdLog.refresh')}
+          disabled={loading}
+          onClick={() => void load().catch((e) => toastError(String(e)))}
+        >
+          <SpinIcon icon={RefreshCw} active={loading} className='size-4' />
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          className='gap-1.5 text-muted-foreground hover:text-destructive'
+          onClick={() => setClearOpen(true)}
+        >
+          <Trash2 className='size-3.5' />
+          {t('cmdLog.clear')}
+        </Button>
+      </PageHeader>
       <div className='flex min-h-0 flex-1 flex-col'>
-        <div className='flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5'>
-          <div className='flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary'>
-            <ScrollText className='h-4 w-4' />
-          </div>
-          <div className='min-w-0'>
-            <h2 className='truncate text-sm font-semibold tracking-tight'>
-              {t('cmdLog.title')}
-            </h2>
-            <p className='truncate text-[0.6875rem] text-muted-foreground'>
-              {t('cmdLog.subtitle', { count: visible.length })}
-            </p>
-          </div>
-          <div className='ml-auto flex shrink-0 items-center gap-1'>
-            <Input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              onKeyDown={e => {
-                if (e.key !== 'Escape' || e.nativeEvent.isComposing || !filter) return;
-                e.preventDefault();
-                e.stopPropagation();
-                setFilter('');
-              }}
-              aria-label={t('cmdLog.filterPlaceholder')}
-              placeholder={t('cmdLog.filterPlaceholder')}
-              spellCheck={false}
-              className='h-8 w-52'
-            />
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              title={paused ? t('cmdLog.resume') : t('cmdLog.pause')}
-              aria-label={paused ? t('cmdLog.resume') : t('cmdLog.pause')}
-              onClick={() => void setPaused(!paused).catch(e => toastError(String(e)))}
-            >
-              <MorphIcon icon={paused ? PlayData : PauseData} className='size-4' />
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              title={t('cmdLog.refresh')}
-              aria-label={t('cmdLog.refresh')}
-              disabled={loading}
-              onClick={() => void load().catch((e) => toastError(String(e)))}
-            >
-              <SpinIcon icon={RefreshCw} active={loading} className='size-4' />
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              className='gap-1.5 text-muted-foreground hover:text-destructive'
-              onClick={() => setClearOpen(true)}
-            >
-              <Trash2 className='size-3.5' />
-              {t('cmdLog.clear')}
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              title={t('common.close')}
-              aria-label={t('common.close')}
-              onClick={onClose}
-            >
-              <X className='size-4' />
-            </Button>
-          </div>
-        </div>
-
         <div className='min-h-0 flex-1 overflow-y-auto px-4 py-3'>
           {entries.length === 0 && loading ? (
             <div className='flex items-center justify-center gap-2 py-16 text-muted-foreground'>

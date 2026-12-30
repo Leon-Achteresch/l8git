@@ -1,6 +1,6 @@
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { AppHeader } from "@/components/app/app-header";
+import { PageHeader } from "@/components/app/shell/page-header";
 import { translateKnownError } from "@/lib/error-toast";
 import "@/lib/monaco-setup";
 import { Editor } from "@monaco-editor/react";
@@ -178,43 +178,26 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-background">
-      <AppHeader />
-
-      <div className="flex shrink-0 items-center gap-3 border-b border-border/60 bg-card/60 px-4 py-2.5">
-        <FileClock className="h-4 w-4 shrink-0 text-primary/70" />
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="text-[0.8125rem] font-semibold text-foreground">
-            {t("blamePage.title")}
-          </span>
-          {fileName && (
-            <>
-              <span className="text-muted-foreground/40">·</span>
-              {fileDir && (
-                <span className="truncate text-[0.6875rem] text-muted-foreground/50">{fileDir}/</span>
-              )}
-              <span className="text-[0.75rem] font-semibold text-foreground/80">{fileName}</span>
-              {blameEntries.length > 0 && (
-                <span className="text-[0.6875rem] text-muted-foreground/50">
-                  ({t("blamePage.linesCount", { count: blameEntries.length })})
-                </span>
-              )}
-            </>
-          )}
-        </div>
-        {previous && <Button type="button" variant="outline" size="sm" onClick={backToOrigin}>
-          {t("blamePage.backToOriginal")}
-        </Button>}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          aria-label={t("blamePage.closeAria")}
-          title={t("blamePage.closeAria")}
-        >
-          <X />
-        </Button>
-      </div>
+      <PageHeader
+        title={t("blamePage.title")}
+        detail={
+          fileName && (
+            <span className="truncate">
+              {fileDir && `${fileDir}/`}
+              <span className="font-medium text-foreground">{fileName}</span>
+              {blameEntries.length > 0 && ` · ${t("blamePage.linesCount", { count: blameEntries.length })}`}
+            </span>
+          )
+        }
+        closeLabel={t("blamePage.closeAria")}
+        onClose={onClose}
+      >
+        {previous && (
+          <Button type="button" variant="outline" size="sm" onClick={backToOrigin}>
+            {t("blamePage.backToOriginal")}
+          </Button>
+        )}
+      </PageHeader>
       {previous && <div role="status" className="flex flex-wrap gap-x-3 border-b px-4 py-1.5 text-xs text-muted-foreground">
         <span>{t("blamePage.previousRevision", { commit: previous.commit.slice(0, 8) })}</span>
         <span>{t("blamePage.noLineMapping")}</span>

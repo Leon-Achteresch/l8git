@@ -1,4 +1,4 @@
-import { AppHeader } from '@/components/app/app-header';
+import { PageHeader } from '@/components/app/shell/page-header';
 import { ReflogRow } from '@/components/repo/reflog/reflog-row';
 import { RescueBranchDialog } from '@/components/repo/reflog/rescue-branch-dialog';
 import { UndoConfirmDialog } from '@/components/repo/undo/undo-confirm-dialog';
@@ -22,7 +22,7 @@ import { toastError } from '@/lib/error-toast';
 import { repoLabel } from '@/lib/repo-store';
 import { recoveryError, type ReflogEntry, type ReflogResetMode } from '@/lib/reflog-format';
 import { useReflogStore } from '@/lib/reflog-store';
-import { GitBranch, History, Loader2, RefreshCw, Undo2, X } from 'lucide-react';
+import { GitBranch, History, Loader2, RefreshCw, Undo2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -145,60 +145,37 @@ export function ReflogPage({
 
   return (
     <div className='fixed inset-0 z-50 flex flex-col bg-background'>
-      <AppHeader />
+      <PageHeader
+        title={t('reflog.title')}
+        detail={t('reflog.subtitle', { repo: repoLabel(path), count: entries.length })}
+        closeLabel={t('common.close')}
+        onClose={onClose}
+      >
+        <WorkflowHelpLink guideId='recover-history' onOpen={onClose} />
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='gap-1.5'
+          aria-label={t('undo.buttonLabel')}
+          onClick={() => setUndoOpen(true)}
+        >
+          <Undo2 className='size-3.5' />
+          <span className='hidden sm:inline'>{t('undo.buttonLabel')}</span>
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-sm'
+          title={t('reflog.refresh')}
+          aria-label={t('reflog.refresh')}
+          disabled={loading}
+          onClick={() => void (refreshWarning ? refreshViews(path) : load(path))}
+        >
+          <SpinIcon icon={RefreshCw} active={loading} className='size-4' />
+        </Button>
+      </PageHeader>
       <div className='flex min-h-0 flex-1 flex-col'>
-        <div className='flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5'>
-          <div className='flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary'>
-            <History className='h-4 w-4' />
-          </div>
-          <div className='min-w-0'>
-            <h2 className='truncate text-sm font-semibold tracking-tight'>
-              {t('reflog.title')}
-            </h2>
-            <p className='truncate text-[0.6875rem] text-muted-foreground'>
-              {t('reflog.subtitle', {
-                repo: repoLabel(path),
-                count: entries.length,
-              })}
-            </p>
-          </div>
-          <div className='ml-auto flex shrink-0 items-center gap-1'>
-            <WorkflowHelpLink guideId='recover-history' onOpen={onClose} />
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              className='gap-1.5'
-              aria-label={t('undo.buttonLabel')}
-              onClick={() => setUndoOpen(true)}
-            >
-              <Undo2 className='size-3.5' />
-              <span className='hidden sm:inline'>{t('undo.buttonLabel')}</span>
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              title={t('reflog.refresh')}
-              aria-label={t('reflog.refresh')}
-              disabled={loading}
-              onClick={() => void (refreshWarning ? refreshViews(path) : load(path))}
-            >
-              <SpinIcon icon={RefreshCw} active={loading} className='size-4' />
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              title={t('common.close')}
-              aria-label={t('common.close')}
-              onClick={onClose}
-            >
-              <X className='size-4' />
-            </Button>
-          </div>
-        </div>
-
         <div className='min-h-0 flex-1 overflow-y-auto px-4 py-3'>
           <p className='mx-auto mb-3 max-w-5xl text-xs leading-relaxed text-muted-foreground'>{t('recovery.reflogHint')}</p>
           {refreshWarning && <div role='status' className='mx-auto mb-3 flex max-w-5xl items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs'>

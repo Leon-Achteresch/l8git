@@ -6,7 +6,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { externalToolsSupported, openExternalMerge } from "@/lib/external-tools";
-import { AppHeader } from "@/components/app/app-header";
+import { PageHeader } from "@/components/app/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useCommitPrefs, type MergeEditorMode } from "@/lib/commit-prefs";
@@ -27,7 +27,6 @@ import {
   GitCommit,
   GitMerge,
   Loader2,
-  X,
 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -219,41 +218,30 @@ export function MergeConflictPage({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-background">
-      <AppHeader />
-      <header className="flex items-center gap-3 border-b border-border bg-card px-4 py-2.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          title={t("mergeConflictPage.closeTitle")}
-        >
-          <X className="h-4 w-4" />
-        </Button>
-        <span className="font-medium">
-          {rebaseActive
-            ? t("mergeConflictPage.headerTitleRebase")
-            : t("mergeConflictPage.headerTitle")}
-        </span>
-        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-          {filesBadge}
-        </span>
-        {rebaseActive && rebaseState.total > 0 ? (
-          <span className="rounded bg-git-modified/20 px-1.5 py-0.5 font-mono text-xs">
-            {t("rebaseBanner.progress", {
-              step: rebaseState.step,
-              total: rebaseState.total,
-            })}
-          </span>
-        ) : null}
-
+      <PageHeader
+        title={t(rebaseActive ? "mergeConflictPage.headerTitleRebase" : "mergeConflictPage.headerTitle")}
+        detail={
+          <>
+            <span className="tabular-nums">{filesBadge}</span>
+            {rebaseActive && rebaseState.total > 0 && (
+              <span className="tabular-nums">
+                {t("rebaseBanner.progress", {
+                  step: rebaseState.step,
+                  total: rebaseState.total,
+                })}
+              </span>
+            )}
+          </>
+        }
+        closeLabel={t("mergeConflictPage.closeTitle")}
+        onClose={onClose}
+      >
         <ToggleGroup
           type="single"
           value={mode}
           onValueChange={(value) => value && setMode(value as MergeEditorMode)}
           variant="outline"
           size="sm"
-          className="ml-auto"
         >
           <ToggleGroupItem
             value="3way"
@@ -297,7 +285,7 @@ export function MergeConflictPage({
               ? t("mergeConflictPage.continueRebaseButton")
               : t("mergeConflictPage.commitButton")}
         </Button>
-      </header>
+      </PageHeader>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside className="flex w-56 flex-shrink-0 flex-col border-r border-border bg-card">
