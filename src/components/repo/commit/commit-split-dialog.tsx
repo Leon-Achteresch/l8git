@@ -59,7 +59,7 @@ type Phase = "loading" | "planning" | "ready" | "applying" | "empty" | "failed";
 async function refreshRepo(path: string): Promise<void> {
   const store = useRepoStore.getState();
   await store.reloadStatus(path);
-  if (store.repos[path]) await store.reload(path);
+  if (store.repos[path]) await store.reload(path, true);
 }
 
 export interface CommitSplitResult {

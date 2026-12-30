@@ -40,6 +40,41 @@ it("still reads the worktree when the full status read started before the change
   expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["repo_full_status", "repo_status"]);
 });
 
+it("reads the status once more when a change arrives while an older read is running", async () => {
+  const finish: ((value: typeof FULL) => void)[] = [];
+  const entry = { path: "a.ts", index_status: "M", worktree_status: " " };
+  invoke.mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+  const old = useRepoStore.getState().reloadStatus("/r");
+  await vi.advanceTimersByTimeAsync(200);
+  const changes = [useRepoStore.getState().reloadStatus("/r"), useRepoStore.getState().reloadStatus("/r")];
+  finish[0](FULL);
+  await old;
+  await vi.advanceTimersByTimeAsync(200);
+  finish[1]({ ...FULL, entries: [entry] as never[] });
+  await Promise.all(changes);
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["repo_full_status", "repo_full_status"]);
+  expect(useRepoStore.getState().status["/r"]).toEqual([entry]);
+});
+
+it("shows the new branch although an older load is still running", async () => {
+  const opened = (branch: string) => ({ path: "/r", branch, commits: [], branches: [], tags: [] });
+  const loads: ((value: ReturnType<typeof opened>) => void)[] = [];
+  invoke.mockImplementation((cmd: string) =>
+    cmd === "open_repo" ? new Promise((resolve) => { loads.push(resolve); }) : Promise.resolve(cmd === "repo_full_status" ? FULL : []),
+  );
+  useRepoStore.setState({ repos: { "/r": opened("main") as never }, favicons: { "/r": null }, stashes: { "/r": [] } });
+  const old = useRepoStore.getState().reload("/r");
+  await vi.advanceTimersByTimeAsync(200);
+  const change = useRepoStore.getState().checkoutBranch("/r", "topic");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(loads).toHaveLength(2);
+  loads[1](opened("topic"));
+  loads[0](opened("main"));
+  await vi.advanceTimersByTimeAsync(400);
+  await Promise.all([old, change]);
+  expect(useRepoStore.getState().repos["/r"].branch).toBe("topic");
+});
+
 it("keeps the repository object and known avatars but re-reads remotes when a reload returns the same data", async () => {
   const commit = { hash: "a1", short_hash: "a1", subject: "init", author: "dev", email: "d@x", date: "2026-01-01", body: "", parents: [], tags: [] };
   const opened = { path: "/r", branch: "main", commits: [commit], branches: [], tags: [] };
@@ -199,11 +234,15 @@ it("answers a reopened repository from its new status read only", async () => {
   await vi.advanceTimersByTimeAsync(200);
   answers[0]("old.ts");
   await old;
-  const shared = useRepoStore.getState().reloadStatus("/r");
+  const later = useRepoStore.getState().reloadStatus("/r");
   await vi.advanceTimersByTimeAsync(200);
   expect(answers).toHaveLength(2);
   expect(useRepoStore.getState().status["/r"]).toBeUndefined();
   answers[1]("new.ts");
-  await Promise.all([fresh, shared]);
+  await fresh;
   expect(useRepoStore.getState().status["/r"].map((entry) => entry.path)).toEqual(["new.ts"]);
+  await vi.advanceTimersByTimeAsync(200);
+  answers[2]("newest.ts");
+  await later;
+  expect(useRepoStore.getState().status["/r"].map((entry) => entry.path)).toEqual(["newest.ts"]);
 });

@@ -124,7 +124,7 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
           },
         };
       });
-      await useRepoStore.getState().reload(path);
+      await useRepoStore.getState().reload(path, true);
     }
 
     return { archived, failures, remoteFailures };
@@ -141,7 +141,7 @@ export const useBranchCleanupStore = create<BranchCleanupState>((set, get) => ({
         failures.push({ name: ref.name, error: formatBackendError(e) });
       }
     }
-    if (restored.length > 0) await useRepoStore.getState().reload(path);
+    if (restored.length > 0) await useRepoStore.getState().reload(path, true);
     return { restored, failures };
   },
 

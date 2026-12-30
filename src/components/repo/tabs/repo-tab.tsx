@@ -374,7 +374,7 @@ export const RepoTab = memo(function RepoTab({
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem
-            onSelect={() => void useRepoStore.getState().reload(path)}
+            onSelect={() => void useRepoStore.getState().reload(path, true)}
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {t("repoTab.reload")}

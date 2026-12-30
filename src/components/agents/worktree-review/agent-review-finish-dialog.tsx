@@ -36,7 +36,7 @@ function forgetRemovedWorktree(path: string): void {
 
 async function refreshAfterStep(basePath: string): Promise<void> {
   const store = useRepoStore.getState();
-  await Promise.all([store.reload(basePath), store.reloadStatus(basePath), store.reloadMergeState(basePath), store.reloadWorktrees(basePath)]);
+  await Promise.all([store.reload(basePath, true), store.reloadStatus(basePath), store.reloadMergeState(basePath), store.reloadWorktrees(basePath)]);
 }
 
 export function AgentReviewFinishDialog({ open, onOpenChange, worktreePath, basePath, sessionBranch, baseBranch, worktreeCreatedAt, hasUncommitted, onFinished }: {

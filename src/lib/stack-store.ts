@@ -43,7 +43,7 @@ const loadGeneration = new Map<string, number>();
 
 async function refreshRepo(path: string) {
   const repo = useRepoStore.getState();
-  await Promise.all([repo.reload(path), repo.reloadRebaseState(path, true)]);
+  await Promise.all([repo.reload(path, true), repo.reloadRebaseState(path, true)]);
 }
 
 export const useStackStore = create<StackStoreState>((set, get) => ({

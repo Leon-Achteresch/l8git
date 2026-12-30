@@ -27,6 +27,7 @@ const worktreeRequests = new Map<string, symbol>();
 const statusInFlight = new Map<string, Promise<void>>();
 type PendingTimer = { handle: number; resolve: () => void };
 const statusPending = new Map<string, PendingTimer>();
+const statusAgain = new Map<string, Promise<void>>();
 const localStatusInFlight = new Map<string, Promise<void>>();
 const localStatusPending = new Map<string, PendingTimer>();
 const stashesInFlight = new Map<string, Promise<void>>();
@@ -558,7 +559,7 @@ type RepoState = {
   ensureFavicons: () => void;
   setCustomFavicon: (path: string, dataUrl: string) => void;
   clearCustomFavicon: (path: string) => void;
-  reload: (path: string, afterCommit?: boolean) => Promise<void>;
+  reload: (path: string, afterChange?: boolean) => Promise<void>;
   refreshOpenRepo: (path: string) => Promise<void>;
   reloadAll: () => Promise<void>;
   deleteBranch: (path: string, name: string, force?: boolean) => Promise<void>;
@@ -774,7 +775,7 @@ async function refreshAfterRebase(
 ): Promise<void> {
   const s = get();
   await Promise.all([
-    s.reload(path),
+    s.reload(path, true),
     s.reloadStatus(path),
     s.reloadRebaseState(path, true),
     s.reloadStashes(path),
@@ -1052,6 +1053,7 @@ export const useRepoStore = create<RepoState>()(
         reloadInFlight.delete(path);
         worktreeRequests.delete(path);
         statusInFlight.delete(path);
+        statusAgain.delete(path);
         const sp = statusPending.get(path);
         if (sp !== undefined) {
           window.clearTimeout(sp.handle);
@@ -1230,12 +1232,12 @@ export const useRepoStore = create<RepoState>()(
         });
       },
 
-      async reload(path, afterCommit = false) {
+      async reload(path, afterChange = false) {
         const existing = reloadInFlight.get(path);
-        if (existing && !afterCommit) return existing;
+        if (existing && !afterChange) return existing;
 
-        // A commit refresh must supersede an open that may have read pre-commit HEAD.
-        const delay = afterCommit || !get().repos[path] ? 0 : RELOAD_COALESCE_MS;
+        // A refresh after a change must supersede an open that may have read the refs before it.
+        const delay = afterChange || !get().repos[path] ? 0 : RELOAD_COALESCE_MS;
         const promise = new Promise<void>(resolve => {
           window.setTimeout(async () => {
             const current = () => reloadInFlight.get(path) === promise;
@@ -1376,7 +1378,7 @@ export const useRepoStore = create<RepoState>()(
 
       async deleteBranch(path, name, force = false) {
         await invoke('delete_branch', { path, name, force });
-        await get().reload(path);
+        await get().reload(path, true);
       },
 
       async deleteRemoteBranch(path, remoteRef) {
@@ -1384,13 +1386,13 @@ export const useRepoStore = create<RepoState>()(
           path,
           remoteRef,
         });
-        await get().reload(path);
+        await get().reload(path, true);
         return out.trim();
       },
 
       async deleteTag(path, name) {
         await invoke('delete_tag', { path, name });
-        await get().reload(path);
+        await get().reload(path, true);
       },
 
       async deleteRemoteTag(path, name, remote) {
@@ -1399,13 +1401,24 @@ export const useRepoStore = create<RepoState>()(
           name,
           remote,
         });
-        await get().reload(path);
+        await get().reload(path, true);
         return out.trim();
       },
 
       async reloadStatus(path) {
         const existing = statusInFlight.get(path);
-        if (existing) return existing;
+        if (existing) {
+          if (statusPending.has(path)) return existing;
+          const queued = statusAgain.get(path);
+          if (queued) return queued;
+          const again = existing.then(() => {
+            if (statusAgain.get(path) !== again) return;
+            statusAgain.delete(path);
+            return get().reloadStatus(path);
+          });
+          statusAgain.set(path, again);
+          return again;
+        }
 
         const pending = statusPending.get(path);
         if (pending !== undefined) {
@@ -1524,7 +1537,7 @@ export const useRepoStore = create<RepoState>()(
       async amendCommit(path, message, expectedHead) {
         await invoke('commit_amend', { path, message, expectedHead: expectedHead ?? null });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadStashes(path),
         ]);
@@ -1554,7 +1567,7 @@ export const useRepoStore = create<RepoState>()(
           fromRemote: opts?.fromRemote ?? null,
           base: opts?.base ?? null,
         });
-        await Promise.all([get().reload(path), get().reloadStatus(path)]);
+        await Promise.all([get().reload(path, true), get().reloadStatus(path)]);
       },
 
       async createBranch(path, name, base, checkout = true) {
@@ -1564,7 +1577,7 @@ export const useRepoStore = create<RepoState>()(
           base: base ?? null,
           checkout,
         });
-        await Promise.all([get().reload(path), get().reloadStatus(path)]);
+        await Promise.all([get().reload(path, true), get().reloadStatus(path)]);
       },
 
       async mergeBranch(path, branch, opts) {
@@ -1575,10 +1588,10 @@ export const useRepoStore = create<RepoState>()(
             strategy: opts?.strategy ?? 'ff',
             message: opts?.message ?? null,
           });
-          await Promise.all([get().reload(path), get().reloadStatus(path), get().reloadMergeState(path)]);
+          await Promise.all([get().reload(path, true), get().reloadStatus(path), get().reloadMergeState(path)]);
           return out;
         } catch (err) {
-          await Promise.all([get().reload(path), get().reloadStatus(path), get().reloadMergeState(path)]);
+          await Promise.all([get().reload(path, true), get().reloadStatus(path), get().reloadMergeState(path)]);
           throw err;
         }
       },
@@ -1589,7 +1602,7 @@ export const useRepoStore = create<RepoState>()(
           commit,
           mergeMainline: isMerge ? 1 : null,
         });
-        await Promise.all([get().reload(path), get().reloadStatus(path)]);
+        await Promise.all([get().reload(path, true), get().reloadStatus(path)]);
         return out;
       },
 
@@ -1601,14 +1614,14 @@ export const useRepoStore = create<RepoState>()(
             mainline: opts?.mainline ?? null,
           });
           await Promise.all([
-            get().reload(path),
+            get().reload(path, true),
             get().reloadStatus(path),
             get().reloadCherryPickState(path),
           ]);
           return out;
         } catch (err) {
           await Promise.all([
-            get().reload(path),
+            get().reload(path, true),
             get().reloadStatus(path),
             get().reloadCherryPickState(path),
           ]);
@@ -1619,7 +1632,7 @@ export const useRepoStore = create<RepoState>()(
       async cherryPickContinue(path) {
         const out = await invoke<string>('git_cherry_pick_continue', { path });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadCherryPickState(path),
         ]);
@@ -1629,7 +1642,7 @@ export const useRepoStore = create<RepoState>()(
       async cherryPickSkip(path) {
         const out = await invoke<string>('git_cherry_pick_skip', { path });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadCherryPickState(path),
         ]);
@@ -1639,7 +1652,7 @@ export const useRepoStore = create<RepoState>()(
       async cherryPickAbort(path) {
         const out = await invoke<string>('git_cherry_pick_abort', { path });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadCherryPickState(path),
         ]);
@@ -1823,7 +1836,7 @@ export const useRepoStore = create<RepoState>()(
       async mergeAbort(path) {
         const out = await invoke<string>('git_merge_abort', { path });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadMergeState(path),
         ]);
@@ -1833,7 +1846,7 @@ export const useRepoStore = create<RepoState>()(
       async mergeCommit(path) {
         const out = await invoke<string>('git_merge_commit', { path });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadMergeState(path),
         ]);
@@ -1862,7 +1875,7 @@ export const useRepoStore = create<RepoState>()(
           message: options?.message ?? null,
           sign: options?.sign ?? false,
         });
-        await get().reload(path);
+        await get().reload(path, true);
       },
 
       async discardFiles(path, files) {
@@ -1942,7 +1955,7 @@ export const useRepoStore = create<RepoState>()(
           keepIndex: opts?.keepIndex ?? false,
         });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadStashes(path),
         ]);
@@ -1952,7 +1965,7 @@ export const useRepoStore = create<RepoState>()(
       async stashPop(path, index, expectedHash) {
         const out = await invoke<string>('git_stash_pop', { path, index, expectedHash: expectedHash ?? get().stashes[path]?.find(e => e.index === index)?.hash ?? '' }).catch(async error => { await get().reloadStashes(path); throw error; });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadStashes(path),
         ]);
@@ -1962,7 +1975,7 @@ export const useRepoStore = create<RepoState>()(
       async stashApply(path, index, expectedHash) {
         const out = await invoke<string>('git_stash_apply', { path, index, expectedHash: expectedHash ?? get().stashes[path]?.find(e => e.index === index)?.hash ?? '' }).catch(async error => { await get().reloadStashes(path); throw error; });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadStashes(path),
         ]);
@@ -1972,7 +1985,7 @@ export const useRepoStore = create<RepoState>()(
       async stashDrop(path, index, expectedHash) {
         await invoke('git_stash_drop', { path, index, expectedHash: expectedHash ?? get().stashes[path]?.find(e => e.index === index)?.hash ?? '' }).catch(async error => { await get().reloadStashes(path); throw error; });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadStashes(path),
         ]);
@@ -1986,7 +1999,7 @@ export const useRepoStore = create<RepoState>()(
           name,
         }).catch(async error => { await get().reloadStashes(path); throw error; });
         await Promise.all([
-          get().reload(path),
+          get().reload(path, true),
           get().reloadStatus(path),
           get().reloadStashes(path),
         ]);
@@ -2193,7 +2206,7 @@ export const useRepoStore = create<RepoState>()(
 
       async gitReset(path, target, mode, expectedHead) {
         const out = await invoke<string>('git_reset', { path, target, mode, expectedHead: expectedHead ?? null });
-        await Promise.all([get().reload(path), get().reloadStatus(path)]);
+        await Promise.all([get().reload(path, true), get().reloadStatus(path)]);
         return out.trim();
       },
 
@@ -2213,7 +2226,7 @@ export const useRepoStore = create<RepoState>()(
         try {
           const status = await invoke<BisectStatus>('git_bisect_start', { path, bad, good });
           set(s => ({ bisect: { ...s.bisect, [path]: status } }));
-          await get().reload(path);
+          await get().reload(path, true);
         } catch (e) {
           toastError(String(e));
           throw e;
@@ -2224,7 +2237,7 @@ export const useRepoStore = create<RepoState>()(
         try {
           const status = await invoke<BisectStatus>('git_bisect_mark', { path, verdict });
           set(s => ({ bisect: { ...s.bisect, [path]: status } }));
-          await get().reload(path);
+          await get().reload(path, true);
         } catch (e) {
           toastError(String(e));
           throw e;
@@ -2238,7 +2251,7 @@ export const useRepoStore = create<RepoState>()(
             const { [path]: _removed, ...rest } = s.bisect;
             return { bisect: rest };
           });
-          await get().reload(path);
+          await get().reload(path, true);
         } catch (e) {
           toastError(String(e));
           throw e;
