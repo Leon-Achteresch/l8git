@@ -556,7 +556,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
                       .getState()
                       .stashPop(activePath, 0)
                       .then((out) =>
-                        toastGitDone(t("toolbar.actionSuccess"), out),
+                        toastGitDone(t("stash.toastPopFallback"), out),
                       )
                       .catch((e) => toastError(String(e)));
                   },
@@ -592,7 +592,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
                       .getState()
                       .cherryPick(activePath, [selectedCommit.hash])
                       .then((out) =>
-                        toastGitDone(t("toolbar.actionSuccess"), out),
+                        toastGitDone(t("remoteProgress.doneToast", { action: "Cherry-Pick" }), out),
                       )
                       .catch((e) => toastError(String(e)));
                   },

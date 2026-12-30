@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { gitSummary } from "./git-toast";
+import { describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { gitSummary, toastGitDone } from "./git-toast";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
+vi.mock("@/lib/i18n", () => ({ default: { t: (key: string) => key } }));
 
 describe("gitSummary", () => {
   it("keeps one line of what git prints", () => {
@@ -16,5 +20,17 @@ describe("gitSummary", () => {
   it("says nothing when git only printed noise", () => {
     expect(gitSummary("")).toBeUndefined();
     expect(gitSummary("On branch main\nChanges not staged for commit:\n\tmodified: a.ts\nDropped refs/stash@{0} (1a2b)")).toBeUndefined();
+  });
+});
+
+describe("toastGitDone", () => {
+  it("does not call it a success when nothing happened or the stash could not be applied", () => {
+    toastGitDone("Stash created.", "No local changes to save");
+    expect(toast.info).toHaveBeenCalledWith("focusLayout.noChanges");
+    toastGitDone("Pull finished", "Fast-forward\n 1 file changed\nApplying autostash resulted in conflicts.\nYour changes are safe in the stash.");
+    expect(toast.warning).toHaveBeenCalledWith("Pull finished", expect.objectContaining({ description: "Applying autostash resulted in conflicts." }));
+    expect(toast.success).not.toHaveBeenCalled();
+    toastGitDone("Fetch finished");
+    expect(toast.success).toHaveBeenCalledWith("Fetch finished", { description: undefined });
   });
 });
