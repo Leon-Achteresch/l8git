@@ -15,6 +15,7 @@ export function RepoTabPicker({
   overflowing = false,
   trigger,
   align = "end",
+  footer,
 }: {
   paths: string[];
   activePath: string | null;
@@ -22,6 +23,7 @@ export function RepoTabPicker({
   /** Custom trigger element; when set the picker is shown even for a single repo. */
   trigger?: ReactNode;
   align?: "start" | "end";
+  footer?: (close: () => void) => ReactNode;
 }) {
   const { t } = useTranslation();
   const router = useRouter();
@@ -204,6 +206,7 @@ export function RepoTabPicker({
             })
           )}
         </ul>
+        {footer?.(() => setOpen(false))}
       </PopoverContent>
     </Popover>
   );

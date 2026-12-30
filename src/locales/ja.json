@@ -808,6 +808,11 @@
     "sidebarHooks": "サイドバー: フック",
     "sidebarTools": "サイドバー: ツール",
     "sidebarSlot": "サイドバーパネル {{index}}",
+    "sidebarToggle": "サイドバーの表示を切り替える",
+    "branchFilter": "サイドバーのブランチを絞り込む",
+    "commitFilter": "コミットを検索",
+    "selectHead": "現在のコミット（HEAD）を選択",
+    "focusCommitMessage": "コミットメッセージを書く",
     "historyCheckoutCommit": "履歴: 選択したコミットをチェックアウト",
     "historyRebaseInteractive": "履歴: 選択位置から対話的リベース",
     "historyCopyHash": "履歴: コミットハッシュをコピー",
@@ -3700,6 +3705,19 @@
     "providerRateLimit": "Provider rate limit reached. Requests can resume at {{time}}.",
     "filteredHistory_one": "{{count}} 件のコミットを読み込み済み",
     "filteredHistory_other": "{{count}} 件のコミットを読み込み済み"
+  },
+  "focusLayout": {
+    "backTo": "{{name}} に戻る",
+    "commits": "コミット",
+    "changesTitle": "変更",
+    "changes_one": "{{count}} 件の変更",
+    "changes_other": "{{count}} 件の変更",
+    "staged": "{{count}} 件ステージ済み",
+    "noChanges": "変更なし",
+    "find": "コミットを検索して絞り込む",
+    "listLabel": "変更とコミット",
+    "resizeCommits": "コミット列の幅を変更",
+    "details": "詳細"
   },
   "historyFilters": {
     "pathMergeHelp": "Git はパスの履歴を簡略化します。選んだパスが親コミットの一つと同じ場合、マージやその系統が省略されることがあります。このパスの制限なしでグラフを見るには、パスフィルターを解除してください。他のフィルターは有効なままです。",

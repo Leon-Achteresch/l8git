@@ -808,6 +808,11 @@
     "sidebarHooks": "Sidebar: Hooks",
     "sidebarTools": "Sidebar: Werkzeuge",
     "sidebarSlot": "Sidebar-Panel {{index}}",
+    "sidebarToggle": "Seitenleiste ein- oder ausblenden",
+    "branchFilter": "Branches in der Seitenleiste filtern",
+    "commitFilter": "Commits durchsuchen",
+    "selectHead": "Aktuellen Commit (HEAD) auswählen",
+    "focusCommitMessage": "Commit-Nachricht schreiben",
     "historyCheckoutCommit": "Verlauf: Ausgewählten Commit auschecken",
     "historyRebaseInteractive": "Verlauf: Interaktives Rebase ab Auswahl",
     "historyCopyHash": "Verlauf: Commit-Hash kopieren",
@@ -3700,6 +3705,19 @@
     "providerRateLimit": "Provider-Limit erreicht. Erneuter Abruf ab {{time}}.",
     "filteredHistory_one": "{{count}} Commit geladen",
     "filteredHistory_other": "{{count}} Commits geladen"
+  },
+  "focusLayout": {
+    "backTo": "Zurück zu {{name}}",
+    "commits": "Commits",
+    "changesTitle": "Änderungen",
+    "changes_one": "{{count}} Änderung",
+    "changes_other": "{{count}} Änderungen",
+    "staged": "{{count}} gestagt",
+    "noChanges": "Keine Änderungen",
+    "find": "Commits durchsuchen und filtern",
+    "listLabel": "Änderungen und Commits",
+    "resizeCommits": "Breite der Commit-Spalte ändern",
+    "details": "Details"
   },
   "historyFilters": {
     "pathMergeHelp": "Git vereinfacht den Pfadverlauf. Es kann einen Merge und einen Elternpfad auslassen, wenn sich am gewählten Pfad gegenüber einem Elterncommit nichts geändert hat. Entferne den Pfadfilter, um den Graphen ohne diese Pfadbeschränkung zu sehen. Andere Filter bleiben aktiv.",

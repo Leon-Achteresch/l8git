@@ -1,0 +1,282 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const hash = (index: number) => (0xabc0000 + index * 7919).toString(16).padStart(40, '3');
+const list = (page: Page) => page.getByRole('listbox', { name: 'Changes and commits', exact: true });
+const changes = (page: Page) => page.locator('#changes-option');
+const commit = (page: Page, index: number) => page.locator(`#commit-option-${hash(index)}`);
+const details = (page: Page) => page.getByRole('region', { name: 'Details', exact: true });
+const message = (page: Page) => details(page).getByRole('textbox', { name: 'Commit message', exact: true });
+const sidebar = (page: Page) => page.getByTestId('locations-sidebar');
+const header = (page: Page) => page.getByRole('banner');
+const calls = (page: Page, command: string) =>
+  page.evaluate(name => (window.__L8GIT_TEST_CALLS__ ?? []).filter(call => call.command === name).map(call => call.args), command);
+
+async function open(page: Page, scene = 'focus', viewport = { width: 1440, height: 900 }) {
+  await page.setViewportSize(viewport);
+  await page.goto(`/?scene=${scene}`);
+  await expect(commit(page, 0)).toBeVisible({ timeout: 15_000 });
+}
+
+async function expectSelected(page: Page, index: number) {
+  await expect(commit(page, index)).toHaveAttribute('aria-selected', 'true');
+  await expect(list(page)).toHaveAttribute('aria-activedescendant', `commit-option-${hash(index)}`);
+  await expect(details(page).locator('[data-detail]')).toHaveAttribute('data-detail', hash(index));
+}
+
+test('opens on the changes and walks through changes and commits with the keyboard', async ({ page }) => {
+  await open(page);
+  await expect(changes(page)).toHaveText('3 changes1 staged');
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(message(page)).toBeVisible();
+  await expect(page.getByRole('option', { selected: true })).toHaveCount(1);
+
+  await page.keyboard.press('ArrowDown');
+  await expect(list(page)).toBeFocused();
+  await expectSelected(page, 0);
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'false');
+  await expect(details(page).getByText('Show branches, commits and details in one calm view', { exact: true })).toBeVisible();
+  await expect(message(page)).toHaveCount(0);
+
+  await page.keyboard.press('ArrowDown');
+  await expectSelected(page, 1);
+  await page.keyboard.press('PageDown');
+  await expect(commit(page, 1)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Home');
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(list(page)).toHaveAttribute('aria-activedescendant', 'changes-option');
+  await page.keyboard.press('ArrowUp');
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('End');
+  await expect(page.getByRole('option', { selected: true })).toBeInViewport({ ratio: 1 });
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'false');
+});
+
+test('goes into the details with Enter or the right arrow and comes back with Escape or the left arrow', async ({ page }) => {
+  await open(page);
+  await list(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(details(page).locator('[data-change-row-id]').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(list(page)).toBeFocused();
+
+  await page.keyboard.press('ArrowDown');
+  await expectSelected(page, 0);
+  await page.keyboard.press('ArrowRight');
+  const files = details(page).locator('[data-file-path]');
+  await expect(files.nth(0)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(files.nth(1)).toBeFocused();
+  await expectSelected(page, 0);
+  await page.keyboard.press('ArrowLeft');
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(files.nth(1)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(list(page)).toBeFocused();
+  await expectSelected(page, 0);
+});
+
+test('keeps the commit selected on a second click and offers no close button', async ({ page }) => {
+  await open(page);
+  await commit(page, 3).click();
+  await expectSelected(page, 3);
+  await expect(list(page)).toBeFocused();
+  await commit(page, 3).click();
+  await expectSelected(page, 3);
+  await expect(details(page).getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+
+  await commit(page, 5).click({ modifiers: ['Shift'] });
+  await expect(page.getByRole('option', { selected: true })).toHaveCount(3);
+  await expect(details(page).getByRole('toolbar', { name: '3 commits selected', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('option', { selected: true })).toHaveCount(1);
+  await expectSelected(page, 3);
+});
+
+test('uses one workspace for changes and commits and keeps the scroll position', async ({ page }) => {
+  await open(page);
+  const scroller = list(page).locator('ul').locator('..');
+  await scroller.evaluate(element => { element.scrollTop = 900; element.dataset.instance = 'first'; });
+  await page.keyboard.press('ControlOrMeta+1');
+  await expect(message(page)).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+2');
+  await expect(message(page)).toHaveCount(0);
+  await expect(scroller).toHaveAttribute('data-instance', 'first');
+  expect(await scroller.evaluate(element => element.scrollTop)).toBe(900);
+});
+
+test('jumps to HEAD and to the commit message', async ({ page }) => {
+  await open(page);
+  await commit(page, 6).click();
+  await page.keyboard.press('ControlOrMeta+0');
+  await expectSelected(page, 1);
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+9');
+  await expect(message(page)).toBeFocused();
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(list(page)).toBeFocused();
+});
+
+test('opens the search with a shortcut, steps through matches, and closes and clears it', async ({ page }) => {
+  await open(page);
+  const field = page.getByRole('textbox', { name: 'Commit search', exact: true });
+  await expect(field).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(field).toBeFocused();
+  await field.fill('stash');
+  await expect.poll(async () => (await calls(page, 'repo_search_commits')).length).toBeGreaterThan(0);
+  await expect(page.getByRole('button', { name: 'Next search match', exact: true })).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expectSelected(page, 8);
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expectSelected(page, 9);
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveCount(0);
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expectSelected(page, 10);
+
+  const button = page.getByRole('button', { name: 'Search and filter commits', exact: true });
+  await button.click();
+  await page.getByRole('search').getByRole('button', { name: 'Filters', exact: true }).click();
+  const author = page.getByLabel('Author', { exact: true });
+  await author.fill('Sam');
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: /commits loaded/ })).toBeVisible();
+  await expect(commit(page, 0)).toHaveCount(0);
+  await expect(commit(page, 6)).toBeVisible();
+  await author.press('Escape');
+  await expect(page.getByRole('search')).toHaveCount(0);
+  await expect(commit(page, 0)).toBeVisible();
+});
+
+test('shows branches first and the other places only when there is something in them', async ({ page }) => {
+  await open(page);
+  const places = sidebar(page);
+  const section = (name: string) => places.getByRole('button', { name: new RegExp(`^${name}\\s*\\d+$`) });
+  await expect(section('Local')).toHaveAttribute('aria-expanded', 'true');
+  await expect(section('Remote')).toHaveAttribute('aria-expanded', 'false');
+  await expect(section('Tags')).toHaveAttribute('aria-expanded', 'false');
+  await expect(places.locator('[data-location-row]')).toHaveText(['Commits', 'Pull requests', 'CI', 'Stash1']);
+  await expect(places.getByText('Stacks')).toHaveCount(0);
+
+  await expect(places.getByRole('searchbox')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Shift+f');
+  await expect(places.getByRole('searchbox', { name: 'Filter branches', exact: true })).toBeFocused();
+  await page.keyboard.type('rel');
+  await expect(section('Local')).toHaveText('Local1');
+  await expect(section('Remote')).toHaveAttribute('aria-expanded', 'true');
+  await expect(section('Tags')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(places.getByRole('searchbox')).toHaveCount(0);
+  await expect(section('Local')).toHaveText('Local6');
+  await expect(section('Tags')).toHaveAttribute('aria-expanded', 'false');
+
+  await page.keyboard.press('ControlOrMeta+Alt+s');
+  await expect(places).toHaveCount(0);
+  await page.reload();
+  await expect(commit(page, 0)).toBeVisible();
+  await expect(places).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show or hide the sidebar', exact: true }).click();
+  await expect(places).toBeVisible();
+});
+
+test('selects the tip of a branch, also when it is far down in the history', async ({ page }) => {
+  await open(page);
+  await sidebar(page).locator('[data-branch-name="release/2.4"]').click();
+  await expectSelected(page, 12);
+  await sidebar(page).locator('[data-branch-name="archive/2023"]').click();
+  await expect(details(page).getByText('Archive the 2023 prototype')).toBeVisible();
+  await expect(page.getByRole('option', { selected: true })).toHaveCount(0);
+  await commit(page, 12).click();
+  await expectSelected(page, 12);
+});
+
+test('shows what is waiting for pull and push and runs both', async ({ page }) => {
+  await open(page);
+  const pull = header(page).getByRole('button', { name: /^Pull changes/ });
+  const push = header(page).getByRole('button', { name: /^Push(?!: Options)/ });
+  await expect(pull).toHaveText('Pull3');
+  await expect(push).toHaveText('Push2');
+  await pull.click();
+  await expect(pull).toHaveAttribute('aria-busy', 'true');
+  await expect(push).toHaveAttribute('aria-disabled', 'true');
+  await expect(pull).toHaveText('Pull');
+  await expect(pull).not.toHaveAttribute('aria-busy');
+  expect(await calls(page, 'git_pull')).toEqual([expect.objectContaining({ path: '/tmp/atlas-web', strategy: 'merge' })]);
+
+  await header(page).getByRole('button', { name: 'Push: Options', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: /--dry-run/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(push).toHaveAccessibleName(/dry run/i);
+  await push.click();
+  await expect(push).toHaveText('Push');
+  expect(await calls(page, 'git_push')).toEqual([expect.objectContaining({ path: '/tmp/atlas-web', dryRun: true })]);
+});
+
+test('shows one repository as a name and several as tabs, and restores each one', async ({ page }) => {
+  await open(page);
+  await expect(header(page).locator('[data-repo-path]')).toHaveCount(0);
+  await expect(header(page).getByRole('button', { name: /atlas-web/ })).toBeVisible();
+
+  await open(page, 'focus-tabs');
+  const tabs = header(page).locator('[data-repo-path]');
+  await expect(tabs).toHaveCount(3);
+  await expect(tabs.filter({ hasText: 'atlas-web' })).toHaveAttribute('aria-current', 'true');
+  await expect(header(page).getByRole('button', { name: /Browse open repositories/ })).toHaveCount(0);
+  await commit(page, 2).click();
+  await expectSelected(page, 2);
+  await tabs.filter({ hasText: 'atlas-api' }).click();
+  await expect(changes(page)).toHaveText('No changes');
+  await expect(list(page).getByText('Return the page size with every list')).toBeVisible();
+  await expect(details(page).getByText('Return the page size with every list', { exact: true })).toBeVisible();
+  await tabs.filter({ hasText: 'atlas-web' }).click();
+  await expectSelected(page, 2);
+});
+
+test('shows the page name and a way back outside the repository', async ({ page }) => {
+  await open(page);
+  await commit(page, 4).click();
+  await expectSelected(page, 4);
+  await page.keyboard.press('ControlOrMeta+,');
+  await expect(header(page).getByText('Settings', { exact: true })).toBeVisible();
+  await expect(header(page).getByRole('button', { name: /^Pull changes/ })).toHaveCount(0);
+  await expect(sidebar(page)).toHaveCount(0);
+  await header(page).getByRole('link', { name: 'Back to atlas-web', exact: true }).click();
+  await expectSelected(page, 4);
+});
+
+test('waits for the status before it picks a row and does not override the user', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.setTimeout;
+    window.setTimeout = ((run: TimerHandler, delay?: number, ...args: unknown[]) => (delay === 1500 ? 0 : original(run, delay, ...args))) as typeof window.setTimeout;
+  });
+  await open(page, 'focus-slow-status');
+  await expect(page.getByRole('option', { selected: true })).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-status')));
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+
+  await page.goto('/?scene=focus-slow-status');
+  await commit(page, 4).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('release-status')));
+  await expect(changes(page)).toHaveText('3 changes1 staged');
+  await expectSelected(page, 4);
+});
+
+test('has no changes row in a bare repository', async ({ page }) => {
+  await open(page, 'focus-bare');
+  await expect(changes(page)).toHaveCount(0);
+  await expectSelected(page, 0);
+  await expect(details(page).getByRole('status').filter({ hasText: 'This bare repository has no working copy.' })).toBeVisible();
+});
+
+test('stays quiet in a clean repository', async ({ page }) => {
+  await open(page, 'focus-clean');
+  await expect(changes(page)).toHaveText('No changes');
+  await expectSelected(page, 0);
+  await expect(header(page).getByRole('button', { name: 'Pull changes', exact: true })).toHaveText('Pull');
+  const controls = header(page).getByRole('button').filter({ visible: true });
+  expect(await controls.count()).toBeLessThanOrEqual(9);
+});

@@ -499,6 +499,7 @@
     font-variant-numeric: tabular-nums;
     text-rendering: optimizeLegibility;
     overscroll-behavior-y: none;
+    scrollbar-gutter: stable;
   }
   #root {
     height: 100%;

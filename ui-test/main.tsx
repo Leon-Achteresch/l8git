@@ -9,6 +9,7 @@ import "@/lib/i18n";
 import { changeAppLanguage } from "@/lib/i18n";
 import { useLocalePrefs } from "@/lib/locale-prefs";
 import { isAppLocale } from "@/lib/locales";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 import "@/index.css";
 
@@ -19,6 +20,9 @@ const locale = params.get("lang");
 
 useLocalePrefs.setState({ locale: isAppLocale(locale) ? locale : "en" });
 await changeAppLanguage(isAppLocale(locale) ? locale : "en");
+if (!scene.startsWith("focus") && useWorkspacePrefs.getState().shellLayout === "focus") {
+  useWorkspacePrefs.setState({ shellLayout: "rail" });
+}
 if (params.get("theme") === "light") {
   document.documentElement.classList.remove("dark");
 }

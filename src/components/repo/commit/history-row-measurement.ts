@@ -2,7 +2,9 @@
 export function estimateHistoryRowHeight(
   scale: number,
   searchMatch = false,
+  compact = false,
 ): number {
+  if (compact) return (searchMatch ? 58 : 42) * scale + 2;
   return 28 * scale + 2 + (searchMatch ? 18.5 * scale : 0);
 }
 

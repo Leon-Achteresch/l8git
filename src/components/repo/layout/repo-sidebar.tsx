@@ -1,10 +1,10 @@
 import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { ListRow } from "@/components/ui/list-row";
+import { useBranchDelete } from "@/components/repo/branch/use-branch-delete";
 import { BranchTree } from "@/components/repo/layout/branch-tree";
 import { SidebarNavItem } from "@/components/repo/layout/sidebar-nav-item";
 import { Button } from "@/components/ui/button";
-import { toastError } from "@/lib/error-toast";
-import { useRepoStore, type Branch } from "@/lib/repo-store";
+import { useRepoStore } from "@/lib/repo-store";
 import { ALL_SIDEBAR_TABS, useSidebarPrefs } from "@/lib/sidebar-prefs";
 import { useBranchSidebarHotkeys } from "@/lib/use-branch-hotkeys";
 import { useContainerSize } from "@/hooks/use-container-size";
@@ -48,7 +48,6 @@ export const REPO_SIDEBAR_ICONS_ENABLED = true;
 const BRANCH_INLINE_MIN_WIDTH = 200;
 
 const NewBranchDialog = deferredDialog(() => import("@/components/repo/branch/new-branch-dialog").then(m => m.NewBranchDialog));
-const BranchForceDeleteDialog = deferredDialog(() => import("@/components/repo/branch/branch-force-delete-dialog").then(m => m.BranchForceDeleteDialog));
 
 const RARE_TABS: SidebarTab[] = ["submodules", "worktrees", "hooks", "tools"];
 
@@ -77,7 +76,6 @@ export function RepoSidebar() {
   const { t, i18n } = useTranslation();
   const activePath = useRepoStore((s) => s.activePath);
   const repo = useRepoStore((s) => (activePath ? s.repos[activePath] : null));
-  const deleteBranch = useRepoStore((s) => s.deleteBranch);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const gridSidebarWidth = useUiStore((s) => s.gridSidebarWidth);
@@ -141,37 +139,10 @@ export function RepoSidebar() {
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const [branchPopoverOpen, setBranchPopoverOpen] = useState(false);
   const [focusedTab, setFocusedTab] = useState<SidebarTab | null>(null);
-  const [forceDeleteTarget, setForceDeleteTarget] = useState<Branch | null>(null);
 
   const openNewBranchDialog = useCallback(() => setNewBranchOpen(true), []);
 
-  const onDelete = useCallback(
-    async (b: Branch, force: boolean) => {
-      if (!activePath) return;
-      try {
-        await deleteBranch(activePath, b.name, force);
-      } catch (e) {
-        const msg = String(e);
-        if (!force && /not fully merged/i.test(msg)) {
-          setForceDeleteTarget(b);
-          return;
-        }
-        toastError(t("sidebar.branchDeleteFailed", { error: msg }));
-      }
-    },
-    [activePath, deleteBranch, t],
-  );
-
-  const confirmForceDelete = useCallback(async () => {
-    if (!activePath || !forceDeleteTarget) return;
-    const b = forceDeleteTarget;
-    setForceDeleteTarget(null);
-    try {
-      await deleteBranch(activePath, b.name, true);
-    } catch (e2) {
-      toastError(t("sidebar.branchDeleteFailed", { error: String(e2) }));
-    }
-  }, [activePath, deleteBranch, forceDeleteTarget, t]);
+  const { onDelete, forceDeleteDialog } = useBranchDelete(activePath);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -521,12 +492,7 @@ export function RepoSidebar() {
         branches={repo.branches}
       />
 
-      <BranchForceDeleteDialog
-        open={!!forceDeleteTarget}
-        name={forceDeleteTarget?.name ?? ""}
-        onClose={() => setForceDeleteTarget(null)}
-        onConfirm={confirmForceDelete}
-      />
+      {forceDeleteDialog}
     </aside>
   );
 }

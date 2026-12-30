@@ -808,6 +808,11 @@
     "sidebarHooks": "Barre latérale : Hooks",
     "sidebarTools": "Barre latérale : Outils",
     "sidebarSlot": "Panneau latéral {{index}}",
+    "sidebarToggle": "Afficher ou masquer la barre latérale",
+    "branchFilter": "Filtrer les branches dans la barre latérale",
+    "commitFilter": "Rechercher des commits",
+    "selectHead": "Sélectionner le commit actuel (HEAD)",
+    "focusCommitMessage": "Rédiger le message de commit",
     "historyCheckoutCommit": "Historique : Basculer sur le commit sélectionné",
     "historyRebaseInteractive": "Historique : Rebase interactif depuis la sélection",
     "historyCopyHash": "Historique : Copier le hash du commit",
@@ -3700,6 +3705,19 @@
     "providerRateLimit": "Provider rate limit reached. Requests can resume at {{time}}.",
     "filteredHistory_one": "{{count}} commit chargé",
     "filteredHistory_other": "{{count}} commits chargés"
+  },
+  "focusLayout": {
+    "backTo": "Retour à {{name}}",
+    "commits": "Commits",
+    "changesTitle": "Modifications",
+    "changes_one": "{{count}} modification",
+    "changes_other": "{{count}} modifications",
+    "staged": "{{count}} indexées",
+    "noChanges": "Aucune modification",
+    "find": "Rechercher et filtrer les commits",
+    "listLabel": "Modifications et commits",
+    "resizeCommits": "Modifier la largeur de la colonne des commits",
+    "details": "Détails"
   },
   "historyFilters": {
     "pathMergeHelp": "Git simplifie l’historique par chemin. Il peut omettre une fusion et une lignée lorsque le chemin sélectionné correspond à l’un des parents. Supprimez le filtre de chemin pour voir le graphe sans cette restriction. Les autres filtres restent actifs.",

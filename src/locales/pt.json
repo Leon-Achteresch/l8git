@@ -808,6 +808,11 @@
     "sidebarHooks": "Barra lateral: Hooks",
     "sidebarTools": "Barra lateral: Ferramentas",
     "sidebarSlot": "Painel lateral {{index}}",
+    "sidebarToggle": "Mostrar ou ocultar a barra lateral",
+    "branchFilter": "Filtrar branches na barra lateral",
+    "commitFilter": "Buscar commits",
+    "selectHead": "Selecionar o commit atual (HEAD)",
+    "focusCommitMessage": "Escrever a mensagem do commit",
     "historyCheckoutCommit": "Histórico: Fazer checkout do commit selecionado",
     "historyRebaseInteractive": "Histórico: Rebase interativo a partir da seleção",
     "historyCopyHash": "Histórico: Copiar hash do commit",
@@ -3700,6 +3705,19 @@
     "providerRateLimit": "Provider rate limit reached. Requests can resume at {{time}}.",
     "filteredHistory_one": "{{count}} commit carregado",
     "filteredHistory_other": "{{count}} commits carregados"
+  },
+  "focusLayout": {
+    "backTo": "Voltar para {{name}}",
+    "commits": "Commits",
+    "changesTitle": "Alterações",
+    "changes_one": "{{count}} alteração",
+    "changes_other": "{{count}} alterações",
+    "staged": "{{count}} em stage",
+    "noChanges": "Nenhuma alteração",
+    "find": "Buscar e filtrar commits",
+    "listLabel": "Alterações e commits",
+    "resizeCommits": "Alterar a largura da coluna de commits",
+    "details": "Detalhes"
   },
   "historyFilters": {
     "pathMergeHelp": "O Git simplifica o histórico por caminho. Ele pode omitir um merge e uma linha de ancestrais quando o caminho selecionado coincide com um dos commits pais. Remova o filtro de caminho para ver o gráfico sem essa restrição. Os outros filtros permanecem ativos.",

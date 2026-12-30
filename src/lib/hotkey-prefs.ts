@@ -152,6 +152,36 @@ const ACTION_DEFS = [
     labelParams: { index: 8 },
   },
   {
+    id: 'sidebarToggle',
+    group: 'navigation',
+    defaultHotkey: 'Mod+Alt+S',
+    labelKey: 'hotkeys.sidebarToggle',
+  },
+  {
+    id: 'branchFilter',
+    group: 'navigation',
+    defaultHotkey: 'Mod+Shift+F',
+    labelKey: 'hotkeys.branchFilter',
+  },
+  {
+    id: 'commitFilter',
+    group: 'navigation',
+    defaultHotkey: 'Mod+F',
+    labelKey: 'hotkeys.commitFilter',
+  },
+  {
+    id: 'selectHead',
+    group: 'navigation',
+    defaultHotkey: 'Mod+0',
+    labelKey: 'hotkeys.selectHead',
+  },
+  {
+    id: 'focusCommitMessage',
+    group: 'navigation',
+    defaultHotkey: 'Mod+9',
+    labelKey: 'hotkeys.focusCommitMessage',
+  },
+  {
     id: 'historyCheckoutCommit',
     group: 'history',
     defaultHotkey: 'C',

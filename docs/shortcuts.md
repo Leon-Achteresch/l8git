@@ -25,9 +25,19 @@
 
 | Shortcut | Action |
 |----------|--------|
-| `Mod+1` … `Mod+8` | Switch to sidebar panel 1 to 8 |
+| `Mod+1` … `Mod+8` | Switch to sidebar panel 1 to 8 (`Mod+1` changes, `Mod+2` commits) |
 
 The slots follow the order of the panels in the sidebar, so they respect the reordering and hiding you configure under **Settings → Sidebar**.
+
+These work in the **Focus** window layout, which is the default:
+
+| Shortcut | Action |
+|----------|--------|
+| `Mod+0` | Select the current commit (HEAD) |
+| `Mod+9` | Write the commit message |
+| `Mod+F` | Search and filter commits |
+| `Mod+Shift+F` | Filter branches in the sidebar |
+| `Mod+Alt+S` | Show or hide the sidebar |
 
 ## History
 
@@ -82,6 +92,25 @@ These are fixed keys inside specific surfaces:
 | `D` | drop |
 | `Alt+↑` / `Alt+↓` | Move the commit up or down |
 | `↑` / `↓` | Move between commits |
+
+**Changes and commits (Focus layout)**
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Move through the changes row and the commits |
+| `Home` / `End` | Jump to the changes row or the last loaded commit |
+| `PageUp` / `PageDown` | Move by one page |
+| `Shift` + any of these | Extend the selection |
+| `Mod+A` | Select all loaded commits |
+| `Enter` / `→` | Go into the details |
+| `Escape` / `←` | Go back to the list; in the list `Escape` closes the search |
+
+**Sidebar (Focus layout)**
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓`, `Home` / `End` | Move through places, sections and branches |
+| `←` / `→` | Close or open a section |
 
 **Search and command palette**
 

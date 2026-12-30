@@ -9,6 +9,10 @@ export const GRID_SIDEBAR_MIN_WIDTH = 160;
 export const GRID_SIDEBAR_MAX_WIDTH = 480;
 export const GRID_SIDEBAR_DEFAULT_WIDTH = 200;
 
+export const COMMITS_COLUMN_MIN_WIDTH = 280;
+export const COMMITS_COLUMN_MAX_WIDTH = 720;
+export const COMMITS_COLUMN_DEFAULT_WIDTH = 400;
+
 export type SidebarTab =
   | 'commit'
   | 'history'
@@ -43,10 +47,15 @@ export type PrCreateRequest = {
 type UiState = {
   sidebarWidth: number;
   setSidebarWidth: (width: number) => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  commitsColumnWidth: number;
+  setCommitsColumnWidth: (width: number) => void;
   gridSidebarWidth: number;
   setGridSidebarWidth: (width: number) => void;
   sidebarTab: SidebarTab;
   setSidebarTab: (tab: SidebarTab) => void;
+  openingPath: string | null;
   commitFocusRequest: CommitFocusRequest | null;
   requestCommitHistoryFocus: (path: string, hash: string) => void;
   focusCommitFromBranchTip: (path: string, tipHash: string) => void;
@@ -99,6 +108,9 @@ type UiState = {
 const clamp = (v: number) =>
   Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, v));
 
+const clampCommitsColumn = (v: number) =>
+  Math.min(COMMITS_COLUMN_MAX_WIDTH, Math.max(COMMITS_COLUMN_MIN_WIDTH, v));
+
 const clampGrid = (v: number) =>
   Math.min(GRID_SIDEBAR_MAX_WIDTH, Math.max(GRID_SIDEBAR_MIN_WIDTH, v));
 
@@ -107,10 +119,15 @@ export const useUiStore = create<UiState>()(
     set => ({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
       setSidebarWidth: width => set({ sidebarWidth: clamp(width) }),
+      sidebarCollapsed: false,
+      setSidebarCollapsed: sidebarCollapsed => set({ sidebarCollapsed }),
+      commitsColumnWidth: COMMITS_COLUMN_DEFAULT_WIDTH,
+      setCommitsColumnWidth: width => set({ commitsColumnWidth: clampCommitsColumn(width) }),
       gridSidebarWidth: GRID_SIDEBAR_DEFAULT_WIDTH,
       setGridSidebarWidth: width => set({ gridSidebarWidth: clampGrid(width) }),
       sidebarTab: 'history',
-      setSidebarTab: tab => set({ sidebarTab: tab }),
+      setSidebarTab: tab => set({ sidebarTab: tab, openingPath: null }),
+      openingPath: null,
       commitFocusRequest: null,
       requestCommitHistoryFocus: (path, hash) =>
         set(s => ({
@@ -123,6 +140,7 @@ export const useUiStore = create<UiState>()(
       focusCommitFromBranchTip: (path, tipHash) =>
         set(s => ({
           sidebarTab: 'history',
+          openingPath: null,
           commitFocusRequest: {
             path,
             hash: tipHash,
@@ -216,18 +234,30 @@ export const useUiStore = create<UiState>()(
       storage: createJSONStorage(() => localStorage),
       partialize: s => ({
         sidebarWidth: s.sidebarWidth,
+        sidebarCollapsed: s.sidebarCollapsed,
+        commitsColumnWidth: s.commitsColumnWidth,
         gridSidebarWidth: s.gridSidebarWidth,
         sidebarTab: s.sidebarTab,
         bisectVisible: s.bisectVisible,
       }),
       merge: (persisted, current) => {
         const p = persisted as Partial<
-          Pick<UiState, 'sidebarWidth' | 'gridSidebarWidth' | 'sidebarTab' | 'bisectVisible'>
+          Pick<
+            UiState,
+            | 'sidebarWidth'
+            | 'sidebarCollapsed'
+            | 'commitsColumnWidth'
+            | 'gridSidebarWidth'
+            | 'sidebarTab'
+            | 'bisectVisible'
+          >
         >;
         return {
           ...current,
           sidebarTab: p.sidebarTab ?? current.sidebarTab,
           sidebarWidth: clamp(p.sidebarWidth ?? current.sidebarWidth),
+          sidebarCollapsed: p.sidebarCollapsed ?? current.sidebarCollapsed,
+          commitsColumnWidth: clampCommitsColumn(p.commitsColumnWidth ?? current.commitsColumnWidth),
           gridSidebarWidth: clampGrid(p.gridSidebarWidth ?? current.gridSidebarWidth),
           bisectVisible: p.bisectVisible ?? current.bisectVisible,
         };
