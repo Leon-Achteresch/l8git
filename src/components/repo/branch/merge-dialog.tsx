@@ -1,7 +1,9 @@
 import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { toastError } from "@/lib/error-toast";
@@ -154,104 +156,93 @@ export function MergeDialog({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("merge.dialogAria")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
-      onClick={dismiss}
-    >
-      <div
-        className="w-full max-w-lg rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 font-heading text-base font-medium">
-            <GitMerge className="h-4 w-4" />
-            {t("merge.title")}
-          </h2>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("dialogs.closeAria")}>
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
+    <Modal label={t("merge.dialogAria")} onClose={dismiss} className="sm:max-w-lg">
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <DialogTitle className="flex items-center gap-2">
+          <GitMerge className="h-4 w-4" />
+          {t("merge.title")}
+        </DialogTitle>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("dialogs.closeAria")}>
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
 
-        <p className="mb-3 truncate text-xs text-muted-foreground">
-          <span className="font-mono text-foreground">{sourceBranch}</span>
-          {currentBranch ? (
-            <>
-              {" "}
-              →{" "}
-              <span className="font-mono text-foreground">{currentBranch}</span>
-            </>
-          ) : null}
-        </p>
+      <p className="mb-3 truncate text-xs text-muted-foreground">
+        <span className="font-mono text-foreground">{sourceBranch}</span>
+        {currentBranch ? (
+          <>
+            {" "}
+            →{" "}
+            <span className="font-mono text-foreground">{currentBranch}</span>
+          </>
+        ) : null}
+      </p>
 
-        <form onSubmit={(e) => void submit(e)} className="grid gap-4">
-          <RadioGroup value={strategy} onValueChange={(value) => setStrategy(value as MergeStrategy)} className="grid gap-2" disabled={busy} aria-label={t("merge.strategyLegend")}>
-            <p className="mb-1 text-xs font-medium text-muted-foreground">{t("merge.strategyLegend")}</p>
-            {strategies.map((s) => {
-              const checked = s.id === strategy;
-              return (
-                <label
-                  key={s.id}
-                  className={cn(
-                    "flex items-start gap-2 rounded-md border border-border p-2 text-sm transition-colors",
-                    checked ? "border-primary bg-accent/40" : "hover:bg-accent/30",
-                  )}
-                >
-                  <RadioGroupItem
-                    value={s.id}
-                    className="mt-1"
-                  />
-                  <span className="grid gap-0.5">
-                    <span className="font-medium">{s.label}</span>
-                    <span className="text-xs text-muted-foreground">{s.description}</span>
-                  </span>
-                </label>
-              );
-            })}
-          </RadioGroup>
+      <form onSubmit={(e) => void submit(e)} className="grid gap-4">
+        <RadioGroup value={strategy} onValueChange={(value) => setStrategy(value as MergeStrategy)} className="grid gap-2" disabled={busy} aria-label={t("merge.strategyLegend")}>
+          <p className="mb-1 text-xs font-medium text-muted-foreground">{t("merge.strategyLegend")}</p>
+          {strategies.map((s) => {
+            const checked = s.id === strategy;
+            return (
+              <label
+                key={s.id}
+                className={cn(
+                  "flex items-start gap-2 rounded-md border border-border p-2 text-sm transition-colors",
+                  checked ? "border-primary bg-accent/40" : "hover:bg-accent/30",
+                )}
+              >
+                <RadioGroupItem
+                  value={s.id}
+                  className="mt-1"
+                />
+                <span className="grid gap-0.5">
+                  <span className="font-medium">{s.label}</span>
+                  <span className="text-xs text-muted-foreground">{s.description}</span>
+                </span>
+              </label>
+            );
+          })}
+        </RadioGroup>
 
-          {messageRelevant ? (
-            <div className="grid gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="merge-msg">{t("merge.messageLabel")}</Label>
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Checkbox
-                    checked={useCustomMessage}
-                    onCheckedChange={(checked) => setUseCustomMessage(checked === true)}
-                    disabled={busy}
-                  />
-                  {t("merge.customMessage")}
-                </label>
-              </div>
-              <Textarea
-                id="merge-msg"
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                readOnly={!useCustomMessage}
-                rows={3}
-                spellCheck={false}
-                className={cn("font-mono text-xs", !useCustomMessage && "bg-muted/40 text-muted-foreground")}
-              />
-              {!useCustomMessage ? <p className="text-xs text-muted-foreground">{t("merge.autoMessageHint")}</p> : null}
+        {messageRelevant ? (
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="merge-msg">{t("merge.messageLabel")}</Label>
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Checkbox
+                  checked={useCustomMessage}
+                  onCheckedChange={(checked) => setUseCustomMessage(checked === true)}
+                  disabled={busy}
+                />
+                {t("merge.customMessage")}
+              </label>
             </div>
-          ) : (
-            <p className="rounded-md border border-dashed border-border bg-muted/30 p-2 text-xs text-muted-foreground">
-              {active.id === "ff-only" ? t("merge.hintFfOnly") : t("merge.hintFfFlexible")}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? t("merge.submitBusy") : t("merge.submit")}
-            </Button>
+            <Textarea
+              id="merge-msg"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              readOnly={!useCustomMessage}
+              rows={3}
+              spellCheck={false}
+              className={cn("font-mono text-xs", !useCustomMessage && "bg-muted/40 text-muted-foreground")}
+            />
+            {!useCustomMessage ? <p className="text-xs text-muted-foreground">{t("merge.autoMessageHint")}</p> : null}
           </div>
-        </form>
-      </div>
-    </div>
+        ) : (
+          <p className="rounded-md border border-dashed border-border bg-muted/30 p-2 text-xs text-muted-foreground">
+            {active.id === "ff-only" ? t("merge.hintFfOnly") : t("merge.hintFfFlexible")}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" size="sm" disabled={busy}>
+            {busy ? t("merge.submitBusy") : t("merge.submit")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

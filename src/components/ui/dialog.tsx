@@ -28,7 +28,8 @@ const SHIELDED_CONTENT: ContentProps = {
   onFocusOutside: (event) => event.preventDefault(),
   onPointerDownOutside: (event) => {
     const { button, ctrlKey } = event.detail.originalEvent
-    if (button === 2 || (button === 0 && ctrlKey)) event.preventDefault()
+    const onToast = event.target instanceof Element && event.target.closest("[data-sonner-toaster]")
+    if (onToast || button === 2 || (button === 0 && ctrlKey)) event.preventDefault()
   },
 }
 

@@ -1,6 +1,8 @@
 import { Button } from "@/components/ui/button";
+import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { Separator } from "@/components/ui/separator";
 import { toastError } from "@/lib/error-toast";
 import { isRemoteCanceled } from "@/lib/remote-ops";
@@ -59,15 +61,17 @@ type PlatformCardProps = {
   sublabel?: string;
   disabled?: boolean;
   signedOutHint?: string;
+  autoFocus?: boolean;
   onClick: () => void;
 };
 
-function PlatformCard({ icon, label, sublabel, disabled, signedOutHint, onClick }: PlatformCardProps) {
+function PlatformCard({ icon, label, sublabel, disabled, signedOutHint, onClick, autoFocus }: PlatformCardProps) {
   return (
     <Button
       type="button"
       variant="outline"
       disabled={disabled}
+      autoFocus={autoFocus}
       onClick={onClick}
       className="group h-auto w-full justify-start gap-3 rounded-lg border-border bg-background px-3 py-2.5 text-left transition-colors hover:border-border/80 hover:bg-muted/50 disabled:opacity-40"
     >
@@ -222,258 +226,259 @@ export function CloneRepoDialog({
     onClose();
   }
 
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    void runClone();
+  }
+
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("clone.dialogAria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
-      onClick={dismiss}
+    <Modal
+      label={t("clone.dialogAria")}
+      onClose={dismiss}
+      className="flex max-h-[90vh] flex-col gap-0 p-0"
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-md flex-col rounded-xl border border-border bg-card shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-          <h2 className="text-sm font-semibold">{t("clone.title")}</h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t("clone.closeAria")}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+        <DialogTitle>{t("clone.title")}</DialogTitle>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("clone.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {mode === "pick" && (
-            <div className="grid gap-2">
-              <p className="mb-1 text-xs text-muted-foreground">{t("clone.stepSourceLead")}</p>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {mode === "pick" && (
+          <div className="grid gap-2">
+            <p className="mb-1 text-xs text-muted-foreground">{t("clone.stepSourceLead")}</p>
+            <PlatformCard
+              icon={<Link2 className="h-4 w-4" />}
+              label={t("clone.urlModeLabel")}
+              sublabel={t("clone.urlModeSublabel")}
+              autoFocus
+              onClick={() => setMode("url")}
+            />
+            <PlatformCard
+              icon={<GithubIcon className="h-4 w-4" />}
+              label="GitHub"
+              sublabel="github.com"
+              disabled={!signed(API_HOSTS.github)}
+              signedOutHint={t("clone.notSignedIn")}
+              onClick={() => {
+                setApiHost(API_HOSTS.github);
+                setMode("remote");
+              }}
+            />
+            <PlatformCard
+              icon={<GitlabIcon className="h-4 w-4" />}
+              label="GitLab"
+              sublabel="gitlab.com"
+              disabled={!signed(API_HOSTS.gitlab)}
+              signedOutHint={t("clone.notSignedIn")}
+              onClick={() => {
+                setApiHost(API_HOSTS.gitlab);
+                setMode("remote");
+              }}
+            />
+            <PlatformCard
+              icon={<Server className="h-4 w-4" />}
+              label="Bitbucket"
+              sublabel="bitbucket.org"
+              disabled={!signed(API_HOSTS.bitbucket)}
+              signedOutHint={t("clone.notSignedIn")}
+              onClick={() => {
+                setApiHost(API_HOSTS.bitbucket);
+                setMode("remote");
+              }}
+            />
+            {customRemoteAccounts.map((account) => (
               <PlatformCard
-                icon={<Link2 className="h-4 w-4" />}
-                label={t("clone.urlModeLabel")}
-                sublabel={t("clone.urlModeSublabel")}
-                onClick={() => setMode("url")}
-              />
-              <PlatformCard
-                icon={<GithubIcon className="h-4 w-4" />}
-                label="GitHub"
-                sublabel="github.com"
-                disabled={!signed(API_HOSTS.github)}
-                signedOutHint={t("clone.notSignedIn")}
-                onClick={() => {
-                  setApiHost(API_HOSTS.github);
-                  setMode("remote");
-                }}
-              />
-              <PlatformCard
-                icon={<GitlabIcon className="h-4 w-4" />}
-                label="GitLab"
-                sublabel="gitlab.com"
-                disabled={!signed(API_HOSTS.gitlab)}
-                signedOutHint={t("clone.notSignedIn")}
-                onClick={() => {
-                  setApiHost(API_HOSTS.gitlab);
-                  setMode("remote");
-                }}
-              />
-              <PlatformCard
+                key={account.host}
                 icon={<Server className="h-4 w-4" />}
-                label="Bitbucket"
-                sublabel="bitbucket.org"
-                disabled={!signed(API_HOSTS.bitbucket)}
-                signedOutHint={t("clone.notSignedIn")}
+                label={account.name}
+                sublabel={account.host}
                 onClick={() => {
-                  setApiHost(API_HOSTS.bitbucket);
+                  setApiHost(account.host);
                   setMode("remote");
                 }}
               />
-              {customRemoteAccounts.map((account) => (
-                <PlatformCard
-                  key={account.host}
-                  icon={<Server className="h-4 w-4" />}
-                  label={account.name}
-                  sublabel={account.host}
-                  onClick={() => {
-                    setApiHost(account.host);
-                    setMode("remote");
-                  }}
-                />
-              ))}
-            </div>
-          )}
+            ))}
+          </div>
+        )}
 
-          {mode === "url" && (
-            <div className="grid gap-4">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setMode("pick")}
-                className="w-fit text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ChevronLeft className="h-3 w-3" />
-                {t("clone.back")}
-              </Button>
-              <div className="grid gap-1.5">
-                <Label htmlFor="clone-url">{t("clone.remoteUrlLabel")}</Label>
-                <Input
-                  id="clone-url"
-                  value={cloneUrl}
-                  onChange={(e) => setCloneUrl(e.target.value)}
-                  placeholder="https://github.com/org/repo.git"
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </div>
-              <Separator />
-              <div className="grid gap-1.5">
-                <Label>{t("clone.destinationFolder")}</Label>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void pickParent()}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    {t("clone.pickFolder")}
-                  </Button>
-                </div>
-                {parentDir && (
-                  <p className="truncate text-xs text-muted-foreground" title={parentDir}>
-                    {parentDir}
-                  </p>
-                )}
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="clone-folder">{t("clone.folderNameLabel")}</Label>
-                <Input
-                  id="clone-folder"
-                  value={folderName}
-                  onChange={(e) => setFolderName(e.target.value)}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <Button type="button" variant="ghost" onClick={dismiss} disabled={busy}>
-                  {t("clone.cancel")}
-                </Button>
-                <Button type="button" onClick={() => void runClone()} disabled={busy}>
-                  {busy && showSpinner ? (
-                    <SpinIcon icon={Loader2} className="h-4 w-4" />
-                  ) : (
-                    t("clone.cloneVerb")
-                  )}
-                </Button>
-              </div>
+        {mode === "url" && (
+          <form className="grid gap-4" onSubmit={submit}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setMode("pick")}
+              className="w-fit text-xs text-muted-foreground hover:text-foreground"
+            >
+              <ChevronLeft className="h-3 w-3" />
+              {t("clone.back")}
+            </Button>
+            <div className="grid gap-1.5">
+              <Label htmlFor="clone-url">{t("clone.remoteUrlLabel")}</Label>
+              <Input
+                id="clone-url"
+                value={cloneUrl}
+                autoFocus
+                onChange={(e) => setCloneUrl(e.target.value)}
+                placeholder="https://github.com/org/repo.git"
+                spellCheck={false}
+                autoComplete="off"
+              />
             </div>
-          )}
-
-          {mode === "remote" && (
-            <div className="grid gap-3">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setMode("pick");
-                  setApiHost(null);
-                  setRepos([]);
-                }}
-                className="w-fit text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ChevronLeft className="h-3 w-3" />
-                {t("clone.back")}
-              </Button>
-              {reposLoading ? (
-                <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
-                  <SpinIcon icon={Loader2} className="h-6 w-6" />
-                  <span className="text-xs">{t("clone.loadingRepos")}</span>
-                </div>
-              ) : (
-                <CloneRemoteRepoList
-                  repos={repos}
-                  onPick={(r) => {
-                    setPickedRepo(r);
-                    setCloneUrl(r.clone_url);
-                    setFolderName(r.name || defaultFolderFromUrl(r.clone_url));
-                    setMode("dest");
-                  }}
-                />
-              )}
-            </div>
-          )}
-
-          {mode === "dest" && (
-            <div className="grid gap-4">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setPickedRepo(null);
-                  setMode("remote");
-                }}
-                className="w-fit text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ChevronLeft className="h-3 w-3" />
-                {t("clone.back")}
-              </Button>
-              <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
-                <p className="text-xs text-muted-foreground">{t("clone.pickedRepoSection")}</p>
-                <p className="truncate text-sm font-medium">{pickedRepo?.full_name}</p>
-              </div>
-              <div className="grid gap-1.5">
-                <Label>{t("clone.destinationFolder")}</Label>
+            <Separator />
+            <div className="grid gap-1.5">
+              <Label>{t("clone.destinationFolder")}</Label>
+              <div className="flex gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="w-fit"
                   onClick={() => void pickParent()}
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   {t("clone.pickFolder")}
                 </Button>
-                {parentDir && (
-                  <p className="truncate text-xs text-muted-foreground" title={parentDir}>
-                    {parentDir}
-                  </p>
-                )}
               </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="dest-folder">{t("clone.folderNameLabel")}</Label>
-                <Input
-                  id="dest-folder"
-                  value={folderName}
-                  onChange={(e) => setFolderName(e.target.value)}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <Button type="button" variant="ghost" onClick={dismiss} disabled={busy}>
-                  {t("clone.cancel")}
-                </Button>
-                <Button type="button" onClick={() => void runClone()} disabled={busy}>
-                  {busy && showSpinner ? (
-                    <SpinIcon icon={Loader2} className="h-4 w-4" />
-                  ) : (
-                    t("clone.cloneVerb")
-                  )}
-                </Button>
-              </div>
+              {parentDir && (
+                <p className="truncate text-xs text-muted-foreground" title={parentDir}>
+                  {parentDir}
+                </p>
+              )}
             </div>
-          )}
-        </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="clone-folder">{t("clone.folderNameLabel")}</Label>
+              <Input
+                id="clone-folder"
+                value={folderName}
+                onChange={(e) => setFolderName(e.target.value)}
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" onClick={dismiss} disabled={busy}>
+                {t("clone.cancel")}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy && showSpinner ? (
+                  <SpinIcon icon={Loader2} className="h-4 w-4" />
+                ) : (
+                  t("clone.cloneVerb")
+                )}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {mode === "remote" && (
+          <div className="grid gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setMode("pick");
+                setApiHost(null);
+                setRepos([]);
+              }}
+              className="w-fit text-xs text-muted-foreground hover:text-foreground"
+            >
+              <ChevronLeft className="h-3 w-3" />
+              {t("clone.back")}
+            </Button>
+            {reposLoading ? (
+              <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
+                <SpinIcon icon={Loader2} className="h-6 w-6" />
+                <span className="text-xs">{t("clone.loadingRepos")}</span>
+              </div>
+            ) : (
+              <CloneRemoteRepoList
+                repos={repos}
+                onPick={(r) => {
+                  setPickedRepo(r);
+                  setCloneUrl(r.clone_url);
+                  setFolderName(r.name || defaultFolderFromUrl(r.clone_url));
+                  setMode("dest");
+                }}
+              />
+            )}
+          </div>
+        )}
+
+        {mode === "dest" && (
+          <form className="grid gap-4" onSubmit={submit}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setPickedRepo(null);
+                setMode("remote");
+              }}
+              className="w-fit text-xs text-muted-foreground hover:text-foreground"
+            >
+              <ChevronLeft className="h-3 w-3" />
+              {t("clone.back")}
+            </Button>
+            <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+              <p className="text-xs text-muted-foreground">{t("clone.pickedRepoSection")}</p>
+              <p className="truncate text-sm font-medium">{pickedRepo?.full_name}</p>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>{t("clone.destinationFolder")}</Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => void pickParent()}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {t("clone.pickFolder")}
+              </Button>
+              {parentDir && (
+                <p className="truncate text-xs text-muted-foreground" title={parentDir}>
+                  {parentDir}
+                </p>
+              )}
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="dest-folder">{t("clone.folderNameLabel")}</Label>
+              <Input
+                id="dest-folder"
+                value={folderName}
+                autoFocus
+                onChange={(e) => setFolderName(e.target.value)}
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" onClick={dismiss} disabled={busy}>
+                {t("clone.cancel")}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy && showSpinner ? (
+                  <SpinIcon icon={Loader2} className="h-4 w-4" />
+                ) : (
+                  t("clone.cloneVerb")
+                )}
+              </Button>
+            </div>
+          </form>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

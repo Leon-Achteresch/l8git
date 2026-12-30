@@ -2,6 +2,7 @@ import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 import { AnimatePresence, m } from "motion/react"
 
+import { useCloseOnRepoSwitch } from "@/lib/open-layers"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,6 +24,7 @@ function AlertDialog({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   const [value, change] = useControllableOpen({ open, defaultOpen, onOpenChange })
+  useCloseOnRepoSwitch(value, () => change(false))
   return (
     <AlertDialogOpenProvider value={value}>
       <AlertDialogPrimitive.Root

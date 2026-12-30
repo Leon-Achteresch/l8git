@@ -188,6 +188,7 @@ export const APP_MENU: readonly AppMenuGroup[] = [
       { id: "file.open", label: "appSearch.actionOpenRepo", hotkey: "openRepo", run: () => actions.openRepository() },
       dialog("file.clone", "clone", "appMenu.cloneRepo"),
       dialog("file.init", "init", "appMenu.newRepo"),
+      dialog("file.workspace", "workspace", "repoWorkspaceSwitch.add"),
       "separator",
       flow("file.switch", "cmd:switch-repo", "palette.switchRepo", (s) => s.otherRepos, "paletteSwitchRepo"),
       {
@@ -237,8 +238,9 @@ export const APP_MENU: readonly AppMenuGroup[] = [
       {
         id: "edit.find",
         label: "appMenu.findInHistory",
+        hotkey: "commitFilter",
         enabled: (s) => hasCommits(s) && s.route === "/",
-        run: () => actions.findInHistory(),
+        run: ({ path }) => actions.findInHistory(path),
       },
     ],
   },
@@ -259,12 +261,7 @@ export const APP_MENU: readonly AppMenuGroup[] = [
       page("/dashboard", "header.dashboard"),
       page("/hub", "header.hub"),
       { id: "view.inbox", label: "header.inbox", run: () => actions.openInbox() },
-      {
-        id: "view.activity",
-        label: "agentWorkspace.activity",
-        enabled: (s) => s.activity,
-        run: () => actions.openActivity(),
-      },
+      dialog("view.activity", "activity", "agentWorkspace.activity"),
       "separator",
       { id: "view.commandLog", label: "appMenu.commandLog", run: () => actions.openCommandLog() },
       {
@@ -280,6 +277,14 @@ export const APP_MENU: readonly AppMenuGroup[] = [
         run: ({ path }) => actions.openReflog(path),
       },
       "separator",
+      {
+        id: "view.sidebar",
+        label: "settings.navSidebar",
+        hotkey: "sidebarToggle",
+        enabled: (s) => hasRepo(s) && s.sidebar !== null,
+        checked: (s) => s.sidebar === true,
+        run: () => actions.toggleSidebar(),
+      },
       {
         id: "view.terminal",
         label: "toolbar.terminalLabel",
@@ -464,6 +469,7 @@ export const APP_MENU: readonly AppMenuGroup[] = [
       {
         id: "commit.message",
         label: "appMenu.writeMessage",
+        hotkey: "focusCommitMessage",
         enabled: hasWorktree,
         run: () => actions.writeCommitMessage(),
       },

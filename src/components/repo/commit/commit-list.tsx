@@ -13,7 +13,7 @@ import {
 import { CommitGraphShapes, graphColWidth } from "./commit-graph-cell";
 import type { Branch, Commit } from "@/lib/repo-store";
 import { useRepoStore } from "@/lib/repo-store";
-import { useUiStore } from "@/lib/ui-store";
+import { pageOpen, useUiStore } from "@/lib/ui-store";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { useStackLabels } from "@/lib/stack-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
@@ -638,7 +638,7 @@ export function CommitList({
       matchIndices.length > 0;
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (useUiStore.getState().timeTravelPath) return;
+      if (pageOpen()) return;
       if (e.defaultPrevented) return;
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;

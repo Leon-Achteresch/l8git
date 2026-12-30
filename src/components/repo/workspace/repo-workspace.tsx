@@ -16,9 +16,10 @@ import { focusSoon, outsideOverlay } from "@/lib/focus-actions";
 import { normalizeGitOid } from "@/lib/graph";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { onIdle } from "@/lib/idle";
+import { behindLayer } from "@/lib/open-layers";
 import { useRepoStore, type Branch, type Commit } from "@/lib/repo-store";
 import { readRepoViewState } from "@/lib/repo-view-state";
-import { COMMITS_COLUMN_MAX_WIDTH, COMMITS_COLUMN_MIN_WIDTH, useUiStore } from "@/lib/ui-store";
+import { COMMITS_COLUMN_MAX_WIDTH, COMMITS_COLUMN_MIN_WIDTH, pageOpen, useUiStore } from "@/lib/ui-store";
 import { cn } from "@/lib/utils";
 
 import { ColumnResizer } from "./column-resizer";
@@ -65,11 +66,6 @@ function detailRow(pane: HTMLElement, path: string) {
   );
 }
 
-function overlayOpen() {
-  const { timeTravelPath, reflogViewPath, mergeEditorPath, blameEditorPath } = useUiStore.getState();
-  return !!(timeTravelPath || reflogViewPath || mergeEditorPath || blameEditorPath);
-}
-
 export function RepoWorkspace({ path }: { path: string }) {
   const { t } = useTranslation();
   const bindings = useHotkeyBindings();
@@ -82,6 +78,7 @@ export function RepoWorkspace({ path }: { path: string }) {
   const width = useUiStore((s) => s.commitsColumnWidth);
   const setWidth = useUiStore((s) => s.setCommitsColumnWidth);
   const focusRequest = useUiStore((s) => s.commitFocusRequest);
+  const findRequested = useUiStore((s) => s.historyFindPath === path);
 
   const history = useCommitHistory({ path, commits, alwaysSelected: true });
   const { filtered, selectedHash, navStateRef, selectOnly, selectOutside, selectRange, listProps } = history;
@@ -137,7 +134,7 @@ export function RepoWorkspace({ path }: { path: string }) {
     {
       hotkey: bindings.commitFilter,
       callback: outsideOverlay(() => {
-        if (!overlayOpen()) openFind();
+        if (!pageOpen()) openFind();
       }),
       options: { preventDefault: true, ignoreDefaultPrevented: true, meta: { name: t("hotkeys.commitFilter") } },
     },
@@ -161,6 +158,12 @@ export function RepoWorkspace({ path }: { path: string }) {
     useUiStore.getState().clearCommitFocusRequest();
     applyFocusRequest(focusRequest.hash);
   }, [focusRequest, path]);
+  const applyFindRequest = useEffectEvent(openFind);
+  useEffect(() => {
+    if (!findRequested) return;
+    useUiStore.getState().requestHistoryFind(null);
+    applyFindRequest();
+  }, [findRequested]);
 
   useEffect(() => useRepoStore.getState().clearCommitSearch(path), [path]);
   useEffect(() => onIdle(() => {
@@ -213,7 +216,7 @@ export function RepoWorkspace({ path }: { path: string }) {
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const element = event.target;
-    if (event.defaultPrevented || event.isComposing || !(element instanceof HTMLElement) || overlayOpen()) return;
+    if (event.defaultPrevented || event.isComposing || !(element instanceof HTMLElement) || pageOpen() || behindLayer(event)) return;
     if (element === document.body || listRef.current?.contains(element)) {
       const menuKey = event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
       const selectAll = (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a";
@@ -230,6 +233,7 @@ export function RepoWorkspace({ path }: { path: string }) {
       return;
     }
     if (!detailRef.current?.contains(element) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.key === "Escape" && detailRef.current.querySelector("[data-blame]")) return;
     if (event.key === "Escape" || (event.key === "ArrowLeft" && !element.closest(KEEPS_ARROWS))) {
       event.preventDefault();
       focusList();
@@ -271,7 +275,7 @@ export function RepoWorkspace({ path }: { path: string }) {
             aria-multiselectable
             aria-activedescendant={activeId}
             onFocus={(event) => {
-              if (event.target !== event.currentTarget) focusList();
+              if (event.target !== event.currentTarget && event.currentTarget.contains(event.target)) focusList();
             }}
             className="group/list flex min-h-0 flex-1 flex-col outline-none"
           >

@@ -2,8 +2,10 @@ import { Menu, type CheckMenuItem, type MenuItem, type Submenu } from "@tauri-ap
 
 import { readAppMenu, type MenuEntry } from "@/lib/app-menu";
 import { watchAppMenuState } from "@/lib/app-menu-state";
+import { focusMainWindow } from "@/lib/main-window";
 import { nativeItems, type MenuPick } from "@/lib/native-menu";
 import { withNativeMenuLock } from "@/lib/native-menu-mode";
+import { modalOpen } from "@/lib/open-layers";
 
 type Handle = MenuItem | CheckMenuItem | Submenu;
 type Sent = { parent: string | null; enabled: boolean; checked?: boolean };
@@ -41,7 +43,8 @@ async function handleOf(current: Bar, id: string): Promise<Handle> {
 function onPick(entry: MenuPick) {
   const sent = bar?.sent.get(entry.id);
   if (sent?.checked !== undefined) sent.checked = !sent.checked;
-  entry.run();
+  if (document.hidden) focusMainWindow();
+  if (!modalOpen()) entry.run();
   scheduleSync();
 }
 

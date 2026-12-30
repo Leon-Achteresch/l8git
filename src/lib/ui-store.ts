@@ -66,6 +66,8 @@ type UiState = {
     direction: CommitSearchMatchStepDirection
   ) => void;
   clearCommitSearchMatchStepRequest: () => void;
+  historyFindPath: string | null;
+  requestHistoryFind: (path: string | null) => void;
   prCreateRequest: PrCreateRequest | null;
   requestPrCreate: (path: string, head: string) => void;
   clearPrCreateRequest: () => void;
@@ -160,6 +162,8 @@ export const useUiStore = create<UiState>()(
         })),
       clearCommitSearchMatchStepRequest: () =>
         set({ commitSearchMatchStepRequest: null }),
+      historyFindPath: null,
+      requestHistoryFind: path => set({ historyFindPath: path }),
       prCreateRequest: null,
       requestPrCreate: (path, head) =>
         set(s => ({
@@ -275,3 +279,8 @@ export const useUiStore = create<UiState>()(
     }
   )
 );
+
+export function pageOpen() {
+  const { timeTravelPath, reflogViewPath, commandLogOpen, mergeEditorPath, blameEditorPath } = useUiStore.getState();
+  return !!(timeTravelPath || reflogViewPath || commandLogOpen || mergeEditorPath || blameEditorPath);
+}

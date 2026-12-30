@@ -1,6 +1,8 @@
 import { Button } from "@/components/ui/button";
+import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
 import { join } from "@tauri-apps/api/path";
@@ -77,70 +79,69 @@ export function InitRepoDialog({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("initRepo.dialogAriaLabel")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
-      onClick={dismiss}
+    <Modal
+      label={t("initRepo.dialogAriaLabel")}
+      onClose={dismiss}
+      className="flex max-h-[90vh] flex-col gap-0 p-0"
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-md flex-col rounded-xl border border-border bg-card shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+        <DialogTitle>{t("initRepo.title")}</DialogTitle>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("initRepo.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+      <form
+        className="grid gap-4 p-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void runInit();
+        }}
       >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-          <h2 className="text-sm font-semibold">{t("initRepo.title")}</h2>
+        <p className="text-xs text-muted-foreground">{t("initRepo.intro")}</p>
+        <div className="grid gap-1.5">
+          <Label>{t("initRepo.parentFolderLabel")}</Label>
           <Button
             type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t("initRepo.closeAria")}
+            variant="outline"
+            size="sm"
+            className="w-fit"
+            onClick={() => void pickParent()}
           >
-            <X className="h-4 w-4" />
+            <FolderOpen className="h-3.5 w-3.5" />
+            {t("initRepo.pickFolder")}
           </Button>
-        </header>
-        <div className="grid gap-4 p-4">
-          <p className="text-xs text-muted-foreground">{t("initRepo.intro")}</p>
-          <div className="grid gap-1.5">
-            <Label>{t("initRepo.parentFolderLabel")}</Label>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-fit"
-              onClick={() => void pickParent()}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              {t("initRepo.pickFolder")}
-            </Button>
-            {parentDir && (
-              <p className="truncate text-xs text-muted-foreground" title={parentDir}>
-                {parentDir}
-              </p>
-            )}
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="init-folder-name">{t("initRepo.folderNameLabel")}</Label>
-            <Input
-              id="init-folder-name"
-              value={folderName}
-              onChange={(e) => setFolderName(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" onClick={dismiss} disabled={busy}>
-              {t("initRepo.cancel")}
-            </Button>
-            <Button type="button" onClick={() => void runInit()} disabled={busy}>
-              {busy ? <SpinIcon icon={Loader2} className="h-4 w-4" /> : t("initRepo.create")}
-            </Button>
-          </div>
+          {parentDir && (
+            <p className="truncate text-xs text-muted-foreground" title={parentDir}>
+              {parentDir}
+            </p>
+          )}
         </div>
-      </div>
-    </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="init-folder-name">{t("initRepo.folderNameLabel")}</Label>
+          <Input
+            id="init-folder-name"
+            value={folderName}
+            onChange={(e) => setFolderName(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" onClick={dismiss} disabled={busy}>
+            {t("initRepo.cancel")}
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? <SpinIcon icon={Loader2} className="h-4 w-4" /> : t("initRepo.create")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

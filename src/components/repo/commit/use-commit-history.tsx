@@ -244,6 +244,7 @@ export function useCommitHistory({
   useHistoryHotkeys({
     path,
     commit: selectedCommit,
+    picked: !!(outsideHash ?? pickedHash),
     enabled: sidebarTab === 'history' && activePath === path,
     onRebaseInteractive: setRebaseBase,
     onCheckoutChoice: setCheckoutChoice,

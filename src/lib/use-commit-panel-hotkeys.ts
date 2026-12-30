@@ -1,5 +1,6 @@
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useTranslation } from "react-i18next";
+import { outsideOverlay } from "./focus-actions";
 import { useHotkeyBindings } from "./hotkey-prefs";
 import {
   buildHunkPatch,
@@ -39,7 +40,7 @@ export function useCommitPanelHotkeys({
   useHotkeys([
     {
       hotkey: bindings.commitStageToggle,
-      callback: () => {
+      callback: outsideOverlay(() => {
         if (!sector) {
           onToggleFile();
           return;
@@ -57,7 +58,7 @@ export function useCommitPanelHotkeys({
         } else {
           onToggleFile();
         }
-      },
+      }),
       options: {
         enabled,
         meta: {
@@ -70,7 +71,7 @@ export function useCommitPanelHotkeys({
     },
     {
       hotkey: bindings.commitPrevHunk,
-      callback: () => onFocusPrevHunk(),
+      callback: outsideOverlay(onFocusPrevHunk),
       options: {
         enabled: enabled && hunkCount > 0,
         meta: { name: t("hotkeys.commitPrevHunk") },
@@ -78,7 +79,7 @@ export function useCommitPanelHotkeys({
     },
     {
       hotkey: bindings.commitNextHunk,
-      callback: () => onFocusNextHunk(),
+      callback: outsideOverlay(onFocusNextHunk),
       options: {
         enabled: enabled && hunkCount > 0,
         meta: { name: t("hotkeys.commitNextHunk") },
@@ -86,7 +87,7 @@ export function useCommitPanelHotkeys({
     },
     {
       hotkey: bindings.commitClearSelection,
-      callback: () => onClearSelection(),
+      callback: outsideOverlay(onClearSelection),
       options: {
         enabled: enabled && selectedLines.size > 0,
         meta: { name: t("hotkeys.commitClearSelection") },

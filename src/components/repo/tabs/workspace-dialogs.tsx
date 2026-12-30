@@ -1,36 +1,14 @@
 import { Button } from "@/components/ui/button";
+import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { type Workspace, useWorkspaceStore } from "@/lib/workspace-store";
 import { deleteWorkspace } from "@/lib/workspace-switch";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-
-function DialogBackdrop({
-  onDismiss,
-  children,
-}: {
-  onDismiss: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 grid place-items-center bg-black/20 p-4 dark:bg-black/45"
-      onClick={onDismiss}
-    >
-      <div
-        className="flex max-h-[90vh] w-full max-w-sm flex-col rounded-xl border border-border bg-card shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
 
 export function WorkspaceCreateDialog({
   open,
@@ -57,9 +35,9 @@ export function WorkspaceCreateDialog({
   if (!open) return null;
 
   return (
-    <DialogBackdrop onDismiss={onClose}>
+    <Modal onClose={onClose} className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-sm">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">{t("workspaceDialogs.addWorkspaceTitle")}</h2>
+        <DialogTitle>{t("workspaceDialogs.addWorkspaceTitle")}</DialogTitle>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={t("dialogs.closeAria")}>
           <X className="h-4 w-4" />
         </Button>
@@ -85,7 +63,7 @@ export function WorkspaceCreateDialog({
           </Button>
         </div>
       </div>
-    </DialogBackdrop>
+    </Modal>
   );
 }
 
@@ -128,9 +106,9 @@ export function WorkspaceEditDialog({
   if (!open) return null;
 
   return (
-    <DialogBackdrop onDismiss={onClose}>
+    <Modal onClose={onClose} className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-sm">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">{t("workspaceDialogs.editTitle")}</h2>
+        <DialogTitle>{t("workspaceDialogs.editTitle")}</DialogTitle>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={t("dialogs.closeAria")}>
           <X className="h-4 w-4" />
         </Button>
@@ -167,6 +145,6 @@ export function WorkspaceEditDialog({
           </div>
         </div>
       </div>
-    </DialogBackdrop>
+    </Modal>
   );
 }

@@ -2,7 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import type { PullRequest } from '@/lib/repo-store';
 import { onAgentStoresLoaded } from "@/lib/agents/chat-store-lifecycle";
 import { toastError } from "@/lib/error-toast";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onAction, type ActiveNotification } from "@tauri-apps/plugin-notification";
 
 import { useAgentProviderStore, type NativeAgentProvider } from "@/lib/agents/provider-store";
@@ -12,6 +11,7 @@ import {
   refreshNotificationPermission,
   type NotificationTarget,
 } from "@/lib/notifications";
+import { focusMainWindow } from "@/lib/main-window";
 import { useRemoteOps } from "@/lib/remote-ops";
 import { useRepoStore } from "@/lib/repo-store";
 import { router } from "@/lib/router";
@@ -54,13 +54,6 @@ export function armRemoteActivityNotifications(): () => void {
       durationMs: result.finishedAt - result.startedAt,
     });
   });
-}
-
-function focusMainWindow(): void {
-  const window = getCurrentWindow();
-  void window.unminimize().catch(() => {});
-  void window.show().catch(() => {});
-  void window.setFocus().catch(() => {});
 }
 
 export async function navigateToTarget(target: NotificationTarget): Promise<void> {

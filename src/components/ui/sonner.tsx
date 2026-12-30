@@ -31,11 +31,14 @@ const Toaster = ({ ...props }: ToasterProps) => {
     };
   }, []);
 
-  if (!mounted) return null;
   return (
-    <Suspense fallback={null}>
-      <SonnerToaster {...props} />
-    </Suspense>
+    <div aria-live="off" className="contents">
+      {mounted && (
+        <Suspense fallback={null}>
+          <SonnerToaster {...props} />
+        </Suspense>
+      )}
+    </div>
   );
 };
 

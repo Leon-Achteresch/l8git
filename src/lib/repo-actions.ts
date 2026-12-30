@@ -19,7 +19,9 @@ export type RepoDialogKind =
   | 'rebaseInteractive'
   | 'stash'
   | 'clone'
-  | 'init';
+  | 'init'
+  | 'workspace'
+  | 'activity';
 
 export type RepoDialogRequest = { kind: RepoDialogKind; path: string | null };
 
@@ -151,13 +153,26 @@ export async function runRemoteAction(
       remote = chosen && remotes.some(r => r.name === chosen) ? chosen : await defaultPushRemote(path, remotes);
     }
   } catch {
-    remote = null;
+    remote = useRepoActions.getState().pushRemote[path] ?? null;
   }
   if (useRepoStore.getState().hasUpstream[path] === false) {
     useRepoActions.getState().openDialog('pushUpstream', path);
     return;
   }
   return execute('push', path, { remote, withOptions: withPushOptions });
+}
+
+export async function pushWhenIdle(path: string): Promise<void> {
+  if (useRepoActions.getState().busy[path]) {
+    await new Promise<void>((resolve) => {
+      const stop = useRepoActions.subscribe((state) => {
+        if (state.busy[path]) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+  return runRemoteAction(path, 'push');
 }
 
 export async function revealRepoFolder(path: string) {

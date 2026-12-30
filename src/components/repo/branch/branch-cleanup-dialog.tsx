@@ -2,6 +2,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChunkedList } from "@/components/ui/chunked-list";
+import { DialogTitle } from "@/components/ui/dialog";
+import { Modal } from "@/components/ui/modal";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   defaultCleanupSelection,
@@ -253,135 +255,128 @@ export function BranchCleanupDialog({
   ];
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("branchCleanup.title")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
-      onClick={dismiss}
+    <Modal
+      label={t("branchCleanup.title")}
+      onClose={dismiss}
+      className="flex max-h-[80vh] flex-col gap-0 sm:max-w-lg"
     >
-      <div
-        className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-2 flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="font-heading text-base font-medium">{t("branchCleanup.title")}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t("branchCleanup.desc")}</p>
-          </div>
+      <header className="mb-2 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <DialogTitle>{t("branchCleanup.title")}</DialogTitle>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t("branchCleanup.desc")}</p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("branchCleanup.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+
+      {loading && total === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+          {t("branchCleanup.loading")}
+        </p>
+      ) : error ? (
+        <div className="rounded-md border border-dashed border-destructive/40 bg-destructive/5 px-3 py-4 text-center">
+          <p className="text-sm text-destructive">
+            {t("branchCleanup.loadError", { error })}
+          </p>
           <Button
             type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t("branchCleanup.closeAria")}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
-
-        {loading && total === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            {t("branchCleanup.loading")}
-          </p>
-        ) : error ? (
-          <div className="rounded-md border border-dashed border-destructive/40 bg-destructive/5 px-3 py-4 text-center">
-            <p className="text-sm text-destructive">
-              {t("branchCleanup.loadError", { error })}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-3"
-              onClick={() => void load(path, staleDays)}
-            >
-              {t("common.refresh")}
-            </Button>
-          </div>
-        ) : total === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            {t("branchCleanup.empty")}
-          </p>
-        ) : (
-          <ScrollArea className="flex min-h-0 flex-1 flex-col">
-            <div className="space-y-4 pr-2">
-              {sections.map((section) =>
-                section.items.length === 0 ? null : (
-                  <section key={section.id}>
-                    <header className="mb-1 flex items-center gap-2 px-2">
-                      <h3 className="text-[0.65625rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                        {section.title}
-                      </h3>
-                      <span className="flex h-[18px] min-w-[20px] items-center justify-center rounded-md bg-muted/60 px-1.5 text-[0.625rem] font-medium tabular-nums text-muted-foreground">
-                        {section.items.length}
-                      </span>
-                      <span className="ml-auto flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          disabled={busy}
-                          onClick={() => setGroup(section.items, true)}
-                        >
-                          {t("branchCleanup.selectAll")}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          disabled={busy}
-                          onClick={() => setGroup(section.items, false)}
-                        >
-                          {t("branchCleanup.selectNone")}
-                        </Button>
-                      </span>
-                    </header>
-                    <p className="mb-1 px-2 text-[0.6875rem] text-muted-foreground/70">{section.hint}</p>
-                    <ChunkedList
-                      className=""
-                      rowsClassName="space-y-px"
-                      gap="1px"
-                      rowRem={CANDIDATE_ROW_REM}
-                      items={section.items}
-                      getKey={candidateKey}
-                      renderItem={(c) => (
-                        <CandidateRow
-                          key={c.name}
-                          candidate={c}
-                          checked={checkedNames.has(c.name)}
-                          remoteChecked={checkedRemotes.has(c.name)}
-                          disabled={busy}
-                          onToggle={toggle}
-                          onToggleRemote={toggleRemote}
-                        />
-                      )}
-                    />
-                  </section>
-                ),
-              )}
-            </div>
-          </ScrollArea>
-        )}
-
-        <footer className="mt-3 flex shrink-0 justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
+            variant="outline"
             size="sm"
-            disabled={busy || selected.length === 0}
-            onClick={() => void runArchive()}
+            className="mt-3"
+            onClick={() => void load(path, staleDays)}
           >
-            {busy
-              ? t("branchCleanup.archiveBusy")
-              : t("branchCleanup.archiveAction", { count: selected.length })}
+            {t("common.refresh")}
           </Button>
-        </footer>
-      </div>
-    </div>
+        </div>
+      ) : total === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+          {t("branchCleanup.empty")}
+        </p>
+      ) : (
+        <ScrollArea className="flex min-h-0 flex-1 flex-col">
+          <div className="space-y-4 pr-2">
+            {sections.map((section) =>
+              section.items.length === 0 ? null : (
+                <section key={section.id}>
+                  <header className="mb-1 flex items-center gap-2 px-2">
+                    <h3 className="text-[0.65625rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                      {section.title}
+                    </h3>
+                    <span className="flex h-[18px] min-w-[20px] items-center justify-center rounded-md bg-muted/60 px-1.5 text-[0.625rem] font-medium tabular-nums text-muted-foreground">
+                      {section.items.length}
+                    </span>
+                    <span className="ml-auto flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => setGroup(section.items, true)}
+                      >
+                        {t("branchCleanup.selectAll")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => setGroup(section.items, false)}
+                      >
+                        {t("branchCleanup.selectNone")}
+                      </Button>
+                    </span>
+                  </header>
+                  <p className="mb-1 px-2 text-[0.6875rem] text-muted-foreground/70">{section.hint}</p>
+                  <ChunkedList
+                    className=""
+                    rowsClassName="space-y-px"
+                    gap="1px"
+                    rowRem={CANDIDATE_ROW_REM}
+                    items={section.items}
+                    getKey={candidateKey}
+                    renderItem={(c) => (
+                      <CandidateRow
+                        key={c.name}
+                        candidate={c}
+                        checked={checkedNames.has(c.name)}
+                        remoteChecked={checkedRemotes.has(c.name)}
+                        disabled={busy}
+                        onToggle={toggle}
+                        onToggleRemote={toggleRemote}
+                      />
+                    )}
+                  />
+                </section>
+              ),
+            )}
+          </div>
+        </ScrollArea>
+      )}
+
+      <footer className="mt-3 flex shrink-0 justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+          {t("common.cancel")}
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={busy || selected.length === 0}
+          onClick={() => void runArchive()}
+        >
+          {busy
+            ? t("branchCleanup.archiveBusy")
+            : t("branchCleanup.archiveAction", { count: selected.length })}
+        </Button>
+      </footer>
+    </Modal>
   );
 }

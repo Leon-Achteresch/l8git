@@ -147,6 +147,7 @@ function useLocationData(path: string, branches: Branch[] | undefined) {
 function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const target = event.target as HTMLElement;
+  if (!event.currentTarget.contains(target)) return;
   const typing = target instanceof HTMLInputElement;
   const row = target.closest<HTMLElement>(ROWS);
   if (!row && !(typing && event.key === "ArrowDown")) return;

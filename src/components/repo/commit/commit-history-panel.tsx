@@ -8,7 +8,7 @@ import {
 import type { Commit } from '@/lib/repo-store';
 import { useRepoStore } from '@/lib/repo-store';
 import { hasRepoViewState } from '@/lib/repo-view-state';
-import { useUiStore } from '@/lib/ui-store';
+import { pageOpen, useUiStore } from '@/lib/ui-store';
 import { writeLocalStorageDebounced } from '@/lib/utils';
 import { useEffect, useRef, useState } from 'react';
 import { StackGraphLegend } from '../branch/stack-graph-legend';
@@ -76,7 +76,7 @@ export function CommitHistoryPanel({
     if (sidebarTab !== 'history' || activePath !== path) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isInputFocused(e.target) || useUiStore.getState().timeTravelPath) return;
+      if (e.defaultPrevented || isInputFocused(e.target) || pageOpen()) return;
       const {
         hashList,
         hashIndex,

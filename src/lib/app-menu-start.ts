@@ -4,6 +4,7 @@ import { APP_MENU, menuItems, runAppMenuCommand, type AppMenuCommand, type AppMe
 import { readAppMenuState } from "@/lib/app-menu-state";
 import { resolveHotkeyBindings, useHotkeyPrefs, type HotkeyActionId } from "@/lib/hotkey-prefs";
 import { nativeMenusEnabled } from "@/lib/native-menu-mode";
+import { behindLayer } from "@/lib/open-layers";
 
 const MENU_HOTKEYS: ReadonlySet<unknown> = new Set<HotkeyActionId>([
   "remotePush",
@@ -11,10 +12,6 @@ const MENU_HOTKEYS: ReadonlySet<unknown> = new Set<HotkeyActionId>([
   "remoteFetch",
   "stashChanges",
 ]);
-
-const OPEN = ':not([data-state="closed"])';
-const OPEN_LAYER = `:is([role="dialog"], [role="alertdialog"], [role="menu"])${OPEN}`;
-const OPEN_MODAL = `[aria-modal="true"]${OPEN}`;
 
 function menuCommands(): AppMenuCommand[] {
   const state = readAppMenuState();
@@ -41,10 +38,8 @@ function registerMenuHotkeys() {
       HotkeyManager.getInstance().register(
         chord as HotkeyChord,
         (event) => {
-          const isIn = (selector: string) => event.target instanceof Element && !!event.target.closest(selector);
-          if (!isMac && isIn(".xterm")) return;
-          const behindDialog = command.hotkey && (isIn(OPEN_LAYER) || document.querySelector(OPEN_MODAL));
-          if (behindDialog || runAppMenuCommand(command)) event.preventDefault();
+          if (!isMac && event.target instanceof Element && event.target.closest(".xterm")) return;
+          if ((command.hotkey && behindLayer(event)) || runAppMenuCommand(command)) event.preventDefault();
         },
         { preventDefault: false, ignoreDefaultPrevented: true },
       )),

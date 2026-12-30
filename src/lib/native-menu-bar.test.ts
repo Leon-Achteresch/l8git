@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { stageAll } from "@/lib/app-menu-actions";
 import type { AppMenuState } from "@/lib/app-menu-state";
 
 type Options = { id?: string; text?: string; items?: Options[]; action?: () => void };
@@ -10,7 +11,12 @@ const mock = vi.hoisted(() => ({
   calls: [] as string[],
   roots: [] as { items: Options[] }[],
   language: "en",
+  modal: false,
+  document: { hidden: false },
 }));
+vi.stubGlobal("document", mock.document);
+vi.mock("@/lib/open-layers", () => ({ modalOpen: () => mock.modal }));
+vi.mock("@/lib/main-window", () => ({ focusMainWindow: () => void mock.calls.push("show window") }));
 vi.mock("@/lib/router", () => ({ router: {} }));
 vi.mock("@/lib/app-menu-actions");
 vi.mock("@/lib/i18n", () => ({ default: { t: (key: string) => `${mock.language}:${key}` } }));
@@ -62,10 +68,10 @@ const STATE: AppMenuState = {
   route: "/",
   tab: "commit",
   tabHotkeys: {},
+  sidebar: true,
   terminal: false,
   sideBySide: false,
   uiScale: 1,
-  activity: true,
   fetchPruneBranches: true,
   fetchPruneTags: false,
   pullStrategy: "merge",
@@ -119,6 +125,20 @@ describe("macOS menu bar", () => {
     find("view.commit")?.action?.();
     await vi.advanceTimersByTimeAsync(200);
     expect(mock.calls).toEqual(["checked bar1:view.commit true"]);
+  });
+
+  it("shows a hidden window first and leaves an open dialog alone", async () => {
+    mock.calls = [];
+    mock.document.hidden = true;
+    find("repository.stageAll")?.action?.();
+    expect(mock.calls).toEqual(["show window"]);
+    expect(stageAll).toHaveBeenCalledOnce();
+    mock.document.hidden = false;
+    mock.modal = true;
+    find("repository.stageAll")?.action?.();
+    expect(stageAll).toHaveBeenCalledOnce();
+    mock.modal = false;
+    await vi.advanceTimersByTimeAsync(200);
   });
 
   it("rebuilds with fresh ids when texts or entries change", async () => {

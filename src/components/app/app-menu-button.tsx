@@ -1,29 +1,16 @@
 import { Ellipsis } from "lucide-react";
-import { useEffect, useState, type ComponentType } from "react";
+import { useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useAppMenuDialogs } from "@/lib/app-menu-dialogs";
 import { nativeMenusEnabled } from "@/lib/native-menu-mode";
-
-const ActivityDialog = deferredDialog(() => import("@/components/app/activity-dialog").then((m) => m.ActivityDialog));
 
 async function openNativeMenu(button: HTMLElement) {
   const [{ readAppMenu }, { popupNativeMenu }] = await Promise.all([import("@/lib/app-menu"), import("@/lib/native-menu")]);
   const { left, bottom } = button.getBoundingClientRect();
   const picked = await popupNativeMenu(readAppMenu("button"), { x: left, y: bottom + 4 });
   picked?.run();
-}
-
-function ActivityHost() {
-  const { activityOpen, setActivityOpen } = useAppMenuDialogs();
-  useEffect(() => {
-    useAppMenuDialogs.setState({ mounted: true });
-    return () => useAppMenuDialogs.setState({ mounted: false, activityOpen: false });
-  }, []);
-  return <ActivityDialog open={activityOpen} onOpenChange={setActivityOpen} />;
 }
 
 export function AppMenuButton() {
@@ -58,15 +45,11 @@ export function AppMenuButton() {
       <Ellipsis className="size-4" />
     </Button>
   );
+  if (native) return button;
   return (
-    <>
-      {native ? button : (
-        <DropdownMenu open={open} onOpenChange={changeOpen}>
-          <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-          {open && Dropdown && <Dropdown />}
-        </DropdownMenu>
-      )}
-      <ActivityHost />
-    </>
+    <DropdownMenu open={open} onOpenChange={changeOpen}>
+      <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
+      {open && Dropdown && <Dropdown />}
+    </DropdownMenu>
   );
 }

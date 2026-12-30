@@ -1,4 +1,3 @@
-import { useAppMenuDialogs } from "@/lib/app-menu-dialogs";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { useHotkeyPrefs, type HotkeyActionId } from "@/lib/hotkey-prefs";
 import i18n from "@/lib/i18n";
@@ -31,10 +30,10 @@ export type AppMenuState = {
   route: string;
   tab: SidebarTab;
   tabHotkeys: Partial<Record<SidebarTab, HotkeyActionId>>;
+  sidebar: boolean | null;
   terminal: boolean;
   sideBySide: boolean;
   uiScale: number;
-  activity: boolean;
   fetchPruneBranches: boolean;
   fetchPruneTags: boolean;
   pullStrategy: PullStrategy;
@@ -89,10 +88,10 @@ export function readAppMenuState(): AppMenuState {
     route: router.state.location.pathname,
     tab: useUiStore.getState().sidebarTab,
     tabHotkeys: tabHotkeys(),
+    sidebar: prefs.shellLayout === "focus" ? !useUiStore.getState().sidebarCollapsed : null,
     terminal: !!path && !!useTerminalStore.getState().visibleByPath[path],
     sideBySide: useCommitPrefs.getState().diffLayoutMode === "sideBySide",
     uiScale: prefs.uiScale,
-    activity: useAppMenuDialogs.getState().mounted,
     fetchPruneBranches: prefs.fetchPruneBranches,
     fetchPruneTags: prefs.fetchPruneTags,
     pullStrategy: prefs.pullStrategy,
@@ -106,7 +105,6 @@ export function readAppMenuState(): AppMenuState {
 
 export function watchAppMenuState(onChange: () => void) {
   const stores = [
-    useAppMenuDialogs,
     useCommitPrefs,
     useHotkeyPrefs,
     useRecentRepos,

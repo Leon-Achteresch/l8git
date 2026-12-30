@@ -12,6 +12,8 @@ const UndoConfirmDialog = deferredDialog(() => import("./undo/undo-confirm-dialo
 const CommitCompareDialog = deferredDialog(() => import("./compare/commit-compare-dialog").then((m) => m.CommitCompareDialog));
 const RebaseInteractiveEditor = deferredDialog(() => import("./rebase/rebase-interactive-editor").then((m) => m.RebaseInteractiveEditor));
 const StashCreateDialog = deferredDialog(() => import("./stash/stash-create-dialog").then((m) => m.StashCreateDialog));
+const ActivityDialog = deferredDialog(() => import("@/components/app/activity-dialog").then((m) => m.ActivityDialog));
+const WorkspaceCreateDialog = deferredDialog(() => import("./tabs/workspace-dialogs").then((m) => m.WorkspaceCreateDialog));
 
 export function RepoActionDialogs() {
   const dialog = useRepoActions((s) => s.dialog);
@@ -37,6 +39,8 @@ export function RepoActionDialogs() {
           <StashCreateDialog open={open("stash")} onClose={onClose} path={shownPath} />
         </>
       )}
+      <ActivityDialog open={open("activity")} onOpenChange={(shown) => !shown && onClose()} />
+      <WorkspaceCreateDialog open={open("workspace")} onClose={onClose} />
       <RepoSourceDialogs cloneOpen={open("clone")} initOpen={open("init")} onCloseClone={onClose} onCloseInit={onClose} />
     </>
   );

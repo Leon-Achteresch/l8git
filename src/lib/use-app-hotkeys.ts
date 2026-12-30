@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { focusCommitMessage } from "@/lib/commit-focus";
 import { outsideOverlay, selectHead } from "@/lib/focus-actions";
 import { useHotkeyBindings, type HotkeyActionId } from "@/lib/hotkey-prefs";
+import { modalOpen } from "@/lib/open-layers";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { useRepoStore } from "@/lib/repo-store";
 import { useSidebarPrefs } from "@/lib/sidebar-prefs";
@@ -173,5 +174,14 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
     i18n.language,
   ]);
 
-  useHotkeys(list, { preventDefault: true, conflictBehavior: "warn" });
+  const guarded = useMemo(
+    () => list.map((entry): UseHotkeyDefinition => ({
+      ...entry,
+      callback: (event, context) => {
+        if (!modalOpen()) entry.callback(event, context);
+      },
+    })),
+    [list],
+  );
+  useHotkeys(guarded, { preventDefault: true, conflictBehavior: "warn" });
 }

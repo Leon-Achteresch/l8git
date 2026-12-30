@@ -3,7 +3,6 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 
-import { useAppMenuDialogs } from "@/lib/app-menu-dialogs";
 import type { AppMenuOperation, AppMenuState } from "@/lib/app-menu-state";
 import { canStageWholeFile } from "@/lib/commit-actions";
 import { focusCommitMessage } from "@/lib/commit-focus";
@@ -85,7 +84,13 @@ function focusHistorySearch(attempts = FOCUS_ATTEMPTS) {
   }
 }
 
-export function findInHistory() {
+export function findInHistory(path: string) {
+  if (useWorkspacePrefs.getState().shellLayout === "focus") {
+    const { sidebarTab, requestHistoryFind } = useUiStore.getState();
+    showTab(sidebarTab === "commit" ? "commit" : "history");
+    requestHistoryFind(path);
+    return;
+  }
   showTab("history");
   focusHistorySearch();
 }
@@ -95,12 +100,13 @@ export function writeCommitMessage() {
   setTimeout(focusCommitMessage, 60);
 }
 
-export function openInbox() {
-  useUiStore.getState().openInbox();
+export function toggleSidebar() {
+  const { sidebarCollapsed, setSidebarCollapsed } = useUiStore.getState();
+  setSidebarCollapsed(!sidebarCollapsed);
 }
 
-export function openActivity() {
-  useAppMenuDialogs.getState().setActivityOpen(true);
+export function openInbox() {
+  useUiStore.getState().openInbox();
 }
 
 export function openCommandLog() {

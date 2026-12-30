@@ -1,4 +1,6 @@
 import { Button } from "@/components/ui/button";
+import { DialogTitle } from "@/components/ui/dialog";
+import { Modal } from "@/components/ui/modal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
@@ -92,77 +94,66 @@ export function RemoteTagDeleteDialog({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("remoteTagDelete.title")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/20 p-4 dark:bg-black/45"
-      onClick={dismiss}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-heading text-base font-medium">{t("remoteTagDelete.title")}</h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
+    <Modal label={t("remoteTagDelete.title")} onClose={dismiss}>
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <DialogTitle>{t("remoteTagDelete.title")}</DialogTitle>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("remoteTagDelete.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+      <p className="mb-3 text-sm text-muted-foreground">
+        {t("remoteTagDelete.bodyLead")}{" "}
+        <span className="font-mono font-medium text-foreground">{tagName}</span>{" "}
+        {t("remoteTagDelete.bodyTail")}
+      </p>
+      {loading ? (
+        <p className="mb-4 text-xs text-muted-foreground">{t("remoteTagDelete.loadingRemotes")}</p>
+      ) : remotes.length === 0 ? (
+        <p className="mb-4 text-xs text-destructive">{t("remoteTagDelete.noRemotes")}</p>
+      ) : (
+        <div className="mb-4">
+          <label className="mb-1 block text-xs font-medium text-muted-foreground">
+            {t("editRemote.nameLabelExisting")}
+          </label>
+          <Select
+            value={selected}
+            onValueChange={setSelected}
             disabled={busy}
-            aria-label={t("remoteTagDelete.closeAria")}
           >
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
-        <p className="mb-3 text-sm text-muted-foreground">
-          {t("remoteTagDelete.bodyLead")}{" "}
-          <span className="font-mono font-medium text-foreground">{tagName}</span>{" "}
-          {t("remoteTagDelete.bodyTail")}
-        </p>
-        {loading ? (
-          <p className="mb-4 text-xs text-muted-foreground">{t("remoteTagDelete.loadingRemotes")}</p>
-        ) : remotes.length === 0 ? (
-          <p className="mb-4 text-xs text-destructive">{t("remoteTagDelete.noRemotes")}</p>
-        ) : (
-          <div className="mb-4">
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
-              {t("editRemote.nameLabelExisting")}
-            </label>
-            <Select
-              value={selected}
-              onValueChange={setSelected}
-              disabled={busy}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {remotes.map((r) => (
-                  <SelectItem key={r.name} value={r.name}>
-                    {r.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-            {t("remoteTagDelete.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={busy || loading || remotes.length === 0}
-            onClick={() => void confirmDelete()}
-          >
-            {busy ? t("remoteTagDelete.deleteBusy") : t("remoteTagDelete.delete")}
-          </Button>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {remotes.map((r) => (
+                <SelectItem key={r.name} value={r.name}>
+                  {r.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+          {t("remoteTagDelete.cancel")}
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={busy || loading || remotes.length === 0}
+          onClick={() => void confirmDelete()}
+        >
+          {busy ? t("remoteTagDelete.deleteBusy") : t("remoteTagDelete.delete")}
+        </Button>
       </div>
-    </div>
+    </Modal>
   );
 }

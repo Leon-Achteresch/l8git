@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 
 function isHidden(element: Element) {
   const value = element.getAttribute("aria-hidden")
@@ -21,22 +21,31 @@ export function backgroundOf(content: Element): Element[] {
 
 export function ModalShield({ active }: { active: boolean }) {
   const markerRef = useRef<HTMLSpanElement>(null)
+  const [opener] = useState(() => document.activeElement)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const lastFocusRef = useRef<HTMLElement | null>(null)
+  const returnRef = useRef(() => {})
 
   useLayoutEffect(() => {
     const content = markerRef.current?.parentElement
     if (!content) return
-    const current = document.activeElement
-    const focused = current instanceof HTMLElement && current !== document.body ? current : null
-    const inside = content.contains(focused)
-    if (!active) {
-      if (!focused || inside) returnFocusRef.current?.focus({ preventScroll: true })
+    const returnFocus = () => {
+      const now = document.activeElement
+      if (!now || now === document.body || content.contains(now)) {
+        returnFocusRef.current?.focus({ preventScroll: true })
+      }
       returnFocusRef.current = null
+    }
+    returnRef.current = returnFocus
+    if (!active) {
+      returnFocus()
       return
     }
 
-    if (!inside) returnFocusRef.current = focused
+    const current = document.activeElement
+    const inside = content.contains(current)
+    const from = inside ? opener : current
+    returnFocusRef.current = from instanceof HTMLElement && from !== document.body ? from : null
     let background: Element[] = []
     let hidden: Element[] = []
 
@@ -51,6 +60,7 @@ export function ModalShield({ active }: { active: boolean }) {
         lastFocusRef.current = target
         if (!background.length) shield()
       } else if (background.some((element) => element.contains(target))) {
+        if (!returnFocusRef.current?.isConnected) returnFocusRef.current = target
         const last = lastFocusRef.current
         const back = last?.isConnected ? last : content
         back.focus({ preventScroll: true })
@@ -59,14 +69,16 @@ export function ModalShield({ active }: { active: boolean }) {
 
     document.addEventListener("focusin", onFocusIn)
     if (inside) {
-      lastFocusRef.current = focused
+      lastFocusRef.current = current as HTMLElement
       shield()
     } else lastFocusRef.current?.focus({ preventScroll: true })
     return () => {
       document.removeEventListener("focusin", onFocusIn)
       for (const element of hidden) element.removeAttribute("aria-hidden")
     }
-  }, [active])
+  }, [active, opener])
+
+  useLayoutEffect(() => () => returnRef.current(), [])
 
   return <span ref={markerRef} hidden />
 }

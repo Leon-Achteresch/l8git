@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import { create } from 'zustand';
 
 import { useHotkeyBindings } from './hotkey-prefs';
+import { layerOpen } from './open-layers';
 import { type Commit } from './repo-store';
+import { pageOpen } from './ui-store';
 
 export type HistorySelection = {
   path: string;
@@ -13,6 +15,7 @@ export type HistorySelection = {
   shortHash: string;
   subject: string;
   parentHash: string | null;
+  picked: boolean;
 };
 
 type HistorySelectionState = {
@@ -28,6 +31,8 @@ export const useHistorySelectionStore = create<HistorySelectionState>(set => ({
     set(s => (s.selection?.path === path ? { selection: null } : s)),
 }));
 
+const covered = () => layerOpen() || pageOpen();
+
 export function useHistorySelection(): HistorySelection | null {
   return useHistorySelectionStore(s => s.selection);
 }
@@ -35,12 +40,14 @@ export function useHistorySelection(): HistorySelection | null {
 export function useHistoryHotkeys({
   path,
   commit,
+  picked,
   enabled,
   onRebaseInteractive,
   onCheckoutChoice,
 }: {
   path: string;
   commit: Commit | null;
+  picked: boolean;
   enabled: boolean;
   onRebaseInteractive: (baseHash: string) => void;
   onCheckoutChoice: (commit: Commit) => void;
@@ -63,8 +70,9 @@ export function useHistoryHotkeys({
       shortHash: commit.short_hash,
       subject: commit.subject,
       parentHash: commit.parents[0] ?? null,
+      picked,
     });
-  }, [enabled, commit, path, setSelection, clearSelectionForPath]);
+  }, [enabled, commit, picked, path, setSelection, clearSelectionForPath]);
 
   useEffect(
     () => () => {
@@ -80,7 +88,7 @@ export function useHistoryHotkeys({
     {
       hotkey: bindings.historyCheckoutCommit,
       callback: () => {
-        if (!commit || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+        if (!commit || covered()) return;
         onCheckoutChoice(commit);
       },
       options: {
@@ -91,7 +99,7 @@ export function useHistoryHotkeys({
     {
       hotkey: bindings.historyRebaseInteractive,
       callback: () => {
-        if (!parentHash || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+        if (!parentHash || covered()) return;
         onRebaseInteractive(parentHash);
       },
       options: {
@@ -102,7 +110,7 @@ export function useHistoryHotkeys({
     {
       hotkey: bindings.historyCopyHash,
       callback: () => {
-        if (!commit || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+        if (!commit || covered()) return;
         void navigator.clipboard
           ?.writeText(commit.hash)
           .then(() =>
