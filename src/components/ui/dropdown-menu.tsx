@@ -1,38 +1,13 @@
-import * as React from "react";
+import type * as React from "react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
-import { CheckIcon, CircleIcon } from "lucide-react";
-
-import { AnimatePresence, m } from "motion/react";
+import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import {
-  createOpenContext,
-  popperVariants,
-  springFast,
-  useControllableOpen,
-  type PopSide,
-} from "@/components/motion/kit";
-
-const [DropdownMenuOpenProvider, useDropdownMenuOpen] =
-  createOpenContext("DropdownMenu");
 
 function DropdownMenu({
-  open,
-  defaultOpen,
-  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  const [value, change] = useControllableOpen({ open, defaultOpen, onOpenChange });
-  return (
-    <DropdownMenuOpenProvider value={value}>
-      <DropdownMenuPrimitive.Root
-        data-slot="dropdown-menu"
-        open={value}
-        onOpenChange={change}
-        {...props}
-      />
-    </DropdownMenuOpenProvider>
-  );
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
 }
 
 function DropdownMenuTrigger({
@@ -55,47 +30,21 @@ function DropdownMenuTrigger({
 
 function DropdownMenuContent({
   className,
-  side = "bottom",
   sideOffset = 4,
-  children,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
-  sideOffset?: number;
-}) {
-  const isOpen = useDropdownMenuOpen();
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
-    <AnimatePresence>
-      {isOpen ? (
-        <DropdownMenuPrimitive.Portal key="dropdown-menu-portal" forceMount>
-          <DropdownMenuPrimitive.Content
-            data-slot="dropdown-menu-content"
-            side={side}
-            sideOffset={sideOffset}
-            forceMount
-            asChild
-            {...props}
-          >
-            <m.div
-              className={cn(
-                "z-[80] max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) min-w-40 overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border",
-                className,
-              )}
-              style={{
-                transformOrigin:
-                  "var(--radix-dropdown-menu-content-transform-origin)",
-              }}
-              variants={popperVariants(side as PopSide)}
-              initial="hidden"
-              animate="visible"
-              exit="hidden"
-              transition={springFast}
-            >
-              {children}
-            </m.div>
-          </DropdownMenuPrimitive.Content>
-        </DropdownMenuPrimitive.Portal>
-      ) : null}
-    </AnimatePresence>
+    <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.Content
+        data-slot="dropdown-menu-content"
+        sideOffset={sideOffset}
+        className={cn(
+          "z-[80] max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) min-w-44 overflow-x-hidden overflow-y-auto rounded-[6px] border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none",
+          className,
+        )}
+        {...props}
+      />
+    </DropdownMenuPrimitive.Portal>
   );
 }
 
@@ -114,7 +63,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "group/dropdown-menu-item relative flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/dropdown-menu-item relative flex min-w-0 cursor-default items-center gap-2 rounded-[4px] px-2 py-[0.3125rem] text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
         className,
       )}
       {...props}
@@ -134,7 +83,7 @@ function DropdownMenuLabel({
       data-slot="dropdown-menu-label"
       data-inset={inset}
       className={cn(
-        "px-1.5 py-1 text-xs font-medium text-muted-foreground data-inset:pl-7",
+        "px-2 py-1 text-[0.6875rem] font-medium text-muted-foreground data-inset:pl-7",
         className,
       )}
       {...props}
@@ -153,7 +102,7 @@ function DropdownMenuCheckboxItem({
       data-slot="dropdown-menu-checkbox-item"
       checked={checked}
       className={cn(
-        "relative flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-1.5 pl-7 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "group/dropdown-menu-item relative flex min-w-0 cursor-default items-center gap-2 rounded-[4px] py-[0.3125rem] pr-2 pl-7 text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}
@@ -188,7 +137,7 @@ function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "relative flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-1.5 pl-7 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "group/dropdown-menu-item relative flex min-w-0 cursor-default items-center gap-2 rounded-[4px] py-[0.3125rem] pr-2 pl-7 text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}
@@ -216,6 +165,70 @@ function DropdownMenuSeparator({
   );
 }
 
+function DropdownMenuShortcut({
+  className,
+  ...props
+}: React.ComponentProps<"span">) {
+  return (
+    <span
+      data-slot="dropdown-menu-shortcut"
+      className={cn(
+        "ml-auto pl-6 text-xs text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function DropdownMenuSub({
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
+  return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />;
+}
+
+function DropdownMenuSubTrigger({
+  className,
+  inset,
+  children,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
+  inset?: boolean;
+}) {
+  return (
+    <DropdownMenuPrimitive.SubTrigger
+      data-slot="dropdown-menu-sub-trigger"
+      data-inset={inset}
+      className={cn(
+        "flex min-w-0 cursor-default items-center gap-2 rounded-[4px] px-2 py-[0.3125rem] text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <ChevronRightIcon className="-mr-1 ml-auto size-3.5 shrink-0" />
+    </DropdownMenuPrimitive.SubTrigger>
+  );
+}
+
+function DropdownMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+  return (
+    <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.SubContent
+        data-slot="dropdown-menu-sub-content"
+        className={cn(
+          "z-[80] max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) min-w-44 overflow-x-hidden overflow-y-auto rounded-[6px] border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none",
+          className,
+        )}
+        {...props}
+      />
+    </DropdownMenuPrimitive.Portal>
+  );
+}
+
 export {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -226,4 +239,8 @@ export {
   DropdownMenuRadioItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 };

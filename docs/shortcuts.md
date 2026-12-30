@@ -16,10 +16,16 @@
 | `Mod+R` | Reload active repository |
 | `F5` | Reload active repository (alternate) |
 | `Mod+Shift+R` | Reload all repositories |
+| `Mod+Alt+↑` | Push |
+| `Mod+Alt+↓` | Pull |
+| `Mod+Alt+Shift+↓` | Fetch |
+| `Mod+Shift+S` | Stash… |
 | `Mod+O` | Open local repository |
 | `Mod+,` | Settings |
 | `F1` | Help & workflows |
 | `Mod+/` | Show keyboard shortcuts |
+
+The menu bar on macOS and the **⋯** menu in the header list the app's commands with their current shortcuts.
 
 ## Navigation
 
@@ -69,6 +75,12 @@ Active while the commit panel has focus.
 ## Context keys that are not rebindable
 
 These are fixed keys inside specific surfaces:
+
+**Everywhere**
+
+| Key | Action |
+|-----|--------|
+| `Mod++` / `Mod+-` | Make the interface larger or smaller |
 
 **Interactive rebase editor**
 
