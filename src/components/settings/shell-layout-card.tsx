@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { SHELL_LAYOUTS, useWorkspacePrefs } from "@/lib/workspace-prefs";
+import { DEFAULT_SHELL_LAYOUT, SHELL_LAYOUTS, useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 const PREVIEWS = import.meta.glob<string>("../../assets/shell-layouts/*.webp", {
   eager: true,
@@ -77,7 +77,7 @@ export function ShellLayoutCard() {
                 <span className="flex flex-col gap-0.5 px-1 pb-1">
                   <span className="flex items-center gap-2 text-sm font-medium">
                     {name}
-                    {id === "rail" && (
+                    {id === DEFAULT_SHELL_LAYOUT && (
                       <span className="rounded-full bg-foreground/[0.07] px-1.5 py-px text-[0.625rem] font-semibold uppercase tracking-wide text-muted-foreground">
                         {t("shellLayout.default")}
                       </span>

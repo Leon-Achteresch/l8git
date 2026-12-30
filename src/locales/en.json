@@ -4684,6 +4684,9 @@
       }
     }
   },
+  "appMenu": {
+    "open": "Menu"
+  },
   "shellLayout": {
     "title": "Window layout",
     "desc": "Choose how repositories and navigation are arranged around your work.",
@@ -4701,6 +4704,10 @@
     "behind_one": "{{count}} to pull",
     "behind_other": "{{count}} to pull",
     "layouts": {
+      "focus": {
+        "name": "Focus",
+        "desc": "Branches, commits and changes side by side in one view. Everything else lives in the menu and the command palette."
+      },
       "rail": {
         "name": "Repo rail",
         "desc": "Repos as avatars in a slim rail on the left, like Discord or Slack. Scales to any number of repos."

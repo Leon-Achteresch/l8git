@@ -70,13 +70,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { isRemoteCanceled, runRemoteOp } from "@/lib/remote-ops";
+import { runRemoteAction } from "@/lib/repo-actions";
 import { RepoSourceDialogs } from "@/components/repo/tabs/repo-source-dialogs";
 import { toastError } from "@/lib/error-toast";
 import { useEverTrue } from "@/lib/use-ever-true";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { focusCommitMessage } from "@/lib/commit-focus";
-import i18n from "@/lib/i18n";
 import { useRepoStore, type Branch, type Commit, type StatusEntry, type TagRef } from "@/lib/repo-store";
 import { canStageWholeFile } from "@/lib/commit-actions";
 import { useRecentRepos } from "@/lib/recent-repos";
@@ -169,14 +168,6 @@ type FlowState = {
   base: number;
   direct: boolean;
 };
-
-function reportRemoteError(error: unknown) {
-  if (isRemoteCanceled(error)) {
-    toast.info(i18n.t("remoteProgress.canceledToast"));
-    return;
-  }
-  toastError(String(error));
-}
 
 function inlineValue(match: InlineArgMatch): string {
   return `inline:${match.flow.id}:${match.option.id}`;
@@ -485,11 +476,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "push upload hochladen senden",
             onSelect: () => {
               setOpen(false);
-              void runRemoteOp("push", activePath, (opId) =>
-                invoke<string>("git_push", { path: activePath, setUpstream: false, forceMode: null, tagsMode: null, atomic: false, noVerify: false, dryRun: false, opId }),
-              )
-                .then(() => toast.success(t("toolbar.actionSuccess")))
-                .catch((e) => reportRemoteError(e));
+              void runRemoteAction(activePath, "push");
             },
           },
           {
@@ -501,11 +488,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "pull download sync holen aktualisieren",
             onSelect: () => {
               setOpen(false);
-              void runRemoteOp("pull", activePath, (opId) =>
-                invoke<string>("git_pull", { path: activePath, strategy: "merge", opId }),
-              )
-                .then(() => toast.success(t("toolbar.actionSuccess")))
-                .catch((e) => reportRemoteError(e));
+              void runRemoteAction(activePath, "pull");
             },
           },
           {
@@ -517,11 +500,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "fetch remote abrufen",
             onSelect: () => {
               setOpen(false);
-              void runRemoteOp("fetch", activePath, (opId) =>
-                invoke<string>("git_fetch", { path: activePath, pruneBranches: true, pruneTags: false, opId }),
-              )
-                .then(() => toast.success(t("toolbar.actionSuccess")))
-                .catch((e) => reportRemoteError(e));
+              void runRemoteAction(activePath, "fetch");
             },
           },
           {

@@ -4684,6 +4684,9 @@
       }
     }
   },
+  "appMenu": {
+    "open": "Menu"
+  },
   "shellLayout": {
     "title": "Layout da janela",
     "desc": "Escolha como repositórios e navegação são organizados ao redor do seu trabalho.",
@@ -4701,6 +4704,10 @@
     "behind_one": "{{count}} para puxar",
     "behind_other": "{{count}} para puxar",
     "layouts": {
+      "focus": {
+        "name": "Foco",
+        "desc": "Branches, commits e alterações lado a lado em uma única visão. Todo o resto fica no menu e na paleta de comandos."
+      },
       "rail": {
         "name": "Trilho de repos",
         "desc": "Repos como avatares numa barra estreita à esquerda, como no Discord ou Slack."

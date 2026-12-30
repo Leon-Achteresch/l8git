@@ -4684,6 +4684,9 @@
       }
     }
   },
+  "appMenu": {
+    "open": "Menu"
+  },
   "shellLayout": {
     "title": "Disposition de la fenêtre",
     "desc": "Choisissez comment les dépôts et la navigation s’organisent autour de votre travail.",
@@ -4701,6 +4704,10 @@
     "behind_one": "{{count}} à récupérer",
     "behind_other": "{{count}} à récupérer",
     "layouts": {
+      "focus": {
+        "name": "Focus",
+        "desc": "Branches, commits et modifications côte à côte dans une seule vue. Tout le reste se trouve dans le menu et la palette de commandes."
+      },
       "rail": {
         "name": "Rail de dépôts",
         "desc": "Les dépôts en avatars dans une fine barre à gauche, comme Discord ou Slack."

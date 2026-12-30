@@ -18,6 +18,7 @@ const ContextReviewDialog = deferredDialog<{ open: boolean }>(() => import("@/co
 const HotkeysOverlay = deferredDialog(() => import("@/components/app/hotkeys-overlay").then(m => m.HotkeysOverlay));
 import { IdleBackground } from "@/components/app/idle-background";
 import { RemoteProgressDock } from "@/components/app/remote-progress-dock";
+import { RepoActionDialogs } from "@/components/repo/repo-action-dialogs";
 
 const ReflogPage = lazy(() =>
   import("@/components/repo/reflog/reflog-page").then((m) => ({
@@ -158,6 +159,7 @@ function RootFrame({ children }: { children: ReactNode }) {
         </Suspense>
       )}
       <RemoteProgressDock />
+      <RepoActionDialogs />
       <IdleBackground />
       <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
       {updateDialogRequested && (

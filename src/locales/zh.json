@@ -4684,6 +4684,9 @@
       }
     }
   },
+  "appMenu": {
+    "open": "菜单"
+  },
   "shellLayout": {
     "title": "窗口布局",
     "desc": "选择仓库和导航在工作区周围的排列方式。",
@@ -4701,6 +4704,10 @@
     "behind_one": "待拉取 {{count}}",
     "behind_other": "待拉取 {{count}}",
     "layouts": {
+      "focus": {
+        "name": "专注",
+        "desc": "分支、提交和更改并排显示在同一视图中。其他功能都在菜单和命令面板里。"
+      },
       "rail": {
         "name": "仓库侧栏",
         "desc": "像 Discord 或 Slack 一样，在左侧窄栏中以头像显示仓库。"

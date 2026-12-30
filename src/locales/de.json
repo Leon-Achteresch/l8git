@@ -4684,6 +4684,9 @@
       }
     }
   },
+  "appMenu": {
+    "open": "Menü"
+  },
   "shellLayout": {
     "title": "Fensterlayout",
     "desc": "Lege fest, wie Repositories und Navigation um deine Arbeit angeordnet sind.",
@@ -4701,6 +4704,10 @@
     "behind_one": "{{count}} zu pullen",
     "behind_other": "{{count}} zu pullen",
     "layouts": {
+      "focus": {
+        "name": "Fokus",
+        "desc": "Branches, Commits und Änderungen nebeneinander in einer Ansicht. Alles andere liegt im Menü und in der Befehlspalette."
+      },
       "rail": {
         "name": "Repo-Rail",
         "desc": "Repos als Avatare in einer schmalen Leiste links, wie bei Discord oder Slack. Skaliert auf beliebig viele Repos."
