@@ -314,6 +314,31 @@ test('commit files sit above the diff in a narrow window and next to it in a wid
   await expect.poll(async () => { const wide = await boxes(); return wide.file.x + wide.file.width <= wide.diff.x; }).toBe(true);
 });
 
+test('single keys act on the selected row while the list has the keyboard, but never while typing', async ({ page }) => {
+  await open(page);
+  await commit(page, 2).click();
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.press('c');
+  const question = page.getByRole('alertdialog');
+  await expect(question).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(list(page)).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('cry');
+  await expect(page.locator('input:focus')).toHaveValue('cry');
+  await expect(question).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await changes(page).click();
+  const staged = () => calls(page, 'unstage_files');
+  await page.keyboard.press('s');
+  await expect.poll(async () => (await staged()).length).toBe(1);
+  await message(page).fill('');
+  await page.keyboard.type('s');
+  await expect(message(page)).toHaveValue('s');
+  expect(await staged()).toHaveLength(1);
+});
+
 test('Escape closes blame first and then goes back to the list', async ({ page }) => {
   await open(page);
   await page.evaluate(() => {

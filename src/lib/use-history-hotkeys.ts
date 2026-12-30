@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { create } from 'zustand';
 
+import { LETTER_KEY, letterKey } from './focus-actions';
 import { useHotkeyBindings } from './hotkey-prefs';
 import { layerOpen } from './open-layers';
 import { type Commit } from './repo-store';
@@ -87,29 +88,29 @@ export function useHistoryHotkeys({
   useHotkeys([
     {
       hotkey: bindings.historyCheckoutCommit,
-      callback: () => {
-        if (!commit || covered()) return;
-        onCheckoutChoice(commit);
-      },
+      callback: letterKey(() => {
+        if (commit && !covered()) onCheckoutChoice(commit);
+      }),
       options: {
+        ...LETTER_KEY,
         enabled: hasCommit,
         meta: { name: t('hotkeys.historyCheckoutCommit') },
       },
     },
     {
       hotkey: bindings.historyRebaseInteractive,
-      callback: () => {
-        if (!parentHash || covered()) return;
-        onRebaseInteractive(parentHash);
-      },
+      callback: letterKey(() => {
+        if (parentHash && !covered()) onRebaseInteractive(parentHash);
+      }),
       options: {
+        ...LETTER_KEY,
         enabled: hasCommit && !!parentHash,
         meta: { name: t('hotkeys.historyRebaseInteractive') },
       },
     },
     {
       hotkey: bindings.historyCopyHash,
-      callback: () => {
+      callback: letterKey(() => {
         if (!commit || covered()) return;
         void navigator.clipboard
           ?.writeText(commit.hash)
@@ -119,8 +120,9 @@ export function useHistoryHotkeys({
             )
           )
           .catch(() => {});
-      },
+      }),
       options: {
+        ...LETTER_KEY,
         enabled: hasCommit,
         meta: { name: t('hotkeys.historyCopyHash') },
       },

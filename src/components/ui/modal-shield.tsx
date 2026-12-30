@@ -19,6 +19,29 @@ export function backgroundOf(content: Element): Element[] {
   return background
 }
 
+type AutoFocusProps = {
+  onOpenAutoFocus?: (event: Event) => void
+  onCloseAutoFocus?: (event: Event) => void
+}
+
+export function useReturnFocus({ onOpenAutoFocus, onCloseAutoFocus }: AutoFocusProps): AutoFocusProps {
+  const openerRef = useRef<Element | null>(null)
+  return {
+    onOpenAutoFocus: (event) => {
+      openerRef.current = document.activeElement
+      onOpenAutoFocus?.(event)
+    },
+    onCloseAutoFocus: (event) => {
+      onCloseAutoFocus?.(event)
+      const opener = openerRef.current
+      if (event.defaultPrevented || !(opener instanceof HTMLElement) || opener === document.body || !opener.isConnected) return
+      event.preventDefault()
+      const now = document.activeElement
+      if (!now || now === document.body || (event.currentTarget as Element).contains(now)) opener.focus({ preventScroll: true })
+    },
+  }
+}
+
 export function ModalShield({ active }: { active: boolean }) {
   const markerRef = useRef<HTMLSpanElement>(null)
   const [opener] = useState(() => document.activeElement)

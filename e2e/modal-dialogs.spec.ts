@@ -82,8 +82,7 @@ test('a message can be used while a dialog from a confirm box is open', async ({
       return invoke(command, args);
     };
   });
-  await commit(page, 3).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Checkout…', exact: true }).click();
+  await page.keyboard.press('c');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Create branch', exact: true }).click();
   const name = newBranch(page).getByRole('textbox').first();
   await name.fill('taken');

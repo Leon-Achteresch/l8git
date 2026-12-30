@@ -8,7 +8,7 @@ import { AnimatePresence, m } from "motion/react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
-import { ModalShield } from "@/components/ui/modal-shield"
+import { ModalShield, useReturnFocus } from "@/components/ui/modal-shield"
 import {
   createOpenContext,
   overlayTransition,
@@ -129,6 +129,7 @@ function DialogContent({
   const open = useDialogOpen()
   const top = position === "top"
   const shielded = React.useContext(ShieldedContext)
+  const returnFocus = useReturnFocus(props)
   const { t } = useTranslation()
   return (
     <AnimatePresence>
@@ -141,6 +142,7 @@ function DialogContent({
             asChild
             {...(shielded ? SHIELDED_CONTENT : { onPointerDownOutside: SHIELDED_CONTENT.onPointerDownOutside })}
             {...props}
+            {...(shielded ? undefined : returnFocus)}
           >
             <m.div
               className={cn(

@@ -1,6 +1,6 @@
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useTranslation } from "react-i18next";
-import { outsideOverlay } from "./focus-actions";
+import { LETTER_KEY, letterKey, outsideOverlay } from "./focus-actions";
 import { useHotkeyBindings } from "./hotkey-prefs";
 import {
   buildHunkPatch,
@@ -40,7 +40,7 @@ export function useCommitPanelHotkeys({
   useHotkeys([
     {
       hotkey: bindings.commitStageToggle,
-      callback: outsideOverlay(() => {
+      callback: letterKey(() => {
         if (!sector) {
           onToggleFile();
           return;
@@ -60,6 +60,7 @@ export function useCommitPanelHotkeys({
         }
       }),
       options: {
+        ...LETTER_KEY,
         enabled,
         meta: {
           name:
@@ -71,16 +72,18 @@ export function useCommitPanelHotkeys({
     },
     {
       hotkey: bindings.commitPrevHunk,
-      callback: outsideOverlay(onFocusPrevHunk),
+      callback: letterKey(onFocusPrevHunk),
       options: {
+        ...LETTER_KEY,
         enabled: enabled && hunkCount > 0,
         meta: { name: t("hotkeys.commitPrevHunk") },
       },
     },
     {
       hotkey: bindings.commitNextHunk,
-      callback: outsideOverlay(onFocusNextHunk),
+      callback: letterKey(onFocusNextHunk),
       options: {
+        ...LETTER_KEY,
         enabled: enabled && hunkCount > 0,
         meta: { name: t("hotkeys.commitNextHunk") },
       },
