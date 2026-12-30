@@ -55,12 +55,16 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
     const refreshActive = () => {
       if (activePath) void refreshOpenRepo(activePath);
     };
+    const showTab = (tab: SidebarTab) => {
+      setSidebarTab(tab);
+      void router.navigate({ to: "/" });
+    };
     const visibleTabs = tabOrder.filter((tab) => !hiddenTabs.includes(tab));
     const sidebarHotkeys: UseHotkeyDefinition[] = visibleTabs
       .slice(0, TAB_HOTKEY_SLOT_IDS.length)
       .map((tab, i) => ({
         hotkey: bindings[TAB_HOTKEY_SLOT_IDS[i]],
-        callback: () => setSidebarTab(tab),
+        callback: () => showTab(tab),
         options: {
           enabled: !!activePath,
           meta: { name: tabLabel(tab, t) },
@@ -124,7 +128,7 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
       {
         hotkey: bindings.focusCommitMessage,
         callback: outsideOverlay(() => {
-          setSidebarTab("commit");
+          showTab("commit");
           focusCommitMessage();
         }),
         options: {

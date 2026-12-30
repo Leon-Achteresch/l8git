@@ -1,6 +1,5 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import {
-  ArrowLeft,
   Languages as LanguagesIcon,
   ListChecks,
   Activity as ActivityIcon,
@@ -8,6 +7,7 @@ import {
 import { memo, useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { RouteTitle } from "@/components/app/route-title";
 import { ActivityPanel } from "@/components/dashboard/activity-panel";
 import { AllReposTable } from "@/components/dashboard/all-repos-table";
 import { ContributorsPanel } from "@/components/dashboard/contributors-panel";
@@ -20,7 +20,6 @@ import { RepoHealthList } from "@/components/dashboard/repo-health-list";
 import { StatusStrip } from "@/components/dashboard/status-strip";
 import { useDashboardPrs, type DashboardPrs } from "@/components/dashboard/use-dashboard-prs";
 import { useDashboardRepoData } from "@/components/dashboard/use-dashboard-repo-data";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MountLater } from "@/components/ui/mount-later";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -37,7 +36,6 @@ const EMPTY_PATHS: string[] = [];
 
 function DashboardPage() {
   const { t } = useTranslation();
-  const router = useRouter();
   const activePath = useRepoStore((s) => s.activePath);
   const activeRepoName = useRepoStore((s) =>
     s.activePath ? (s.repos[s.activePath]?.path?.split(/[\\/]/).pop() ?? "") : "",
@@ -60,25 +58,7 @@ function DashboardPage() {
 
   return (
     <main className="mx-auto w-full max-w-[1400px] space-y-6 px-6 py-6">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => router.history.back()}
-            aria-label={t("dashboard.backAria")}
-          >
-            <ArrowLeft className="size-4" />
-          </Button>
-          <div>
-            <h1 className="font-heading text-2xl font-semibold leading-tight">
-              {t("dashboard.title")}
-            </h1>
-            <p className="text-xs text-muted-foreground">{t("dashboard.subtitle")}</p>
-          </div>
-        </div>
-      </div>
+      <RouteTitle title={t("dashboard.title")} detail={t("dashboard.subtitle")} backLabel={t("dashboard.backAria")} />
 
       {ready && <Tabs defaultValue="active" key={activeWorkspaceId}>
         <TabsList variant="line" className="rounded-2xl border border-border/60 bg-card/60 p-1">

@@ -11,6 +11,7 @@ import {
   useAppUpdateStore,
 } from "@/lib/app-updater";
 import { cn } from "@/lib/utils";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 type Notice = ReturnType<typeof useAppUpdateStore.getState>;
 
@@ -45,6 +46,7 @@ function noticeText({ phase, version, currentVersion, errorMessage }: Notice, t:
 export function AppUpdateDialog() {
   const { t } = useTranslation();
   const notice = useAppUpdateStore();
+  const focusLayout = useWorkspacePrefs((s) => s.shellLayout === "focus");
   const { open, phase, downloadedBytes, totalBytes } = notice;
   const busy = phase === "downloading" || phase === "installing";
   const percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : undefined;
@@ -66,7 +68,10 @@ export function AppUpdateDialog() {
       role="region"
       aria-label={title}
       data-transient
-      className="fixed right-4 bottom-4 z-[200] w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+      className={cn(
+        "fixed bottom-4 z-[200] w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg",
+        focusLayout ? "left-4" : "right-4",
+      )}
     >
       <p className="text-sm font-medium">{title}</p>
       {detail && (

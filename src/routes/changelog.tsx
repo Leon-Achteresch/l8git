@@ -1,16 +1,16 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { m } from "motion/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   ArrowDownToLine,
-  ArrowLeft,
   Calendar,
   CheckCircle2,
   Package,
   RefreshCw,
 } from "lucide-react";
+import { RouteTitle } from "@/components/app/route-title";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
@@ -84,24 +84,8 @@ function ChangelogPage() {
         animate="show"
         className="space-y-6"
       >
-        {/* Back + title row */}
-        <m.div layout variants={item} className="flex items-center gap-4">
-          <Button variant="ghost" size="icon-sm" asChild>
-            <Link to="/" aria-label={t("common.back")}>
-              <ArrowLeft className="size-4" />
-            </Link>
-          </Button>
-          <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-primary/12 text-primary ring-1 ring-primary/15">
-              <Package className="size-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">
-                {t("changelog.title")}
-              </h1>
-              <p className="text-sm text-muted-foreground">l8git</p>
-            </div>
-          </div>
+        <m.div layout variants={item} className="empty:hidden">
+          <RouteTitle title={t("changelog.title")} detail="l8git" backLabel={t("common.back")} />
         </m.div>
 
         {/* Version badges + action */}

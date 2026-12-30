@@ -78,7 +78,7 @@ function PageArea({ pathname }: { pathname: string }) {
       <Link to="/" aria-label={back} title={back} style={NO_DRAG} className={ICON_BUTTON}>
         <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden />
       </Link>
-      {label && <span className="truncate text-[0.8125rem] font-semibold">{t(label)}</span>}
+      {label && <h1 className="truncate text-[0.8125rem] font-semibold">{t(label)}</h1>}
     </>
   );
 }

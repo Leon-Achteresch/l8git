@@ -34,8 +34,9 @@ type RepoActionsState = {
   dialog: RepoDialogRequest | null;
   openDialog: (kind: RepoDialogKind, path?: string | null) => void;
   closeDialog: () => void;
-  paletteRequest: PaletteOpenRequest | null;
+  paletteRequest: PaletteOpenRequest | 'close' | null;
   openPalette: (mode?: PaletteOpenRequest['mode'], flowId?: string | null) => void;
+  closePalette: () => void;
   clearPaletteRequest: () => void;
 };
 
@@ -49,6 +50,7 @@ export const useRepoActions = create<RepoActionsState>()(set => ({
   closeDialog: () => set({ dialog: null }),
   paletteRequest: null,
   openPalette: (mode = 'search', flowId = null) => set({ paletteRequest: { mode, flowId } }),
+  closePalette: () => set({ paletteRequest: 'close' }),
   clearPaletteRequest: () => set({ paletteRequest: null }),
 }));
 

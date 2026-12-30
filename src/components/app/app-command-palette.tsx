@@ -684,8 +684,8 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "blame annotate schuld zeilen autor line author",
             onSelect: () => {
               setOpen(false);
-              openBlameEditor(activePath);
               void router.navigate({ to: "/" });
+              openBlameEditor(activePath);
             },
           },
           ...tabActions.map((ta) => ({
@@ -1492,8 +1492,8 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             {rowsLeft > 0 && findTrackedFiles && activePath && <PaletteGroup heading={t("blamePage.explorerLabel")}>
               <PaletteItem value="action:find-tracked-files" onSelect={() => {
                 setOpen(false);
-                openBlameEditor(activePath, undefined, queryTrimmed);
                 void router.navigate({ to: "/" });
+                openBlameEditor(activePath, undefined, queryTrimmed);
               }}>
                 <Search className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate text-xs">{t("appSearch.findTrackedFiles", { query: queryTrimmed })}</span>

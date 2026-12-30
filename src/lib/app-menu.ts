@@ -4,6 +4,7 @@ import * as actions from "@/lib/app-menu-actions";
 import { readAppMenuState, type AppMenuOperation, type AppMenuState } from "@/lib/app-menu-state";
 import { resolveHotkeyBindings, useHotkeyPrefs, type HotkeyActionId, type HotkeyBindings } from "@/lib/hotkey-prefs";
 import i18n from "@/lib/i18n";
+import { useRepoActions } from "@/lib/repo-actions";
 import { repoLabel } from "@/lib/repo-store";
 import type { SidebarTab } from "@/lib/ui-store";
 
@@ -539,6 +540,7 @@ export function menuItems(group: AppMenuGroup, state: AppMenuState): readonly Ap
 export function runAppMenuCommand(command: AppMenuCommand): boolean {
   const state = readAppMenuState();
   if (command.enabled && !command.enabled(state)) return false;
+  useRepoActions.getState().closePalette();
   void command.run(state as AppMenuState & { path: string });
   return true;
 }

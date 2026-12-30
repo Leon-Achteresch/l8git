@@ -1,9 +1,10 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { formatForDisplay } from "@tanstack/react-hotkeys";
-import { ArrowLeft, Keyboard } from "lucide-react";
+import { Keyboard } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
+import { RouteTitle } from "@/components/app/route-title";
 import { Button } from "@/components/ui/button";
 import { WorkflowHelpCenter } from "@/components/help/workflow-help-center";
 import {
@@ -27,26 +28,11 @@ export const Route = createFileRoute("/info")({
 
 function Info() {
   const { t } = useTranslation();
-  const router = useRouter();
   const ready = useDeferredValue(true, false);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => router.history.back()}
-          aria-label={t("info.backAria")}
-        >
-          <ArrowLeft className="size-4" />
-        </Button>
-        <div>
-          <h1 className="text-2xl font-semibold">{t("helpCenter.title")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t("helpCenter.subtitle")}</p>
-        </div>
-      </div>
+      <RouteTitle title={t("helpCenter.title")} detail={t("helpCenter.subtitle")} backLabel={t("info.backAria")} />
 
       {ready && <WorkflowHelpCenter />}
 

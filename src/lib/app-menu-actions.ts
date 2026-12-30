@@ -178,8 +178,8 @@ export async function skipCommit(path: string, kind: Exclude<AppMenuOperation, "
 }
 
 export function showBlame(path: string) {
-  useUiStore.getState().openBlameEditor(path);
   goTo("/");
+  useUiStore.getState().openBlameEditor(path);
 }
 
 export function createPullRequest(path: string, branch: string) {

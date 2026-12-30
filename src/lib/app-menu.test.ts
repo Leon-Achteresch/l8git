@@ -15,6 +15,7 @@ import {
 } from "@/lib/app-menu";
 import type { AppMenuState } from "@/lib/app-menu-state";
 import { HOTKEY_DEFAULTS, resolveHotkeyBindings } from "@/lib/hotkey-prefs";
+import { useRepoActions } from "@/lib/repo-actions";
 import en from "@/locales/en.json";
 
 const current = vi.hoisted(() => ({ state: null as unknown }));
@@ -206,6 +207,14 @@ describe("app menu", () => {
     const flows = vi.mocked(actions.startFlow).mock.calls.map(([id]) => id);
     expect(flows.length).toBeGreaterThan(15);
     expect(flows.filter((id) => !palette.includes(`"${id}"`))).toEqual([]);
+  });
+
+  it("closes an open palette before a picked command runs", () => {
+    useRepoActions.setState({ paletteRequest: null });
+    items(NO_REPO).get("view.history")?.run();
+    expect(useRepoActions.getState().paletteRequest).toBeNull();
+    items(READY).get("view.history")?.run();
+    expect(useRepoActions.getState().paletteRequest).toBe("close");
   });
 
   it("leaves system-only entries to the menu bar and keeps the lost header icons reachable", () => {

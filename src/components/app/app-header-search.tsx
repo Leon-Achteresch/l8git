@@ -31,7 +31,8 @@ export function AppHeaderSearch({ variant = "pill" }: { variant?: "pill" | "wide
   useEffect(() => {
     if (!requested) return;
     useRepoActions.getState().clearPaletteRequest();
-    show(requested.mode, requested.flowId);
+    if (requested === "close") setOpen(false);
+    else show(requested.mode, requested.flowId);
   }, [requested, show]);
   const toggle = (mode: PaletteMode) => () => {
     if (open && request.mode === mode) setOpen(false);
