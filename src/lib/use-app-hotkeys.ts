@@ -3,7 +3,8 @@ import { useHotkeys, type UseHotkeyDefinition } from "@tanstack/react-hotkeys";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { focusCommitMessage, selectHead } from "@/lib/focus-actions";
+import { focusCommitMessage } from "@/lib/commit-focus";
+import { outsideOverlay, selectHead } from "@/lib/focus-actions";
 import { useHotkeyBindings, type HotkeyActionId } from "@/lib/hotkey-prefs";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { useRepoStore } from "@/lib/repo-store";
@@ -101,10 +102,10 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
       ...sidebarHotkeys,
       {
         hotkey: bindings.sidebarToggle,
-        callback: () => {
+        callback: outsideOverlay(() => {
           const ui = useUiStore.getState();
           ui.setSidebarCollapsed(!ui.sidebarCollapsed);
-        },
+        }),
         options: {
           enabled: focusLayout && !!activePath,
           meta: { name: t("hotkeys.sidebarToggle") },
@@ -112,9 +113,9 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
       },
       {
         hotkey: bindings.selectHead,
-        callback: () => {
+        callback: outsideOverlay(() => {
           if (activePath) void selectHead(activePath);
-        },
+        }),
         options: {
           enabled: focusLayout && !!activePath,
           meta: { name: t("hotkeys.selectHead") },
@@ -122,7 +123,10 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
       },
       {
         hotkey: bindings.focusCommitMessage,
-        callback: () => focusCommitMessage(),
+        callback: outsideOverlay(() => {
+          setSidebarTab("commit");
+          focusCommitMessage();
+        }),
         options: {
           enabled: focusLayout && !!activePath,
           meta: { name: t("hotkeys.focusCommitMessage") },

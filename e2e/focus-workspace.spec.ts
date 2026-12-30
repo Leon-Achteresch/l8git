@@ -152,6 +152,22 @@ test('opens the search with a shortcut, steps through matches, and closes and cl
   await expect(commit(page, 0)).toBeVisible();
 });
 
+test('leaves the view behind an open palette alone', async ({ page }) => {
+  await open(page);
+  await commit(page, 6).click();
+  await expectSelected(page, 6);
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog');
+  await expect(palette.getByRole('combobox')).toBeFocused();
+  for (const keys of ['f', 'Shift+f', 'Alt+s', '0', '9']) await page.keyboard.press(`ControlOrMeta+${keys}`);
+  await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  await expectSelected(page, 6);
+  await expect(page.getByRole('search')).toHaveCount(0);
+  await expect(sidebar(page)).toBeVisible();
+  await expect(sidebar(page).getByRole('searchbox')).toHaveCount(0);
+});
+
 test('shows branches first and the other places only when there is something in them', async ({ page }) => {
   await open(page);
   const places = sidebar(page);

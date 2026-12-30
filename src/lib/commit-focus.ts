@@ -15,7 +15,7 @@ export function focusCommitMessage() {
 
 /** Consume a pending shortcut request when the deferred composer mounts. */
 export function consumeCommitFocusRequest(): boolean {
-  const pending = focusRequestedAt > 0 && Date.now() - focusRequestedAt <= 3000;
+  const pending = focusRequestedAt > 0 && Date.now() - focusRequestedAt <= 30_000;
   focusRequestedAt = 0;
   return pending;
 }

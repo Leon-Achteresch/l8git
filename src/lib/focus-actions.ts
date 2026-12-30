@@ -3,35 +3,44 @@ import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
 import { useUiStore } from "@/lib/ui-store";
 
-const MESSAGE_FIELD = "#main-content [data-commit-message-input]";
 const COMMIT_LIST = "#main-content [data-commit-listbox]";
-const FOCUS_WAIT_MS = 3000;
+const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+const FOCUS_WAIT_MS = 30_000;
 
-export function focusSoon(find: () => HTMLElement | null, wanted: () => boolean) {
-  const giveUpAt = performance.now() + FOCUS_WAIT_MS;
-  const tryFocus = () => {
-    if (!wanted()) return;
-    const element = find();
-    if (element) element.focus({ preventScroll: true });
-    else if (performance.now() < giveUpAt) requestAnimationFrame(tryFocus);
+let waiting: MutationObserver | undefined;
+
+export function outsideOverlay(run: () => void) {
+  return (event: KeyboardEvent) => {
+    if (!(event.target instanceof Element && event.target.closest(OVERLAY))) run();
   };
-  tryFocus();
 }
 
-const tabIs = (tab: "commit" | "history") => () => useUiStore.getState().sidebarTab === tab;
+export function focusSoon(find: () => HTMLElement | null, wanted = () => true) {
+  waiting?.disconnect();
+  const from = document.activeElement;
+  const settled = () => {
+    const now = document.activeElement;
+    if ((now !== from && now !== document.body) || !wanted()) return true;
+    const element = find();
+    element?.focus({ preventScroll: true });
+    return element !== null;
+  };
+  if (settled()) return;
+  const observer = new MutationObserver(() => {
+    if (settled()) observer.disconnect();
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ["data-detail"] });
+  setTimeout(() => observer.disconnect(), FOCUS_WAIT_MS);
+  waiting = observer;
+}
 
 export async function selectHead(path: string) {
   const current = useRepoStore.getState().repos[path]?.branches.find((b) => b.is_current && !b.is_remote);
   try {
     const hash = current?.tip || (await readCommitHead(path)).hash;
     useUiStore.getState().focusCommitFromBranchTip(path, hash);
-    focusSoon(() => document.querySelector<HTMLElement>(COMMIT_LIST), tabIs("history"));
+    focusSoon(() => document.querySelector<HTMLElement>(COMMIT_LIST), () => useUiStore.getState().sidebarTab === "history");
   } catch (error) {
     toastError(String(error));
   }
-}
-
-export function focusCommitMessage() {
-  useUiStore.getState().setSidebarTab("commit");
-  focusSoon(() => document.querySelector<HTMLElement>(MESSAGE_FIELD), tabIs("commit"));
 }

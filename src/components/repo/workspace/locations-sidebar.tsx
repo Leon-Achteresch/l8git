@@ -8,12 +8,13 @@ import {
   ListChecks,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useBranchDelete } from "@/components/repo/branch/use-branch-delete";
 import { BranchTree } from "@/components/repo/layout/branch-tree";
 import { deferredDialog } from "@/components/ui/deferred-dialog";
+import { outsideOverlay } from "@/lib/focus-actions";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { onIdle } from "@/lib/idle";
 import { usePrCapabilities, usePrProviderStore } from "@/lib/pr-provider-store";
@@ -120,9 +121,10 @@ function PanelLocations({ path }: { path: string }) {
   );
 }
 
-function useLocationData(path: string) {
-  const localTips = useRepoStore((s) =>
-    s.repos[path]?.branches.filter((b) => !b.is_remote).map((b) => `${b.name}:${b.tip}`).join("|"),
+function useLocationData(path: string, branches: Branch[] | undefined) {
+  const localTips = useMemo(
+    () => branches?.filter((b) => !b.is_remote).map((b) => `${b.name}:${b.tip}`).join("|"),
+    [branches],
   );
   useEffect(() => {
     if (localTips === undefined) return;
@@ -187,16 +189,16 @@ export function LocationsSidebar({ path }: { path: string }) {
   const { onDelete, forceDeleteDialog } = useBranchDelete(path);
   const openNewBranch = () => setNewBranchOpen(true);
 
-  useLocationData(path);
+  useLocationData(path, branches);
   useBranchSidebarHotkeys({ path, enabled: !collapsed, onNewBranch: openNewBranch });
   useHotkeys([
     {
       hotkey: bindings.branchFilter,
-      callback: () => {
+      callback: outsideOverlay(() => {
         setCollapsed(false);
         if (filterOpen && !collapsed) document.querySelector<HTMLInputElement>("[data-branch-filter]")?.select();
         else setFilterOpen(true);
-      },
+      }),
       options: { preventDefault: true, ignoreDefaultPrevented: true, meta: { name: t("hotkeys.branchFilter") } },
     },
   ]);
