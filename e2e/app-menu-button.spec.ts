@@ -108,7 +108,7 @@ test('disables repository commands when no repository is open', async ({ page })
   await expect(item(page, 'Clone Repository…')).not.toHaveAttribute('aria-disabled', 'true');
 });
 
-test('menu shortcuts push, stash and zoom, and the menu finds the history search', async ({ page }) => {
+test('menu shortcuts push, stash and zoom but leave an open dialog alone, and the menu finds the history search', async ({ page }) => {
   await openScene(page);
   await expect.poll(async () => {
     await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
@@ -129,6 +129,20 @@ test('menu shortcuts push, stash and zoom, and the menu finds the history search
   await page.keyboard.press('ControlOrMeta+Minus');
   await expect.poll(scale).toBe(normal);
 
-  await page.keyboard.press('ControlOrMeta+Shift+S');
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const pushes = (await calls(page, 'git_push')).length;
+  const dialogs = {
+    'ControlOrMeta+K': page.getByRole('combobox'),
+    'ControlOrMeta+Shift+S': page.getByRole('dialog', { name: 'Create stash', exact: true }),
+  };
+  for (const [key, dialog] of Object.entries(dialogs)) {
+    await page.keyboard.press(key);
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+    await page.keyboard.press('ControlOrMeta+Equal');
+    await expect.poll(scale).toBeGreaterThan(normal);
+    await page.keyboard.press('ControlOrMeta+Minus');
+    await expect.poll(scale).toBe(normal);
+    await page.keyboard.press('Escape');
+  }
+  expect(await calls(page, 'git_push')).toHaveLength(pushes);
 });
