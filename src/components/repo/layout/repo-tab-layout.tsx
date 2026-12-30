@@ -1,5 +1,7 @@
 import { AgentDock } from "@/components/repo/agent-dock";
 import { InAppTerminalLayout } from "@/components/repo/layout/in-app-terminal-layout";
+import { useTerminalStore } from "@/lib/terminal-store";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 interface Props {
   path: string;
@@ -7,11 +9,13 @@ interface Props {
 }
 
 export function RepoTabLayout({ path, children }: Props) {
+  const calm = useWorkspacePrefs((s) => s.shellLayout === "focus");
+  const hasTerminals = useTerminalStore((s) => !!s.tabsByPath[path]?.length);
   return (
     <InAppTerminalLayout path={path}>
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {children}
-        <AgentDock path={path} />
+        {(!calm || hasTerminals) && <AgentDock path={path} />}
       </div>
     </InAppTerminalLayout>
   );
