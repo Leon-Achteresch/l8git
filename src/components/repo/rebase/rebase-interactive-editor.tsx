@@ -538,7 +538,7 @@ export function RebaseInteractiveEditor({
   return (
     <Modal
       label={t('rebaseEditor.dialogAria')}
-      onClose={dismiss}
+      onClose={() => { if (!dragId) dismiss(); }}
       className='flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl'
     >
       <header className='flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3'>
@@ -612,6 +612,7 @@ export function RebaseInteractiveEditor({
             collisionDetection={closestCenter}
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
+            onDragCancel={() => setDragId(null)}
           >
             <SortableContext
               items={sortableIds}

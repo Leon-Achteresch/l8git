@@ -1620,7 +1620,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const undoUsed = useEverTrue(undoOpen);
   const newBranchUsed = useEverTrue(newBranchOpen);
   const stashCreateUsed = useEverTrue(stashCreateOpen);
-  const branches = useRepoStore((s) => newBranchUsed && s.activePath ? s.repos[s.activePath]?.branches : undefined) ?? EMPTY_BRANCHES_LIST;
+  const dialogOpen = compareOpen || rebaseOpen || undoOpen || rebaseEditorOpen || newBranchOpen || stashCreateOpen ||
+    mergeSource !== null || tagTarget !== null || resetTarget !== null;
+  const [dialogPath, setDialogPath] = useState(activePath);
+  if (!dialogOpen && dialogPath !== activePath) setDialogPath(activePath);
+  const branches = useRepoStore((s) => newBranchUsed && dialogPath ? s.repos[dialogPath]?.branches : undefined) ?? EMPTY_BRANCHES_LIST;
 
   const dialogs = useMemo((): PaletteDialogActions => ({
     merge: setMergeSource,
@@ -1664,21 +1668,21 @@ export function AppCommandPalette({ open, setOpen, request }: {
           still plays its exit animation. `fallback={null}` matches what a
           closed dialog renders anyway. */}
       <Suspense fallback={null}>
-        {activePath ? (
+        {dialogPath ? (
           <>
-            {compareUsed && <CommitCompareDialog open={compareOpen} onClose={() => setCompareOpen(false)} path={activePath} />}
+            {compareUsed && <CommitCompareDialog open={compareOpen} onClose={() => setCompareOpen(false)} path={dialogPath} />}
             {rebaseUsed ? (
               <RebaseDialog
                 open={rebaseOpen}
                 onClose={() => setRebaseOpen(false)}
-                path={activePath}
+                path={dialogPath}
                 upstream={rebaseUpstream}
               />
             ) : null}
             {undoUsed ? (
               <UndoConfirmDialog
                 open={undoOpen}
-                path={activePath}
+                path={dialogPath}
                 onClose={() => setUndoOpen(false)}
               />
             ) : null}
@@ -1686,7 +1690,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <NewBranchDialog
                 open={newBranchOpen}
                 onClose={() => setNewBranchOpen(false)}
-                path={activePath}
+                path={dialogPath}
                 branches={branches}
               />
             ) : null}
@@ -1694,14 +1698,14 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <StashCreateDialog
                 open={stashCreateOpen}
                 onClose={() => setStashCreateOpen(false)}
-                path={activePath}
+                path={dialogPath}
               />
             ) : null}
             {mergeSource ? (
               <MergeDialog
                 open
                 onClose={() => setMergeSource(null)}
-                path={activePath}
+                path={dialogPath}
                 sourceBranch={mergeSource}
               />
             ) : null}
@@ -1709,7 +1713,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <CommitTagDialog
                 open
                 onClose={() => setTagTarget(null)}
-                path={activePath}
+                path={dialogPath}
                 commitHash={tagTarget.hash}
                 shortHash={tagTarget.shortHash}
               />
@@ -1718,7 +1722,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <ResetDialog
                 open
                 onClose={() => setResetTarget(null)}
-                path={activePath}
+                path={dialogPath}
                 commitHash={resetTarget}
               />
             ) : null}
@@ -1726,7 +1730,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <RebaseInteractiveEditor
                 open
                 onClose={() => setRebaseEditorOpen(false)}
-                path={activePath}
+                path={dialogPath}
               />
             ) : null}
           </>

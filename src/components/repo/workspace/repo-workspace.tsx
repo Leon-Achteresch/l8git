@@ -134,6 +134,13 @@ export function RepoWorkspace({ path }: { path: string }) {
     {
       hotkey: bindings.commitFilter,
       callback: outsideOverlay(() => {
+        const search = document.querySelector<HTMLInputElement>("[data-page-search]");
+        if (search) {
+          search.focus();
+          search.select();
+          return;
+        }
+        useUiStore.getState().closePages();
         if (!pageOpen()) openFind();
       }),
       options: { preventDefault: true, ignoreDefaultPrevented: true, meta: { name: t("hotkeys.commitFilter") } },

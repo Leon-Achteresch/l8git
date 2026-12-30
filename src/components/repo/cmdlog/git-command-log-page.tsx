@@ -128,6 +128,7 @@ export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
         onClose={onClose}
       >
         <Input
+          data-page-search
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           onKeyDown={e => {

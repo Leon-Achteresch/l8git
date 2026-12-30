@@ -181,6 +181,7 @@ export function EditRemoteDialog({
                   id="er-new-name"
                   value={newRemoteName}
                   onChange={(e) => setNewRemoteName(e.target.value)}
+                  autoFocus
                   placeholder={t("editRemote.originPlaceholder")}
                   spellCheck={false}
                   autoComplete="off"
@@ -213,6 +214,7 @@ export function EditRemoteDialog({
               id="er-url"
               value={urlDraft}
               onChange={(e) => setUrlDraft(e.target.value)}
+              autoFocus={!empty}
               placeholder={t("editRemote.urlPlaceholderShort")}
               spellCheck={false}
               autoComplete="off"

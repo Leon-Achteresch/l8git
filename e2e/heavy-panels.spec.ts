@@ -248,6 +248,22 @@ test('rebase entries can be dragged to a new place', async ({ page }) => {
   await expect.poll(async () => (await rows.allTextContents()).findIndex(text => text.includes(`Rework module ${n} now`))).toBe(3);
 });
 
+test('Escape puts a lifted rebase entry back before it closes the editor', async ({ page }) => {
+  const { rows, row } = await openRebaseEditor(page);
+  const order = await rows.allTextContents();
+  const n = Number(/Rework module (\d+) now/.exec(order[2])![1]);
+  await row(n).getByRole('button').first().focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('[id^="DndLiveRegion"]')).not.toBeEmpty();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await expect(rows).toHaveCount(60);
+  expect(await rows.allTextContents()).toEqual(order);
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveCount(0);
+});
+
 test('a large split group reaches its last unit and toggles selection', async ({ page }) => {
   await overrideCommands(page);
   await page.addInitScript(() => {

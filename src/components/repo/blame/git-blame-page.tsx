@@ -281,6 +281,7 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
               <Search className="h-3 w-3 shrink-0 text-muted-foreground/50" />
               <Input
                 ref={filterRef}
+                data-page-search
                 type="text"
                 variant="bare"
                 inputSize="xs"

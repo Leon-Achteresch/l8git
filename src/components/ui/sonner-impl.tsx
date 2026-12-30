@@ -16,7 +16,7 @@ export function SonnerToaster({ ...props }: ToasterProps) {
   return (
     <Sonner
       theme={theme as ToasterProps["theme"]}
-      className="toaster group"
+      className="toaster group pointer-events-auto"
       position={focusLayout ? "bottom-left" : "bottom-right"}
       gap={8}
       closeButton

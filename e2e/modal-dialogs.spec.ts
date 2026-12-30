@@ -70,3 +70,44 @@ test('a dialog closes when another repository is shown', async ({ page }) => {
   await page.locator('[data-repo-path]').filter({ hasText: 'atlas-api' }).dispatchEvent('click');
   await expect(newBranch(page)).toHaveCount(0);
 });
+
+test('a message can be used while a dialog from a confirm box is open', async ({ page }) => {
+  await open(page);
+  await commit(page, 3).click();
+  await expect(list(page)).toBeFocused();
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'git_create_branch') throw 'branch taken already exists';
+      return invoke(command, args);
+    };
+  });
+  await commit(page, 3).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Checkout…', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Create branch', exact: true }).click();
+  const name = newBranch(page).getByRole('textbox').first();
+  await name.fill('taken');
+  await page.keyboard.press('Enter');
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'already exists' });
+  await toast.getByRole('button', { name: 'Copy', exact: true }).click();
+  await page.waitForTimeout(200);
+  await expect(name).toHaveValue('taken');
+});
+
+test('the search shortcut searches the page that is on screen', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('command log');
+  await page.getByRole('option', { name: /command log/i }).first().click();
+  const log = page.getByRole('textbox', { name: /status:failed/ });
+  await expect(log).toBeVisible();
+  await page.getByRole('button', { name: 'Close', exact: true }).last().focus();
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(log).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(log).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(page.locator('input:focus')).toHaveCount(1);
+  await page.keyboard.type('Merge');
+  await expect(page.locator('input:focus')).toHaveValue('Merge');
+});

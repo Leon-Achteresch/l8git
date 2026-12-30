@@ -184,7 +184,7 @@ export function ReflogPage({
           </div>}
           {entries.length > 0 && (
             <div className='mx-auto mb-2 flex max-w-5xl items-center gap-2'>
-              <Input type='search' inputSize='sm' className='max-w-md'
+              <Input type='search' data-page-search inputSize='sm' className='max-w-md'
                 aria-label={t('reflog.searchLoaded')} placeholder={t('reflog.searchLoaded')}
                 value={query} onChange={event => setQuery(event.target.value)}
                 onKeyDown={event => {

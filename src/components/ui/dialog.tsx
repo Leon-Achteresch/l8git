@@ -139,7 +139,7 @@ function DialogContent({
             data-slot="dialog-content"
             forceMount
             asChild
-            {...(shielded ? SHIELDED_CONTENT : undefined)}
+            {...(shielded ? SHIELDED_CONTENT : { onPointerDownOutside: SHIELDED_CONTENT.onPointerDownOutside })}
             {...props}
           >
             <m.div
