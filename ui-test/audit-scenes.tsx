@@ -2,6 +2,7 @@ import CiScene from "./ci-scene";
 import AgentsScene from "./agents-scene";
 import GithubFixesScene from "./github-fixes-scene";
 import GithubP1Scene from "./github-p1-scene";
+import NativeMenuScene from "./native-menu-scene";
 import PrRangesScene from "./pr-ranges-scene";
 import GithubTaskFlowScene from "./github-task-flow-scene";
 import { useState } from 'react';
@@ -25,6 +26,7 @@ export default function AuditScenes({ scene }: { scene: string }) {
   const [splitOpen, setSplitOpen] = useState(true);
   const [splitResult, setSplitResult] = useState('');
   if (scene === "ci") return <CiScene />;
+  if (scene === "native-menus") return <NativeMenuScene />;
   if (scene.startsWith("ghfx")) return <GithubFixesScene scene={scene} />;
   if (scene.startsWith("ghp1")) return <GithubP1Scene scene={scene} />;
   if (scene.startsWith("ghtf")) return <GithubTaskFlowScene scene={scene} />;
