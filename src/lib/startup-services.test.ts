@@ -5,6 +5,7 @@ const armNotifications = vi.fn();
 const armStartupMemory = vi.fn();
 const invoke = vi.fn(async (_command: string) => {});
 const removeCover = vi.fn();
+const busy = vi.fn((): object | null => null);
 const startAppMenu = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke }));
 vi.mock("@/lib/app-updater", () => ({ checkForAppUpdate }));
@@ -37,7 +38,7 @@ describe("startup services", () => {
     vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
     vi.stubGlobal("requestIdleCallback", (callback: () => void) => { idle = callback; return 1; });
     vi.stubGlobal("cancelIdleCallback", () => { idle = undefined; });
-    vi.stubGlobal("document", { getElementById: () => ({ remove: removeCover }) });
+    vi.stubGlobal("document", { getElementById: () => ({ remove: removeCover }), querySelector: busy });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -115,6 +116,28 @@ describe("startup services", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(removeCover).toHaveBeenCalledOnce();
     expect(armStartupMemory).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the start picture while the live view is still loading, but not forever", async () => {
+    const { scheduleStartupServices } = await import("./startup-services");
+    busy.mockReturnValue({});
+    scheduleStartupServices();
+    for (let i = 0; i < 5; i++) paint();
+    expect(removeCover).not.toHaveBeenCalled();
+    busy.mockReturnValue(null);
+    paint();
+    expect(removeCover).not.toHaveBeenCalled();
+    paint();
+    expect(removeCover).toHaveBeenCalledOnce();
+  });
+
+  it("uncovers a view that stays busy", async () => {
+    const { scheduleStartupServices } = await import("./startup-services");
+    busy.mockReturnValue({});
+    scheduleStartupServices();
+    for (let i = 0; i < 70; i++) paint();
+    expect(removeCover).toHaveBeenCalledOnce();
+    busy.mockReturnValue(null);
   });
 
   it("uncovers a view that never reaches a frame", async () => {

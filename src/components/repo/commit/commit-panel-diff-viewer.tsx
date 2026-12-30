@@ -5,7 +5,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { Skeleton } from "@/components/ui/skeleton";
+import { KeepWhileLoading } from "@/components/ui/keep-while-loading";
+import { PanelLoading } from "@/components/ui/panel-loading";
 import { lazy, memo, Suspense, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -219,7 +220,7 @@ export const DiffViewer = memo(function DiffViewer({
       )}
       <div className="relative flex-1 overflow-hidden">
         {showMedia ? (
-          <Suspense fallback={<Skeleton className="h-full w-full" />}>
+          <Suspense fallback={<PanelLoading />}>
             <MediaDiffPanel
               key={selectedRow.id}
               repoPath={repoPath}
@@ -254,40 +255,30 @@ export const DiffViewer = memo(function DiffViewer({
             </div>
           </div>
         ) : viewMode === "stage" ? (
-          <UnifiedDiffBody
-            loading={diffLoading}
-            failed={diffFailed}
-            isBinary={!!diffPayload?.is_binary}
-            unifiedText={unifiedText}
-            untrackedPlain={untrackedPlain}
-            emptyHint={t("commitInspect.noTextChanges")}
-            failedHint={t("commitPanel.diffLoadFailed")}
-            filePath={path}
-            sector={sector}
-            onStageHunk={onStageHunk}
-            onUnstageHunk={onUnstageHunk}
-            onDiscardHunk={onDiscardHunk}
-            parsedDiff={parsedDiff}
-            focusedHunkIdx={focusedHunkIdx}
-            selectedLines={selectedLines}
-            onToggleLine={onToggleLine}
-            onClearSelection={onClearSelection}
-          />
+          <KeepWhileLoading loading={diffLoading}>
+            <UnifiedDiffBody
+              key={`${path}\n${sector}`}
+              loading={diffLoading}
+              failed={diffFailed}
+              isBinary={!!diffPayload?.is_binary}
+              unifiedText={unifiedText}
+              untrackedPlain={untrackedPlain}
+              emptyHint={t("commitInspect.noTextChanges")}
+              failedHint={t("commitPanel.diffLoadFailed")}
+              filePath={path}
+              sector={sector}
+              onStageHunk={onStageHunk}
+              onUnstageHunk={onUnstageHunk}
+              onDiscardHunk={onDiscardHunk}
+              parsedDiff={parsedDiff}
+              focusedHunkIdx={focusedHunkIdx}
+              selectedLines={selectedLines}
+              onToggleLine={onToggleLine}
+              onClearSelection={onClearSelection}
+            />
+          </KeepWhileLoading>
         ) : (
-          <Suspense
-            fallback={
-              <div
-                role="status"
-                aria-label={t("diff.loading", { defaultValue: "Loading editor" })}
-                className="flex h-full flex-col gap-2 p-4"
-              >
-                <Skeleton className="h-4 w-1/4" />
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-5/6" />
-                <Skeleton className="h-32 w-full" />
-              </div>
-            }
-          >
+          <Suspense fallback={<PanelLoading label={t("diff.loading", { defaultValue: "Loading editor" })} />}>
             <MonacoStagingDiff
               key={JSON.stringify([repoPath, path, entry.previous_path])}
               repoPath={repoPath}

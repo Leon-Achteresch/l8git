@@ -12,7 +12,16 @@ import { useExplainSheet } from "@/components/ai/use-explain-sheet";
 import { GitBlameSheet } from "@/components/repo/blame/git-blame-sheet";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { KeepWhileLoading } from "@/components/ui/keep-while-loading";
 import { backendErrorCode } from "@/lib/backend-error";
+import {
+  firstShownFile,
+  knownCommitDetails,
+  knownCommitFileDiff,
+  readCommitDetails,
+  readCommitFileDiff,
+  type CommitDetails,
+} from "@/lib/commit-details";
 import { rawCommitHeader } from "@/lib/commit-inspect-metadata";
 import { copyText } from "@/lib/copy-text";
 import { toastError } from "@/lib/error-toast";
@@ -20,23 +29,18 @@ import { externalToolsSupported, openExternalDiff } from "@/lib/external-tools";
 import { isTarget, useGithubTarget } from "@/lib/github-ui/target";
 import { isHubPath } from "@/lib/hub/store";
 import { useRepoStore } from "@/lib/repo-store";
-import { invoke } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CommitDecisionTrail } from "../github/commit-decision-trail";
 import { CommitInspectDiff, type FileDiffPayload } from "./commit-inspect-diff";
-import type { CommitChangedFile } from "./commit-inspect-file-item";
 import { CommitInspectFileTabs } from "./commit-inspect-file-tabs";
 import { CommitInspectNote } from "./commit-inspect-note";
 import { CommitInspectSummary } from "./commit-inspect-summary";
 import { OverflowMenu } from "./overflow-menu";
 
-type InspectPayload = {
-  header: string;
-  files: CommitChangedFile[];
-  file_stats_unavailable?: boolean;
-};
+const HELD_KEY_SETTLE_MS = 120;
+
 type DiffError = "readFailed" | "missingLocalContent" | null;
 type ExtraPanel = "note" | "trail" | "metadata";
 
@@ -62,12 +66,12 @@ export function CommitInspectDetail({
   const appliedFocus = useRef<{ key: string; file?: string } | null>(null);
   const inspectEpoch = useRef(0);
   const diffEpoch = useRef(0);
-  const [inspectState, setInspectState] = useState({ key: '', payload: null as InspectPayload | null, loading: false, failed: false });
-  const payload = inspectState.key === inspectKey ? inspectState.payload : null;
+  const [inspectState, setInspectState] = useState({ key: '', payload: null as CommitDetails | null, loading: false, failed: false });
+  const payload = (inspectState.key === inspectKey ? inspectState.payload : null) ?? (commitHash ? knownCommitDetails(path, commitHash) : null) ?? null;
   const loading = !!commitHash && (inspectState.key !== inspectKey || inspectState.loading);
   const failed = inspectState.key === inspectKey && inspectState.failed;
   const [fileSelection, setFileSelection] = useState({ key: '', file: null as string | null });
-  const selectedFile = fileSelection.key === inspectKey ? fileSelection.file : null;
+  const selectedFile = fileSelection.key === inspectKey ? fileSelection.file : payload ? firstShownFile(payload.files, focusFile)?.path ?? null : null;
   const setSelectedFile = useCallback((next: string | null | ((current: string | null) => string | null)) => {
     setFileSelection(previous => ({ key: inspectKey, file: typeof next === 'function' ? next(previous.key === inspectKey ? previous.file : null) : next }));
   }, [inspectKey]);
@@ -75,9 +79,9 @@ export function CommitInspectDetail({
   const previousFile = selectedEntry?.previous_path ?? undefined;
   const diffKey = JSON.stringify([path, commitHash, selectedFile, previousFile]);
   const [diffState, setDiffState] = useState({ key: '', data: null as FileDiffPayload | null, loading: false, error: null as DiffError });
-  const fileDiff = diffState.key === diffKey ? diffState.data : null;
-  const diffLoading = !!commitHash && !!selectedFile && (diffState.key !== diffKey || diffState.loading);
+  const fileDiff = (diffState.key === diffKey ? diffState.data : null) ?? (commitHash && selectedFile ? knownCommitFileDiff(path, commitHash, selectedFile, previousFile) : null) ?? null;
   const diffError = diffState.key === diffKey ? diffState.error : null;
+  const diffLoading = !!commitHash && !!selectedFile && !fileDiff && !diffError;
   const [blameActive, setBlameActive] = useState(false);
   const [fileQuery, setFileQuery] = useState("");
   const [restoreDialog, setRestoreDialog] = useState<{ path: string; commitHash: string; files: string[] } | null>(null);
@@ -90,7 +94,7 @@ export function CommitInspectDetail({
   const extraRef = useRef<HTMLElement>(null);
   const focusExtraRef = useRef(false);
 
-  const loadInspect = useCallback(async () => {
+  const loadInspect = useCallback(async (fresh = false) => {
     const epoch = ++inspectEpoch.current;
     if (!commitHash) {
       setInspectState({ key: inspectKey, payload: null, loading: false, failed: false });
@@ -98,10 +102,10 @@ export function CommitInspectDetail({
     }
     setInspectState(previous => ({ key: inspectKey, payload: previous.key === inspectKey ? previous.payload : null, loading: true, failed: false }));
     try {
-      const out = await invoke<InspectPayload>("repo_commit_inspect", { path, commit: commitHash });
+      const out = await readCommitDetails(path, commitHash, fresh);
       if (inspectEpoch.current !== epoch) return;
       setInspectState({ key: inspectKey, payload: out, loading: false, failed: false });
-      setSelectedFile(current => [current, focusFileRef.current].find(file => out.files.some(entry => entry.path === file)) ?? out.files[0]?.path ?? null);
+      setSelectedFile(current => firstShownFile(out.files, current, focusFileRef.current)?.path ?? null);
     } catch (error) {
       if (inspectEpoch.current !== epoch) return;
       setInspectState({ key: inspectKey, payload: null, loading: false, failed: true });
@@ -115,7 +119,7 @@ export function CommitInspectDetail({
     if (focusFile && payload?.files.some(file => file.path === focusFile)) setSelectedFile(focusFile);
   }, [focusFile, inspectKey, payload, setSelectedFile]);
 
-  const loadFileDiff = useCallback(async () => {
+  const loadFileDiff = useCallback(async (fresh = false) => {
     const epoch = ++diffEpoch.current;
     if (!commitHash || !selectedFile) {
       setDiffState({ key: diffKey, data: null, loading: false, error: null });
@@ -123,7 +127,7 @@ export function CommitInspectDetail({
     }
     setDiffState({ key: diffKey, data: null, loading: true, error: null });
     try {
-      const out = await invoke<FileDiffPayload>("repo_commit_file_diff", { path, commit: commitHash, file: selectedFile, ...(previousFile ? { previousFile } : {}) });
+      const out = await readCommitFileDiff(path, commitHash, selectedFile, previousFile, fresh);
       if (diffEpoch.current !== epoch) return;
       setDiffState({ key: diffKey, data: out, loading: false, error: null });
     } catch (error) {
@@ -140,22 +144,25 @@ export function CommitInspectDetail({
   }, [path, commitHash, selectedFile, previousFile, diffKey]);
 
   useEffect(() => {
-    setSelectedFile(null);
     setBlameActive(false);
     setFileQuery("");
     setRestoreDialog(null);
-  }, [path, commitHash, setSelectedFile]);
+  }, [path, commitHash]);
 
   useEffect(() => {
     void loadInspect();
     return () => { inspectEpoch.current++; };
   }, [loadInspect]);
 
+  const diffStartedAt = useRef(-Infinity);
   useEffect(() => {
-    // Holding an arrow key in the file list should not run one git diff per repeat.
-    const timer = window.setTimeout(() => void loadFileDiff(), 100);
+    let timer: number | undefined;
+    const keyHeld = performance.now() - diffStartedAt.current < HELD_KEY_SETTLE_MS;
+    if (selectedFile) diffStartedAt.current = performance.now();
+    if (selectedFile && keyHeld) timer = window.setTimeout(() => void loadFileDiff(), HELD_KEY_SETTLE_MS);
+    else void loadFileDiff();
     return () => { window.clearTimeout(timer); diffEpoch.current++; };
-  }, [loadFileDiff]);
+  }, [loadFileDiff, selectedFile]);
 
   useEffect(() => {
     if (!commitHash) return;
@@ -205,8 +212,8 @@ export function CommitInspectDetail({
   }, [restoreDialog, restoreFilesAtCommit, readOnly]);
 
   const refreshAll = useCallback(() => {
-    void loadInspect();
-    void loadFileDiff();
+    void loadInspect(true);
+    void loadFileDiff(true);
   }, [loadInspect, loadFileDiff]);
 
   if (!commitHash) {
@@ -325,34 +332,37 @@ export function CommitInspectDetail({
               onClose={() => setBlameActive(false)}
             />
           ) : payload.files.length > 0 ? (
-            <CommitInspectDiff
-              repoPath={path}
-              commitHash={commitHash}
-              selectedFile={selectedFile}
-              previousFile={previousFile}
-              stats={payload.file_stats_unavailable || selectedEntry?.binary ? undefined : selectedEntry}
-              fileDiff={fileDiff}
-              loading={diffLoading}
-              failed={diffError === "readFailed"}
-              missingLocalContent={diffError === "missingLocalContent"}
-              previewable
-              menu={selectedFile && (
-                <>
-                  <DropdownMenuItem inset onSelect={() => blameFile(selectedFile)}>{t("commitPanel.fileRowBlame")}</DropdownMenuItem>
-                  {externalToolsSupported() && (
-                    <DropdownMenuItem inset onSelect={() => openFileDiff(selectedFile)}>{t("externalTools.openDiff")}</DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem inset onSelect={() => void copyText(selectedFile, t("worktree.cardPathCopied"), t("crash.copyFailed"))}>
-                    {t("worktree.cardCopyPath")}
-                  </DropdownMenuItem>
-                  {!readOnly && (
-                    <DropdownMenuItem inset variant="destructive" onSelect={() => discardFile(selectedFile)}>
-                      {t("commitInspect.fileResetMenu")}
+            <KeepWhileLoading loading={diffLoading}>
+              <CommitInspectDiff
+                key={diffKey}
+                repoPath={path}
+                commitHash={commitHash}
+                selectedFile={selectedFile}
+                previousFile={previousFile}
+                stats={payload.file_stats_unavailable || selectedEntry?.binary ? undefined : selectedEntry}
+                fileDiff={fileDiff}
+                loading={diffLoading}
+                failed={diffError === "readFailed"}
+                missingLocalContent={diffError === "missingLocalContent"}
+                previewable
+                menu={selectedFile && (
+                  <>
+                    <DropdownMenuItem inset onSelect={() => blameFile(selectedFile)}>{t("commitPanel.fileRowBlame")}</DropdownMenuItem>
+                    {externalToolsSupported() && (
+                      <DropdownMenuItem inset onSelect={() => openFileDiff(selectedFile)}>{t("externalTools.openDiff")}</DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem inset onSelect={() => void copyText(selectedFile, t("worktree.cardPathCopied"), t("crash.copyFailed"))}>
+                      {t("worktree.cardCopyPath")}
                     </DropdownMenuItem>
-                  )}
-                </>
-              )}
-            />
+                    {!readOnly && (
+                      <DropdownMenuItem inset variant="destructive" onSelect={() => discardFile(selectedFile)}>
+                        {t("commitInspect.fileResetMenu")}
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                )}
+              />
+            </KeepWhileLoading>
           ) : null}
         </CommitInspectFileTabs>
       )}

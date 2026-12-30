@@ -1,5 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
+const MAX_HOLD_FRAMES = 60;
+
 let started = false;
 let scheduled = false;
 let fallback: ReturnType<typeof setTimeout> | undefined;
@@ -54,15 +56,17 @@ export function scheduleStartupServices(): () => void {
   const run = () => {
     if (!disposed) startServices();
   };
-  // Cross a paint before loading the agent stores behind notification wiring.
-  // Do not postpone them by a fixed multi-second delay on fast machines.
-  frame = requestAnimationFrame(() => {
+  const settle = (framesLeft: number) => {
     frame = requestAnimationFrame(() => {
-      revealStartupView();
-      if (typeof requestIdleCallback === "function") idle = requestIdleCallback(run, { timeout: 5000 });
-      else timer = setTimeout(run, 0);
+      if (framesLeft > 0 && document.querySelector('[aria-busy="true"]')) return settle(framesLeft - 1);
+      frame = requestAnimationFrame(() => {
+        revealStartupView();
+        if (typeof requestIdleCallback === "function") idle = requestIdleCallback(run, { timeout: 5000 });
+        else timer = setTimeout(run, 0);
+      });
     });
-  });
+  };
+  settle(MAX_HOLD_FRAMES);
   return () => {
     disposed = true;
     scheduled = false;

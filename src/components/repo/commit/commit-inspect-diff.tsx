@@ -1,8 +1,7 @@
 import { looksLikeLfsPointerText } from "@/lib/media";
-import { Loader2 } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { SpinIcon } from "@/components/motion/kit";
+import { PanelLoading } from "@/components/ui/panel-loading";
 
 import { CommitDiffViewer } from "./commit-diff-viewer";
 import { DiffFileHeading, type DiffStats } from "./diff-file-heading";
@@ -15,11 +14,7 @@ const MediaDiffPanel = lazy(() =>
 
 export type FileDiffPayload = { diff: string | null; is_binary: boolean };
 
-const loadingIndicator = (
-  <div className="flex h-full items-center justify-center transition-opacity delay-150 duration-75 starting:opacity-0">
-    <SpinIcon icon={Loader2} className="size-5 text-muted-foreground" />
-  </div>
-);
+const loadingIndicator = <PanelLoading />;
 
 export function CommitInspectDiff({
   repoPath,

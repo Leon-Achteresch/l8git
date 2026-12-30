@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { hunkContext, layoutDiff, readDiffFileHeader, type DiffFileHeader } from "@/lib/diff-file-header";
-import { Skeleton } from "@/components/ui/skeleton";
+import { PanelLoading } from "@/components/ui/panel-loading";
 import {
   buildHunkPatch,
   buildPatchesForSelection,
@@ -517,7 +517,7 @@ function LineCheckbox({
       aria-label={label}
       aria-pressed={checked}
       onClick={onToggle}
-      className={cn("group/check flex h-full shrink-0 cursor-pointer items-center", gutterText)}
+      className={cn("group/check flex h-full shrink-0 items-center", gutterText)}
     >
       <span className="flex w-5 justify-center">
         <span
@@ -981,24 +981,7 @@ export function UnifiedDiffBody({
     [onClearSelection],
   );
 
-  if (loading) {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        aria-label={t("diff.loading", { defaultValue: "Loading diff" })}
-        className="flex h-full flex-col gap-2 p-4"
-      >
-        <Skeleton className="h-4 w-1/3" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-11/12" />
-        <Skeleton className="h-4 w-full opacity-80" />
-        <Skeleton className="h-4 w-2/3 opacity-70" />
-        <Skeleton className="h-4 w-10/12 opacity-60" />
-        <span className="sr-only">{t("diff.loading", { defaultValue: "Loading diff" })}</span>
-      </div>
-    );
-  }
+  if (loading) return <PanelLoading label={t("diff.loading", { defaultValue: "Loading diff" })} />;
   if (failed) return <QuietState title={t("diff.loadFailedTitle")} hint={failedHint} />;
   if (isBinary) return <QuietState title={t("diff.binaryFile")} hint={t("diff.binaryHint")} />;
 
