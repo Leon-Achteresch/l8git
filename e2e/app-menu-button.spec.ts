@@ -115,7 +115,7 @@ test('menu shortcuts push, stash and zoom, and the menu finds the history search
     return (await calls(page, 'git_push')).length;
   }).toBeGreaterThan(0);
 
-  await choose(page, 'Edit', item(page, 'Find in History'));
+  await choose(page, 'Edit', page.getByRole('menuitem', { name: /^Find in History/ }));
   await expect(page.getByLabel('Commit search').or(page.getByRole('combobox'))).toBeFocused();
   await expect(async () => {
     await page.keyboard.press('Escape');
