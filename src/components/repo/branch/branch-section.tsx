@@ -17,6 +17,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChunkedList } from "@/components/ui/chunked-list";
+import { CompactSectionTrigger } from "./compact-section-trigger";
 import {
   BranchMergeDialog,
   BranchRebaseDialog,
@@ -30,6 +31,7 @@ import {
 
 /** Roughly a branch row plus its space-y-0.5 gap (rows with badges are taller). */
 const BRANCH_ROW_REM = 1.95;
+const COMPACT_ROW_REM = 1.75;
 const EAGER_ROWS = 50;
 
 export function BranchSection({
@@ -43,6 +45,8 @@ export function BranchSection({
   onNewBranch,
   hideHeader,
   groupScope,
+  compact = false,
+  expandAll = false,
 }: {
   path: string;
   title: string;
@@ -54,6 +58,8 @@ export function BranchSection({
   showNewBranch?: boolean;
   onNewBranch?: () => void;
   hideHeader?: boolean;
+  compact?: boolean;
+  expandAll?: boolean;
 }) {
   const { t } = useTranslation();
   const grouping = useMemo(() => groupBranchesByKind(branches), [branches]);
@@ -75,8 +81,8 @@ export function BranchSection({
     () =>
       grouping.groups
         .map((g) => g.id)
-        .filter((id) => !closedGroups.includes(`${scope}:${id}`)),
-    [grouping, closedGroups, scope],
+        .filter((id) => expandAll || !closedGroups.includes(`${scope}:${id}`)),
+    [grouping, closedGroups, scope, expandAll],
   );
 
   // One shared dormant menu + dialogs for the entire section so mounting a
@@ -154,10 +160,11 @@ export function BranchSection({
         path={path}
         branch={b}
         laneColor={laneColor(b.name)}
-        hideGroupPrefix={hideGroupPrefix}
+        hideGroupPrefix={compact || hideGroupPrefix}
+        compact={compact}
       />
     ),
-    [path, hideGroupPrefix],
+    [path, hideGroupPrefix, compact],
   );
 
   const liveMenuBranch = menuBranch ? branchByName.get(menuBranch.name) ?? null : null;
@@ -236,9 +243,9 @@ export function BranchSection({
           {grouping.flat.length > 0 && (
             <ChunkedList
               className="mb-0.5 min-w-0"
-              rowsClassName="space-y-0.5"
-              gap="0.125rem"
-              rowRem={BRANCH_ROW_REM}
+              rowsClassName={compact ? "" : "space-y-0.5"}
+              gap={compact ? "0px" : "0.125rem"}
+              rowRem={compact ? COMPACT_ROW_REM : BRANCH_ROW_REM}
               items={grouping.flat}
               getKey={branchKey}
               renderItem={renderBranch}
@@ -259,18 +266,22 @@ export function BranchSection({
             >
               {grouping.groups.map((g) => (
                 <AccordionItem key={g.id} value={g.id} className="min-w-0 border-0">
+                  {compact ? (
+                    <CompactSectionTrigger label={g.label} count={g.branches.length} className="pl-[1.125rem] text-foreground" />
+                  ) : (
                   <AccordionTrigger className="group/trigger my-px flex w-full min-w-0 max-w-full items-center justify-start gap-1.5 rounded-lg py-1 pl-2 pr-1.5 text-left text-[0.75rem] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground hover:no-underline data-[state=open]:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground/60">
                     <span className="min-w-0 flex-1 truncate">{g.label}</span>
                     <span className="shrink-0 text-[0.6875rem] font-medium tabular-nums text-muted-foreground/70">
                       {g.branches.length}
                     </span>
                   </AccordionTrigger>
+                  )}
                   <AccordionContent className="pb-0 pt-0 [&>div]:pb-1 [&>div]:pt-0.5">
                     <ChunkedList
-                      className="min-w-0 pl-1"
-                      rowsClassName="space-y-0.5"
-                      gap="0.125rem"
-                      rowRem={BRANCH_ROW_REM}
+                      className={compact ? "min-w-0 pl-4" : "min-w-0 pl-1"}
+                      rowsClassName={compact ? "" : "space-y-0.5"}
+                      gap={compact ? "0px" : "0.125rem"}
+                      rowRem={compact ? COMPACT_ROW_REM : BRANCH_ROW_REM}
                       deferred={deferredGroups.has(g.id) && !openedByUser.current.has(g.id)}
                       items={g.branches}
                       getKey={branchKey}

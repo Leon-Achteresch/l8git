@@ -15,12 +15,14 @@ export function TagSection({
   tags,
   emptyLabel,
   hideHeader,
+  compact = false,
 }: {
   path: string;
   title: string;
   tags: TagRef[];
   emptyLabel?: string;
   hideHeader?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const isEmpty = tags.length === 0;
@@ -44,9 +46,9 @@ export function TagSection({
   const tagKey = useCallback((tag: TagRef) => tag.name, []);
   const renderTag = useCallback(
     (tag: TagRef) => (
-      <TagRow key={tag.name} path={path} tag={tag} laneColor={laneColor(tag.name)} />
+      <TagRow key={tag.name} path={path} tag={tag} laneColor={laneColor(tag.name)} compact={compact} />
     ),
-    [path],
+    [path, compact],
   );
 
   const liveMenuTag = menuTagName && tagNames.has(menuTagName) ? menuTagName : null;
@@ -91,9 +93,9 @@ export function TagSection({
       ) : (
         <ChunkedList
           className="mb-0.5 min-w-0"
-          rowsClassName="space-y-px"
-          gap="1px"
-          rowRem={1.625}
+          rowsClassName={compact ? "" : "space-y-px"}
+          gap={compact ? "0px" : "1px"}
+          rowRem={compact ? 1.75 : 1.625}
           items={tags}
           getKey={tagKey}
           renderItem={renderTag}
