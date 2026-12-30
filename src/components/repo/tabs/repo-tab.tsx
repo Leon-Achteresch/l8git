@@ -276,7 +276,9 @@ export const RepoTab = memo(function RepoTab({
             ref={setNodeRef}
             style={style}
             type="button"
-            {...onPress(() => {
+            {...onPress((event) => {
+              event.preventDefault();
+              if (event.detail > 0 && !active) (document.activeElement as HTMLElement | null)?.blur();
               useRepoStore.getState().setActive(path);
               void router.navigate({ to: "/" });
             })}

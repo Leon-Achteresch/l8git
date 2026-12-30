@@ -227,6 +227,7 @@ const InspectFileRow = memo(function InspectFileRow({
     <button
       ref={rowRef}
       type="button"
+      tabIndex={0}
       {...onPress(() => onSelectFile(file.path))}
       data-index={index}
       data-file-path={file.path}

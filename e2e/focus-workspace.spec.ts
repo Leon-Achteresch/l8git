@@ -110,12 +110,15 @@ test('rows and tabs react to the press, buttons inside them only to the click', 
   await commit(page, 5).hover();
   await page.mouse.down({ button: 'right' });
   await page.mouse.up({ button: 'right' });
+  await expect(page.getByRole('menu')).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
   await expectSelected(page, 2);
 
   await file.hover();
   await page.mouse.down();
   await expect(file).toHaveAttribute('aria-pressed', 'true');
+  await expect(file).toHaveAttribute('tabindex', '0');
   await page.mouse.up();
   const first = details(page).locator('[data-file-path]').first();
   await first.focus();
@@ -132,7 +135,10 @@ test('rows and tabs react to the press, buttons inside them only to the click', 
   await expect(tabs).toHaveCount(3);
   await page.mouse.down();
   await expect(api).toHaveAttribute('aria-current', 'true');
+  await expect(list(page)).toBeFocused();
   await page.mouse.up();
+  await page.keyboard.press('ArrowDown');
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'false');
 });
 
 test('uses one workspace for changes and commits and keeps the scroll position', async ({ page }) => {
