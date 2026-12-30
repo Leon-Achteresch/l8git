@@ -1,5 +1,6 @@
 import i18n from "@/lib/i18n";
 import { markAppUpdateDialogRequested } from "@/lib/app-update-signal";
+import { withNativeMenuLock } from "@/lib/native-menu-mode";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
@@ -59,7 +60,7 @@ let activeUpdateCheck: Promise<void> | null = null;
 async function releasePendingUpdate(update: Update | null) {
   if (!update) return;
   try {
-    await update.close();
+    await withNativeMenuLock(() => update.close());
   } catch {
     return;
   }

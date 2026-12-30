@@ -21,6 +21,8 @@ function startServices() {
     .catch(error => console.error("[l8git] Loading the other repositories failed", error));
   void import("@/lib/window-behavior").then(m => m.armWindowBehavior())
     .catch(error => console.error("[l8git] Window behavior failed", error));
+  void import("@/lib/app-menu-start").then(m => m.startAppMenu())
+    .catch(error => console.error("[l8git] App menu startup failed", error));
 }
 
 let revealed = false;

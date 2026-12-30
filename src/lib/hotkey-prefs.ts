@@ -241,6 +241,30 @@ const ACTION_DEFS = [
     defaultHotkey: 'Enter',
     labelKey: 'hotkeys.branchCheckout',
   },
+  {
+    id: 'remotePush',
+    group: 'global',
+    defaultHotkey: 'Mod+Alt+ArrowUp',
+    labelKey: 'appSearch.actionPush',
+  },
+  {
+    id: 'remotePull',
+    group: 'global',
+    defaultHotkey: 'Mod+Alt+ArrowDown',
+    labelKey: 'appSearch.actionPull',
+  },
+  {
+    id: 'remoteFetch',
+    group: 'global',
+    defaultHotkey: 'Mod+Alt+Shift+ArrowDown',
+    labelKey: 'appSearch.actionFetch',
+  },
+  {
+    id: 'stashChanges',
+    group: 'global',
+    defaultHotkey: 'Mod+Shift+S',
+    labelKey: 'palette.stash',
+  },
 ] as const;
 
 export type HotkeyActionId = (typeof ACTION_DEFS)[number]['id'];

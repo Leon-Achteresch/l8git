@@ -26,6 +26,7 @@ if (!scene.startsWith("focus") && useWorkspacePrefs.getState().shellLayout === "
 if (params.get("theme") === "light") {
   document.documentElement.classList.remove("dark");
 }
+if (params.has("menu")) (await import("./menu-setup")).setupMenu(params);
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

@@ -1,4 +1,3 @@
-import { useOnboardingPrefs } from '@/lib/onboarding-prefs';
 import { useRepoStore, type Branch, type Commit, type RepoInfo, type StatusEntry, type TagRef } from '@/lib/repo-store';
 import { useWorkspacePrefs } from '@/lib/workspace-prefs';
 import { useWorkspaceStore } from '@/lib/workspace-store';
@@ -71,7 +70,6 @@ export function seedFocusFixture(scene: string): boolean {
   const many = scene === 'focus-tabs';
   const bare = scene === 'focus-bare';
   const slow = scene === 'focus-slow-status';
-  useOnboardingPrefs.setState({ tourDone: true, tourActive: false, welcomeDismissed: true });
   useWorkspacePrefs.setState({ shellLayout: 'focus' });
   const info: RepoInfo = { path: FOCUS_PATH, branch: 'main', commits: COMMITS.slice(0, 80), branches: BRANCHES, tags: TAGS, ...(bare ? { is_bare: true } : {}) };
   const small = (path: string, subject: string): RepoInfo => {

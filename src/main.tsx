@@ -8,6 +8,7 @@ import { HotkeysProvider } from "@tanstack/react-hotkeys";
 
 import "./lib/i18n";
 import "./index.css";
+import { setNativeMenus } from "./lib/native-menu-mode";
 import { router } from "./lib/router";
 import { prepareStartupRepository } from "./lib/use-repo-rehydrate";
 import { armStartupServicesFallback } from "./lib/startup-services";
@@ -33,6 +34,7 @@ function loadAiKey() {
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 
 if (isTauri()) {
+  setNativeMenus(/mac/i.test(navigator.platform));
   void invoke("pty_close_all").catch(() => {});
 
   prepareStartupRepository();
