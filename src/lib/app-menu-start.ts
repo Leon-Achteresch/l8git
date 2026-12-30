@@ -12,6 +12,10 @@ const MENU_HOTKEYS: ReadonlySet<unknown> = new Set<HotkeyActionId>([
   "stashChanges",
 ]);
 
+const OPEN = ':not([data-state="closed"])';
+const OPEN_LAYER = `:is([role="dialog"], [role="alertdialog"], [role="menu"])${OPEN}`;
+const OPEN_MODAL = `[aria-modal="true"]${OPEN}`;
+
 function menuCommands(): AppMenuCommand[] {
   const state = readAppMenuState();
   const commands = (nodes: readonly AppMenuNode[]): AppMenuCommand[] =>
@@ -37,8 +41,10 @@ function registerMenuHotkeys() {
       HotkeyManager.getInstance().register(
         chord as HotkeyChord,
         (event) => {
-          if (!isMac && event.target instanceof Element && event.target.closest(".xterm")) return;
-          if (runAppMenuCommand(command)) event.preventDefault();
+          const isIn = (selector: string) => event.target instanceof Element && !!event.target.closest(selector);
+          if (!isMac && isIn(".xterm")) return;
+          const behindDialog = command.hotkey && (isIn(OPEN_LAYER) || document.querySelector(OPEN_MODAL));
+          if (behindDialog || runAppMenuCommand(command)) event.preventDefault();
         },
         { preventDefault: false, ignoreDefaultPrevented: true },
       )),
