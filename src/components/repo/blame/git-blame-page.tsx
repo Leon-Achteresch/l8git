@@ -129,7 +129,7 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         if (activeCard) closeCard();
         else if (previous) backToOrigin();
         else onClose();

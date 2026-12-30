@@ -89,7 +89,7 @@ export function ReflogPage({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending && !undoOpen && !document.querySelector('[role="dialog"], [role="alertdialog"]') && !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]'))) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !pending && !undoOpen && !document.querySelector('[role="dialog"], [role="alertdialog"]') && !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]'))) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

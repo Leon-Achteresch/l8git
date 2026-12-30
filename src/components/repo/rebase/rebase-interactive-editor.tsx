@@ -433,7 +433,7 @@ export function RebaseInteractiveEditor({
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') dismiss();
+      if (e.key === 'Escape' && !e.defaultPrevented) dismiss();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

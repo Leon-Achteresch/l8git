@@ -3,7 +3,7 @@ import { ListRow } from "@/components/ui/list-row";
 import { toastError } from "@/lib/error-toast";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
-import { GitCommitHorizontal, Loader2, X } from "lucide-react";
+import { GitCommitHorizontal, X } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { SpinIcon } from "@/components/motion/kit";
+import { PanelLoading } from "@/components/ui/panel-loading";
 import { formatFullDate, formatRelative, initials, nameToHsl } from "./git-blame-utils";
 
 export type BlameEntry = {
@@ -69,7 +69,6 @@ function buildItems(entries: BlameEntry[]): BlameItem[] {
 }
 
 const LINE_HEIGHT = 24;
-const META_WIDTH = 220;
 
 function CommitInfoCard({
   info,
@@ -196,8 +195,7 @@ const BlameRow = memo(function BlameRow({
       </span>
 
       <div
-        className="flex shrink-0 items-center"
-        style={{ width: META_WIDTH }}
+        className="flex w-36 shrink-0 items-center @2xl:w-56"
       >
         {isFirstInGroup ? (
           <ListRow
@@ -217,7 +215,7 @@ const BlameRow = memo(function BlameRow({
             <span className="min-w-0 flex-1 truncate text-left text-[0.6875rem] font-semibold text-foreground/80">
               {entry.author}
             </span>
-            <span className="shrink-0 text-[0.625rem] text-muted-foreground/60">
+            <span className="hidden shrink-0 text-[0.625rem] text-muted-foreground/60 @2xl:inline">
               {formatRelative(entry.timestamp, language)}
             </span>
           </ListRow>
@@ -256,11 +254,19 @@ const BlameLines = memo(function BlameLines({
     overscan: 12,
   });
 
+  useEffect(() => {
+    const previous = document.activeElement;
+    scrollerRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, []);
+
   const maxLineNo = items.length > 0 ? items[items.length - 1]!.entry.line_no : 1;
   const lineNoWidth = Math.max(String(maxLineNo).length, 3);
 
   return (
-    <div ref={scrollerRef} className="h-full overflow-auto">
+    <div ref={scrollerRef} tabIndex={0} className="@container h-full overflow-auto outline-none">
       <div
         style={{ height: virtualizer.getTotalSize(), position: "relative" }}
       >
@@ -321,7 +327,8 @@ export function GitBlameSheet({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
         if (activeInfo) {
           setActiveInfo(null);
         } else {
@@ -358,7 +365,7 @@ export function GitBlameSheet({
       <div className="flex shrink-0 items-center gap-2.5 border-b border-border/60 px-3 py-2.5">
         <GitCommitHorizontal className="h-4 w-4 shrink-0 text-primary/70" />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="text-sm font-semibold text-foreground">
+          <span className="shrink-[2] truncate text-sm font-semibold text-foreground">
             {fileName}
           </span>
           {dir && (
@@ -390,10 +397,7 @@ export function GitBlameSheet({
 
       <div className="min-h-0 flex-1">
         {loading ? (
-          <div className="flex h-full items-center justify-center gap-3 text-muted-foreground">
-            <SpinIcon icon={Loader2} className="h-5 w-5 text-primary/50" />
-            <span className="text-sm">{t("blame.loading")}</span>
-          </div>
+          <PanelLoading label={t("blame.loading")} />
         ) : failed ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
             <span>{t("blame.loadFailed")}</span>

@@ -44,7 +44,7 @@ async function openTimeTravel(page: Page, options: { query?: string; reply?: "hi
     await expect(page.getByTestId("files")).toHaveCount(0);
   }
   await page.keyboard.press("ControlOrMeta+Shift+P");
-  await page.getByRole("combobox").fill(options.query?.includes("lang=de") ? "Repo-Zeitreise öffnen" : "Open repo time travel");
+  await page.locator("[cmdk-input]").fill(options.query?.includes("lang=de") ? "Repo-Zeitreise öffnen" : "Open repo time travel");
   await expect(page.locator('[cmdk-item][data-selected="true"]')).toContainText(/time travel|Zeitreise/);
   await page.keyboard.press("Enter");
   await page.locator("[data-time-travel]").waitFor();

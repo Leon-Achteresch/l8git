@@ -275,6 +275,7 @@ test('every list of the app opens its native menu', async ({ page }) => {
 });
 
 test('changed files, folders and committed files open their native menu', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('l8git-commit-prefs', JSON.stringify({ state: { fileTreeView: true }, version: 0 })));
   const files = page.getByTestId('files');
   const file = files.getByRole('button', { name: 'Stage files/file-0000.txt', exact: true });
   await openApp(page, 'scene=performance&layout=rail', file);

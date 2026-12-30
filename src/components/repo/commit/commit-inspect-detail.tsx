@@ -83,6 +83,7 @@ export function CommitInspectDetail({
   const diffError = diffState.key === diffKey ? diffState.error : null;
   const diffLoading = !!commitHash && !!selectedFile && !fileDiff && !diffError;
   const [blameActive, setBlameActive] = useState(false);
+  const blameOpen = blameActive && !!selectedFile;
   const [fileQuery, setFileQuery] = useState("");
   const [restoreDialog, setRestoreDialog] = useState<{ path: string; commitHash: string; files: string[] } | null>(null);
   const explain = useExplainSheet();
@@ -167,14 +168,14 @@ export function CommitInspectDetail({
   useEffect(() => {
     if (!commitHash) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || restoreDialog) return;
+      if (event.key !== "Escape" || event.defaultPrevented || restoreDialog || blameOpen) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="combobox"]')) return;
       onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [commitHash, onClose, restoreDialog]);
+  }, [commitHash, onClose, restoreDialog, blameOpen]);
 
   const restoreFilesAtCommit = useRepoStore((s) => s.restoreFilesAtCommit);
 
@@ -313,58 +314,65 @@ export function CommitInspectDetail({
         </section>
       )}
       {payload && (
-        <CommitInspectFileTabs
-          files={payload.files}
-          statsUnavailable={payload.file_stats_unavailable}
-          selectedFile={selectedFile}
-          onSelectFile={selectFile}
-          onBlame={blameFile}
-          onExternalDiff={externalToolsSupported() ? openFileDiff : undefined}
-          onDiscardFile={readOnly ? undefined : discardFile}
-          query={fileQuery}
-          onQueryChange={setFileQuery}
-        >
-          {blameActive && selectedFile ? (
-            <GitBlameSheet
-              path={path}
-              file={selectedFile}
-              commit={commitHash}
-              onClose={() => setBlameActive(false)}
-            />
-          ) : payload.files.length > 0 ? (
-            <KeepWhileLoading loading={diffLoading}>
-              <CommitInspectDiff
-                key={diffKey}
-                repoPath={path}
-                commitHash={commitHash}
-                selectedFile={selectedFile}
-                previousFile={previousFile}
-                stats={payload.file_stats_unavailable || selectedEntry?.binary ? undefined : selectedEntry}
-                fileDiff={fileDiff}
-                loading={diffLoading}
-                failed={diffError === "readFailed"}
-                missingLocalContent={diffError === "missingLocalContent"}
-                previewable
-                menu={selectedFile && (
-                  <>
-                    <DropdownMenuItem inset onSelect={() => blameFile(selectedFile)}>{t("commitPanel.fileRowBlame")}</DropdownMenuItem>
-                    {externalToolsSupported() && (
-                      <DropdownMenuItem inset onSelect={() => openFileDiff(selectedFile)}>{t("externalTools.openDiff")}</DropdownMenuItem>
+        <div className="relative min-h-0 flex-1">
+          <div inert={blameOpen} className="flex h-full min-h-0 flex-col">
+            <CommitInspectFileTabs
+              files={payload.files}
+              statsUnavailable={payload.file_stats_unavailable}
+              selectedFile={selectedFile}
+              onSelectFile={selectFile}
+              onBlame={blameFile}
+              onExternalDiff={externalToolsSupported() ? openFileDiff : undefined}
+              onDiscardFile={readOnly ? undefined : discardFile}
+              query={fileQuery}
+              onQueryChange={setFileQuery}
+            >
+              {payload.files.length > 0 && (
+                <KeepWhileLoading loading={diffLoading}>
+                  <CommitInspectDiff
+                    key={diffKey}
+                    repoPath={path}
+                    commitHash={commitHash}
+                    selectedFile={selectedFile}
+                    previousFile={previousFile}
+                    stats={payload.file_stats_unavailable || selectedEntry?.binary ? undefined : selectedEntry}
+                    fileDiff={fileDiff}
+                    loading={diffLoading}
+                    failed={diffError === "readFailed"}
+                    missingLocalContent={diffError === "missingLocalContent"}
+                    previewable
+                    menu={selectedFile && (
+                      <>
+                        <DropdownMenuItem inset onSelect={() => blameFile(selectedFile)}>{t("commitPanel.fileRowBlame")}</DropdownMenuItem>
+                        {externalToolsSupported() && (
+                          <DropdownMenuItem inset onSelect={() => openFileDiff(selectedFile)}>{t("externalTools.openDiff")}</DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem inset onSelect={() => void copyText(selectedFile, t("worktree.cardPathCopied"), t("crash.copyFailed"))}>
+                          {t("worktree.cardCopyPath")}
+                        </DropdownMenuItem>
+                        {!readOnly && (
+                          <DropdownMenuItem inset variant="destructive" onSelect={() => discardFile(selectedFile)}>
+                            {t("commitInspect.fileResetMenu")}
+                          </DropdownMenuItem>
+                        )}
+                      </>
                     )}
-                    <DropdownMenuItem inset onSelect={() => void copyText(selectedFile, t("worktree.cardPathCopied"), t("crash.copyFailed"))}>
-                      {t("worktree.cardCopyPath")}
-                    </DropdownMenuItem>
-                    {!readOnly && (
-                      <DropdownMenuItem inset variant="destructive" onSelect={() => discardFile(selectedFile)}>
-                        {t("commitInspect.fileResetMenu")}
-                      </DropdownMenuItem>
-                    )}
-                  </>
-                )}
+                  />
+                </KeepWhileLoading>
+              )}
+            </CommitInspectFileTabs>
+          </div>
+          {blameOpen && (
+            <div className="absolute inset-0 z-20 overflow-hidden">
+              <GitBlameSheet
+                path={path}
+                file={selectedFile}
+                commit={commitHash}
+                onClose={() => setBlameActive(false)}
               />
-            </KeepWhileLoading>
-          ) : null}
-        </CommitInspectFileTabs>
+            </div>
+          )}
+        </div>
       )}
       <AlertDialog open={!!restoreDialog} onOpenChange={(open) => { if (!open) setRestoreDialog(null); }}>
         <AlertDialogContent>
