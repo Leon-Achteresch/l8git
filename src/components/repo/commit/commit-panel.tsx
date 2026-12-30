@@ -22,7 +22,8 @@ import { commitPreflight, joinCommitMessage, splitCommitMessage } from "@/lib/co
 import { readCommitHead } from "@/lib/commit-message-preflight";
 import { createCommitDraftStream, EmptyGeneratedCommitDraft, generateFreshCommitDraft, StagedCommitContextChanged } from "@/lib/commit-ai-draft";
 import { useRepoPrefs } from "@/lib/repo-prefs";
-import { runRemoteAction } from "@/lib/repo-actions";
+import { indexWrite, indexWritesDone } from "@/lib/index-writes";
+import { pushWhenIdle } from "@/lib/repo-actions";
 import { focusCommitMessage } from "@/lib/commit-focus";
 import { toastError, translateKnownError } from "@/lib/error-toast";
 import { captureDiscardDiffs, changedDiscardContents, changedDiscardPaths, discardPlanGroups, discardPlanVerified, makeDiscardPlan, refreshDiscardPlan, rowStagingAction, stagingPaths, visibleSelectionRange, type DiscardPlan } from "@/lib/commit-actions";
@@ -145,7 +146,6 @@ function CommitPanelContent() {
     ];
     return () => {
       for (const stop of unsubscribe) stop();
-      identityRevision.current++;
     };
   }, [activePath]);
   const [commitErrorState, setCommitErrorState] = useState<{ path: string; message: string } | null>(null);
@@ -469,7 +469,7 @@ function CommitPanelContent() {
       setHunkPending(true);
       void (async () => {
         try {
-          await applyReviewedHunks(plan, invoke, () => useRepoStore.getState().activePath);
+          await indexWrite(plan.path, applyReviewedHunks(plan, invoke, () => useRepoStore.getState().activePath));
         } catch (e) {
           toastError(String(e));
         } finally {
@@ -929,8 +929,9 @@ function CommitPanelContent() {
     committingRef.current = true;
     setCommitting(true);
     setCommitError(null);
+    let stagedHere: string[] = [];
     try {
-      if (stageFirst) await stageFiles(activePath, stageablePaths);
+      await indexWritesDone(activePath);
       // A watcher can lag behind an external Git operation. Re-read before mutation.
       const [freshEntries, head] = await Promise.all([
         invoke<StatusEntry[]>("repo_status", { path: activePath }),
@@ -940,9 +941,11 @@ function CommitPanelContent() {
       ]);
       if (!stillCurrent()) return;
       const freshSections = buildChangeSections(freshEntries);
+      const shown = new Set(stageFirst && freshSections.stagedRows.length === 0 ? stageablePaths : []);
+      const toStage = stagingPaths(freshSections.unstagedRows).filter((file) => shown.has(file));
       const reason = commitPreflight({
         message,
-        stagedFiles: freshSections.stagedRows.length,
+        stagedFiles: freshSections.stagedRows.length + toStage.length,
         conflictFiles: freshSections.conflictRows.length,
         amend,
         headHash: head?.hash,
@@ -965,12 +968,15 @@ function CommitPanelContent() {
             return;
           }
         }
-        await commitChanges(activePath, fullMessage, identity);
+        stagedHere = toStage;
+        if (toStage.length) await indexWrite(activePath, invoke("stage_files", { path: activePath, files: toStage }));
+        await indexWrite(activePath, commitChanges(activePath, fullMessage, identity));
       }
       useCommitMessagePrefs.getState().completeCommit(activePath, getCommitMessageTemplate());
       setAiResultShown(false);
-      if (pushAfterCommitRef.current) void runRemoteAction(activePath, "push");
+      if (pushAfterCommitRef.current) void pushWhenIdle(activePath);
     } catch (e) {
+      if (stagedHere.length) await unstageFiles(activePath, stagedHere).catch(() => {});
       const rawError = e instanceof Error ? e.message : String(e);
       const error = rawError.includes("__COMMIT_IDENTITY_CHANGED__") ? t("commitIdentity.changed")
         : rawError.includes("__COMMIT_IDENTITY_OPERATION__") ? t("commitIdentity.operation")

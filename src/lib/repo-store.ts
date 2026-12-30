@@ -9,6 +9,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { toastError } from '@/lib/error-toast';
+import { indexWrite } from '@/lib/index-writes';
 import { changedOnlyJSONStorage } from '@/lib/persist-storage';
 import i18n from '@/lib/i18n';
 import { runRemoteOp } from '@/lib/remote-ops';
@@ -1501,12 +1502,12 @@ export const useRepoStore = create<RepoState>()(
       },
 
       async stageFiles(path, files) {
-        await invoke('stage_files', { path, files });
+        await indexWrite(path, invoke('stage_files', { path, files }));
         await get().reloadStatus(path);
       },
 
       async unstageFiles(path, files) {
-        await invoke('unstage_files', { path, files });
+        await indexWrite(path, invoke('unstage_files', { path, files }));
         await get().reloadStatus(path);
       },
 

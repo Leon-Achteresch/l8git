@@ -113,6 +113,42 @@ test('one click stages everything and commits once a subject exists', async ({ p
   await expect(page.getByRole('button', { name: 'Commit to main', exact: true })).toHaveAttribute('aria-disabled', 'true');
 });
 
+test('a commit waits for a running stage call and takes only what was staged', async ({ page }) => {
+  await page.goto('/?scene=performance&lang=en');
+  await message(page).fill('Commit one file');
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'stage_files') await new Promise<void>(resolve => window.addEventListener('finish-stage', () => resolve(), { once: true }));
+      return invoke(command, args);
+    };
+  });
+  await files(page).getByRole('button', { name: 'Stage files/file-0000.txt', exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.waitForTimeout(150);
+  expect(await calls(page, 'commit_changes')).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-stage')));
+  await expect.poll(() => calls(page, 'commit_changes')).toMatchObject([{ message: 'Commit one file' }]);
+  expect((await calls(page, 'stage_files')).map(args => args?.files)).toEqual([['files/file-0000.txt']]);
+});
+
+test('a failed commit takes back what it staged itself', async ({ page }) => {
+  await page.goto('/?scene=git-workflow&lang=en');
+  await message(page).fill('Commit that a hook refuses');
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'commit_changes') throw Error('hook refused');
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole('button', { name: 'Stage all and commit', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'unstage_files')).map(args => args?.files)).toHaveLength(1);
+  expect((await calls(page, 'unstage_files'))[0]?.files).toEqual((await calls(page, 'stage_files'))[0]?.files);
+  await expect(page.getByRole('button', { name: 'Stage all and commit', exact: true })).toBeVisible();
+  await expect(message(page)).toHaveValue('Commit that a hook refuses');
+});
+
 test('files can be staged, reviewed, discarded and committed without a mouse', async ({ page }) => {
   await page.goto('/?scene=performance&lang=en');
   const name = (index: number) => `files/file-${String(index).padStart(4, '0')}.txt`;

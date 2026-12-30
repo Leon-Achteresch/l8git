@@ -542,7 +542,7 @@ export const CommitComposer = memo(function CommitComposer({
               busy={busy}
               amendMode={amendMode}
               aiReady={aiReady}
-              canPush={blockReason === null && !stageFirst}
+              canPush={blockReason === null && !stageFirst && !amendMayBePublished}
               hasStagedFiles={stagedFiles > 0}
               type={conventional?.type}
               breaking={!!conventional?.breaking}

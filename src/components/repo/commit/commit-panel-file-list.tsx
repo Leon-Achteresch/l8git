@@ -38,6 +38,7 @@ import { useTranslation } from "react-i18next";
 import { FileRow, FileRowMenu, rowSurface } from "./commit-panel-file-row";
 import { FolderRow } from "./commit-panel-folder-row";
 import { filePathFilter } from "@/lib/file-path-filter";
+import { outsideOverlay } from "@/lib/focus-actions";
 import { buildChangeTree, flattenChangeTree, type ChangeTreeNode } from "@/lib/change-tree";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { previousPathForRow, rowId, type ChangeRow } from "./commit-panel-types";
@@ -216,23 +217,26 @@ function VirtualFileListInner({
   }, [activePath, searchQuery, collapsed, collapsedFolders]);
   const treeView = useCommitPrefs((s) => s.fileTreeView);
   const setTreeView = useCommitPrefs((s) => s.setFileTreeView);
-  const [filterOpen, setFilterOpen] = useState(searchQuery !== "");
+  const [filter, setFilter] = useState<"kept" | "opened" | null>(searchQuery ? "kept" : null);
   const filterRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<FileListHandle>(null);
   useImperativeHandle(ref, () => ({ focusSelection: () => viewportRef.current?.focusSelection() }));
   const closeFilter = () => {
-    setSearchQuery("");
-    setFilterOpen(false);
+    flushSync(() => {
+      setSearchQuery("");
+      setFilter(null);
+    });
+    viewportRef.current?.focusSelection();
   };
   const bindings = useHotkeyBindings();
   useHotkeys([
     {
       hotkey: bindings.commitFilterFiles,
-      callback: () => {
-        setFilterOpen(true);
+      callback: outsideOverlay(() => {
+        setFilter("opened");
         filterRef.current?.focus();
         filterRef.current?.select();
-      },
+      }),
       options: { meta: { name: t("hotkeys.commitFilterFiles") } },
     },
   ]);
@@ -323,16 +327,16 @@ function VirtualFileListInner({
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 pl-3 pr-1.5 text-[0.8125rem]">
-        {filterOpen ? (
+        {filter ? (
           <Input
             ref={filterRef}
-            autoFocus
+            autoFocus={filter === "opened"}
             type="text"
             variant="bare"
             inputSize="xs"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            onBlur={() => { if (!searchQuery) setFilterOpen(false); }}
+            onBlur={() => { if (!searchQuery) setFilter(null); }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
@@ -353,10 +357,10 @@ function VirtualFileListInner({
           <span role="status" className="ml-1 shrink-0 text-xs tabular-nums text-muted-foreground">
             {t("commitPanel.selectionCount", { count: multiSelectedIds.size })}
           </span>
-        ) : !filterOpen && total > 0 && (
+        ) : !filter && total > 0 && (
           <span className="ml-1 shrink-0 text-xs tabular-nums text-muted-foreground">{total}</span>
         )}
-        {filterOpen ? (
+        {filter ? (
           <Button
             type="button"
             variant="subtle"
@@ -373,7 +377,7 @@ function VirtualFileListInner({
             variant="subtle"
             size="icon-sm"
             className="ml-auto"
-            onClick={() => setFilterOpen(true)}
+            onClick={() => setFilter("opened")}
             aria-label={t("commitPanel.fileListFilter")}
             title={t("commitPanel.fileListFilter")}
           >

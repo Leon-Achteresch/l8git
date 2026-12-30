@@ -36,6 +36,22 @@ describe("commit details", () => {
     expect(knownCommitDetails("/r", hash(2))).toEqual(details());
   });
 
+  it("reads again when git could not count the lines, or when a shallow clone got its history", async () => {
+    const { knownCommitDetails, readCommitDetails } = await import("./commit-details");
+    const { useRepoStore } = await import("./repo-store");
+    invoke.mockResolvedValue({ ...details(), file_stats_unavailable: true });
+    await readCommitDetails("/r", hash(4));
+    expect(knownCommitDetails("/r", hash(4))).toBeUndefined();
+    const shallow = (is_shallow: boolean) =>
+      useRepoStore.setState({ repos: { "/r": { is_shallow } as never } });
+    invoke.mockResolvedValue(details());
+    shallow(true);
+    await readCommitDetails("/r", hash(5));
+    expect(knownCommitDetails("/r", hash(5))).toEqual(details());
+    shallow(false);
+    expect(knownCommitDetails("/r", hash(5))).toBeUndefined();
+  });
+
   it("prepares the file that will be shown first", async () => {
     invoke.mockImplementation(async (command: string) => (command === "repo_commit_inspect" ? { header: "", files: [...details("a.ts").files, ...details("b.ts").files] } : { diff: "x", is_binary: false }));
     const { knownCommitFileDiff, prepareCommitDetails } = await import("./commit-details");

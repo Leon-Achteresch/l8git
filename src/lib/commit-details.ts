@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { FileDiffPayload } from "@/components/repo/commit/commit-inspect-diff";
 import type { CommitChangedFile } from "@/components/repo/commit/commit-inspect-file-item";
+import { useRepoStore } from "@/lib/repo-store";
 
 export type CommitDetails = {
   header: string;
@@ -27,8 +28,11 @@ function trim() {
   }
 }
 
-function read<T>(command: string, args: { path: string; commit: string }, sizeOf: (value: T) => number, fresh = false): Promise<T> {
-  const key = JSON.stringify([command, args]);
+const keyOf = (command: string, args: { path: string }) =>
+  JSON.stringify([command, args, useRepoStore.getState().repos[args.path]?.is_shallow === true]);
+
+function read<T>(command: string, args: { path: string; commit: string }, sizeOf: (value: T) => number | null, fresh = false): Promise<T> {
+  const key = keyOf(command, args);
   const known = fresh ? undefined : entries.get(key);
   if (known) {
     entries.delete(key);
@@ -40,21 +44,21 @@ function read<T>(command: string, args: { path: string; commit: string }, sizeOf
   const entry: Entry = { reply, size: 0 };
   entries.delete(key);
   entries.set(key, entry);
-  reply.then(
-    (value) => {
-      entry.value = value;
-      entry.size = sizeOf(value);
-      trim();
-    },
-    () => {
-      if (entries.get(key) === entry) entries.delete(key);
-    },
-  );
+  const forget = () => {
+    if (entries.get(key) === entry) entries.delete(key);
+  };
+  reply.then((value) => {
+    const size = sizeOf(value);
+    if (size === null) return forget();
+    entry.value = value;
+    entry.size = size;
+    trim();
+  }, forget);
   return reply;
 }
 
-function known<T>(command: string, args: object) {
-  return entries.get(JSON.stringify([command, args]))?.value as T | undefined;
+function known<T>(command: string, args: { path: string; commit: string }) {
+  return entries.get(keyOf(command, args))?.value as T | undefined;
 }
 
 const fileArgs = (path: string, commit: string, file: string, previousFile?: string | null) => ({
@@ -65,7 +69,12 @@ const fileArgs = (path: string, commit: string, file: string, previousFile?: str
 });
 
 export function readCommitDetails(path: string, commit: string, fresh?: boolean) {
-  return read<CommitDetails>("repo_commit_inspect", { path, commit }, ({ header, files }) => header.length + files.length * 120, fresh);
+  return read<CommitDetails>(
+    "repo_commit_inspect",
+    { path, commit },
+    ({ header, files, file_stats_unavailable }) => (file_stats_unavailable ? null : header.length + files.length * 120),
+    fresh,
+  );
 }
 
 export function knownCommitDetails(path: string, commit: string) {

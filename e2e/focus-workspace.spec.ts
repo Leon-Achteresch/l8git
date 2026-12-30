@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseDiffOption } from './helpers';
 
 const hash = (index: number) => (0xabc0000 + index * 7919).toString(16).padStart(40, '3');
 const list = (page: Page) => page.getByRole('listbox', { name: 'Changes and commits', exact: true });
@@ -295,4 +296,94 @@ test('stays quiet in a clean repository', async ({ page }) => {
   await expect(header(page).getByRole('button', { name: 'Pull changes', exact: true })).toHaveText('Pull');
   const controls = header(page).getByRole('button').filter({ visible: true });
   expect(await controls.count()).toBeLessThanOrEqual(9);
+});
+
+test('Escape closes blame first and then goes back to the list', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => command === 'repo_blame'
+      ? [{ commit_hash: '3'.repeat(40), short_hash: '3333333', author: 'Mira Vogt', date: '', timestamp: 1_760_000_000, summary: 'Start', line_no: 1, content: 'first line' }]
+      : invoke(command, args);
+  });
+  await commit(page, 2).click();
+  await expectSelected(page, 2);
+  await details(page).locator('[data-file-path]').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /blame/i }).click();
+  await expect(details(page).getByText('first line', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Close blame', exact: true })).toHaveCount(0);
+  expect(await details(page).evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(list(page)).toBeFocused();
+  await expectSelected(page, 2);
+});
+
+test('finishes a commit although another row is clicked right after the shortcut', async ({ page }) => {
+  await open(page);
+  await message(page).fill('Commit and move on');
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'repo_status') await new Promise<void>(resolve => window.addEventListener('release-commit', () => resolve(), { once: true }));
+      return command === 'commit_changes' ? null : invoke(command, args);
+    };
+    const seen = window.__L8GIT_TEST_INVOKE__;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'commit_changes') window.__L8GIT_TEST_CALLS__?.push({ command, args });
+      return seen(command, args);
+    };
+  });
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await commit(page, 4).click();
+  await expectSelected(page, 4);
+  await expect(message(page)).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-commit')));
+  await expect.poll(() => calls(page, 'commit_changes')).toMatchObject([{ message: 'Commit and move on' }]);
+});
+
+test('keeps unsaved text of the file editor while another commit is shown', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const invoke = window.__L8GIT_TEST_INVOKE__!;
+    window.__L8GIT_TEST_INVOKE__ = async (command, args) => {
+      if (command === 'repo_file_content_at') return 'committed';
+      return command === 'repo_read_file' ? 'working' : invoke(command, args);
+    };
+  });
+  await chooseDiffOption(page, 'Edit', 'menuitemradio');
+  const modified = page.locator('.monaco-diff-editor .modified .view-lines[role="presentation"]');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(modified).toContainText('working');
+  await modified.click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' draft');
+  await expect(save).toBeEnabled();
+  await commit(page, 2).click();
+  await expectSelected(page, 2);
+  await changes(page).click();
+  await expect(modified).toContainText('working draft');
+  await expect(save).toBeEnabled();
+  await modified.click();
+  await page.keyboard.press(`${await page.evaluate(() => navigator.userAgent.includes('Macintosh') ? 'Meta' : 'Control')}+z`);
+  await expect(save).toHaveCount(0);
+  await expect(modified).not.toContainText('draft');
+});
+
+test('a remembered file filter does not take the keyboard away from the list', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('ControlOrMeta+Alt+KeyF');
+  const filter = details(page).getByRole('textbox', { name: /filter/i });
+  await expect(filter).toBeFocused();
+  await page.keyboard.type('tsx');
+  await commit(page, 1).click();
+  await expectSelected(page, 1);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(changes(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(filter).toHaveValue('tsx');
+  await expect(list(page)).toBeFocused();
+  await filter.press('Escape');
+  await expect(filter).toHaveCount(0);
+  await expect(details(page).locator('[data-change-row-id]:focus')).toHaveCount(1);
 });

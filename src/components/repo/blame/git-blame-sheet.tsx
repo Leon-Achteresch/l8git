@@ -255,10 +255,12 @@ const BlameLines = memo(function BlameLines({
   });
 
   useEffect(() => {
+    const scroller = scrollerRef.current;
     const previous = document.activeElement;
-    scrollerRef.current?.focus({ preventScroll: true });
+    const home = previous === document.body ? scroller?.closest('[tabindex="-1"]') : previous;
+    scroller?.focus({ preventScroll: true });
     return () => {
-      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+      if (document.activeElement === document.body && home instanceof HTMLElement) home.focus({ preventScroll: true });
     };
   }, []);
 
@@ -361,7 +363,7 @@ export function GitBlameSheet({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background">
+    <div data-blame="" className="flex h-full flex-col overflow-hidden bg-background">
       <div className="flex shrink-0 items-center gap-2.5 border-b border-border/60 px-3 py-2.5">
         <GitCommitHorizontal className="h-4 w-4 shrink-0 text-primary/70" />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
