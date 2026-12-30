@@ -20,25 +20,25 @@
       (element.getAttribute('aria-label') || element.textContent.trim()) === name,
   );
   const diff = () => document.querySelector('[data-testid="diff"]');
-  const hunkButtons = (title, panel = diff()) => [...panel.querySelectorAll(`button[title="${title}"]`)].filter(shown);
+  const hunkButtons = (name, panel = diff()) => [...panel.querySelectorAll('button')].filter(
+    element => shown(element) && (element.getAttribute('aria-label') || element.textContent.trim()) === name,
+  );
   const fileButton = (action, file) => wait(`${action} ${file}`, () => button(`${action} ${file}`));
   const select = async (action, file) => {
     (await fileButton(action, file)).parentElement.click();
-    const sector = action === 'Stage' ? 'Unstaged' : 'Staged';
-    return wait(`${sector} ${file} diff`, () => {
+    const staged = action === 'Unstage';
+    return wait(`${staged ? 'staged' : 'unstaged'} ${file} diff`, () => {
       const panel = diff();
       return panel?.querySelector(`[title="${CSS.escape(file)}"]`) &&
-        [...panel.querySelectorAll('span')].some(label => label.textContent === sector) ? panel : null;
+        [...panel.querySelectorAll('span')].some(label => label.textContent === 'Staged') === staged ? panel : null;
     });
   };
   const readDiff = file => ipc('repo_file_diff', { path, file, untracked: false, includeFingerprint: true });
   const modePatch = 'diff --git a/mode.sh b/mode.sh\nold mode 100644\nnew mode 100755\n';
   const modeDiff = async action => {
     const panel = await select(action, 'mode.sh');
-    await wait('mode notice and raw headers', () => {
-      const text = panel.innerText;
-      return text.includes('File mode changed') && text.includes('old mode 100644') && text.includes('new mode 100755');
-    });
+    await wait('mode notice', () => panel.innerText.includes('File mode changed: 100644 → 100755'));
+    if (/^(diff --git|old mode|new mode) /m.test(panel.innerText)) throw new Error('Raw Git headers are visible');
     if (['Stage hunk', 'Unstage hunk', 'Select line'].some(title => hunkButtons(title, panel).length) ||
         [...panel.querySelectorAll('button')].some(control => shown(control) && /^(Stage|Unstage|Discard) \d+ lines?$/.test(control.textContent.trim()))) {
       throw new Error('Mode-only diff exposed a hunk or line action');
@@ -74,7 +74,7 @@
     await modeDiff('Unstage');
     (await fileButton('Unstage', 'mode.sh')).click();
     await modeDiff('Stage');
-    steps.push('Worktree and index displayed exact old mode 100644 / new mode 100755; whole-file stage/unstage; no hunk or line controls');
+    steps.push('Worktree and index displayed the mode change 100644 → 100755 without raw Git headers; whole-file stage/unstage; no hunk or line controls');
 
     operation = 'checked text-hunk round trip';
     await select('Stage', 'text.txt');
