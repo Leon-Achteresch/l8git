@@ -107,3 +107,10 @@ it("reads the status when only the history arrived with the window", async () =>
   expect(useRepoStore.getState().repos["/r"].branch).toBe("main");
   expect(commands()).toContain("repo_status");
 });
+
+it("reads from disk again when the page was reloaded", async () => {
+  vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" }] as never);
+  await prepare({ repo: REPO, pending: false });
+  expect(useRepoStore.getState().repos["/r"].branch).toBe("from-disk");
+  vi.restoreAllMocks();
+});

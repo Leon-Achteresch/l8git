@@ -25,7 +25,8 @@ declare global {
 export function takeStartupData(): StartupData | null {
   const data = window.__L8GIT_STARTUP__ ?? null;
   delete window.__L8GIT_STARTUP__;
-  return data;
+  const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return navigation?.type === "reload" ? null : data;
 }
 
 export function matchesStartupRepo(

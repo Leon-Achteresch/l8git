@@ -12,6 +12,8 @@ use tokio::sync::oneshot;
 use crate::git;
 
 #[cfg(target_os = "macos")]
+mod fullscreen;
+#[cfg(target_os = "macos")]
 mod picture;
 
 const MAX_INLINE_REPO: usize = 2 * 1024 * 1024;
@@ -382,7 +384,12 @@ pub fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
         } if label == "main" => {
             if let Some(window) = app.get_webview_window("main") {
                 api.prevent_close();
-                hide(&window);
+                if window.is_fullscreen().unwrap_or(false) {
+                    let page = window.clone();
+                    fullscreen::leave(&window, move || hide(&page));
+                } else {
+                    hide(&window);
+                }
             }
         }
         #[cfg(target_os = "macos")]
