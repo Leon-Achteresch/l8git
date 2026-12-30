@@ -12,7 +12,7 @@ import { HistoryFilterStatus, HistoryNoResults, HistorySelectionToolbar } from "
 import { EMPTY_HASH_SET, useCommitHistory, type CommitSelectMode } from "@/components/repo/commit/use-commit-history";
 import { MergeStatusBanner } from "@/components/repo/merge/merge-status-banner";
 import { RebaseStatusBanner } from "@/components/repo/rebase/rebase-status-banner";
-import { focusSoon } from "@/lib/focus-actions";
+import { focusSoon, outsideOverlay } from "@/lib/focus-actions";
 import { normalizeGitOid } from "@/lib/graph";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { onIdle } from "@/lib/idle";
@@ -136,9 +136,9 @@ export function RepoWorkspace({ path }: { path: string }) {
   useHotkeys([
     {
       hotkey: bindings.commitFilter,
-      callback: () => {
+      callback: outsideOverlay(() => {
         if (!overlayOpen()) openFind();
-      },
+      }),
       options: { preventDefault: true, ignoreDefaultPrevented: true, meta: { name: t("hotkeys.commitFilter") } },
     },
   ]);
@@ -172,10 +172,7 @@ export function RepoWorkspace({ path }: { path: string }) {
     const pane = detailRef.current;
     if (!pane || !target) return;
     pane.focus({ preventScroll: true });
-    focusSoon(
-      () => (pane.querySelector<HTMLElement>("[data-detail]")?.dataset.detail === target ? detailRow(pane, path) : null),
-      () => document.activeElement === pane,
-    );
+    focusSoon(() => (pane.querySelector<HTMLElement>("[data-detail]")?.dataset.detail === target ? detailRow(pane, path) : null));
   };
 
   const moveInList = (event: KeyboardEvent) => {
