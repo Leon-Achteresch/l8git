@@ -17,6 +17,8 @@ function startServices() {
     .catch(error => console.error("[l8git] Opening folders failed", error));
   void import("@/lib/startup-memory").then(m => m.armStartupMemory())
     .catch(error => console.error("[l8git] Startup memory failed", error));
+  void import("@/lib/window-behavior").then(m => m.armWindowBehavior())
+    .catch(error => console.error("[l8git] Window behavior failed", error));
 }
 
 let revealed = false;

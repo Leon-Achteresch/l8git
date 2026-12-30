@@ -447,6 +447,10 @@
   :where(a[href^="http"], [role="link"]) {
     cursor: pointer;
   }
+  :where(header, nav, footer, legend, th, [role="toolbar"], [role="tablist"], [role="listbox"], [role="tree"], [role="grid"]) {
+    user-select: none;
+    -webkit-user-select: none;
+  }
   :where(a, img) {
     -webkit-user-drag: none;
   }
@@ -454,7 +458,6 @@
     background: color-mix(in oklab, var(--git-branch) 28%, transparent);
     color: var(--foreground);
   }
-  /* macOS keeps its own overlay scrollbars; only Apple's WebKit knows this font. */
   @supports not (font: -apple-system-body) {
     * {
       scrollbar-width: thin;

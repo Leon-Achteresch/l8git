@@ -10,6 +10,7 @@ vi.mock("@/lib/app-updater", () => ({ checkForAppUpdate }));
 vi.mock("@/lib/notifications-wiring", () => ({ armNotifications }));
 vi.mock("@/lib/startup-memory", () => ({ armStartupMemory }));
 vi.mock("@/lib/open-requests", () => ({ armOpenRequests: vi.fn() }));
+vi.mock("@/lib/window-behavior", () => ({ armWindowBehavior: vi.fn() }));
 
 describe("startup services", () => {
   let frames: Map<number, FrameRequestCallback>;
