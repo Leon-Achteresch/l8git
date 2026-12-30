@@ -67,9 +67,9 @@ test("file selection, filter and scroll survive a panel switch without keeping t
   const filter = await openFileFilter(page);
   await filter.fill("file-0");
   await fileViewport(page).evaluate(node => { node.scrollTop = 3600; });
-  const selected = files.getByText("file-0105.txt", { exact: true });
+  const selected = files.getByText("file-0135.txt", { exact: true });
   await selected.click();
-  const detailPath = page.getByTestId('diff').getByTitle('files/file-0105.txt', { exact: true });
+  const detailPath = page.getByTestId('diff').getByTitle('files/file-0135.txt', { exact: true });
   await expect(detailPath).toBeVisible();
   const offset = await fileViewport(page).evaluate(node => node.scrollTop);
   await page.getByRole("tab", { name: "History", exact: true }).click();
