@@ -1,4 +1,4 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 let started = false;
 let scheduled = false;
@@ -13,12 +13,28 @@ function startServices() {
     .catch(error => console.error("[l8git] Update service startup failed", error));
   void import("@/lib/notifications-wiring").then(m => m.armNotifications())
     .catch(error => console.error("[l8git] Notification service startup failed", error));
+  void import("@/lib/open-requests").then(m => m.armOpenRequests())
+    .catch(error => console.error("[l8git] Opening folders failed", error));
+  void import("@/lib/startup-memory").then(m => m.armStartupMemory())
+    .catch(error => console.error("[l8git] Startup memory failed", error));
+}
+
+let revealed = false;
+let revealFallback: ReturnType<typeof setTimeout> | undefined;
+
+export function revealStartupView() {
+  if (revealed || !isTauri()) return;
+  revealed = true;
+  clearTimeout(revealFallback);
+  document.getElementById("startup-view")?.remove();
+  void invoke("startup_painted").catch(() => {});
 }
 
 /** Keep updates/notifications available even if a view fails or the window starts hidden. */
 export function armStartupServicesFallback() {
   if (!isTauri() || started || fallback !== undefined) return;
   fallback = setTimeout(startServices, 5000);
+  if (!revealed) revealFallback = setTimeout(revealStartupView, 3000);
 }
 
 /** Called after the initial route commits. Idle time before that belongs to startup. */
@@ -36,6 +52,7 @@ export function scheduleStartupServices(): () => void {
   // Do not postpone them by a fixed multi-second delay on fast machines.
   frame = requestAnimationFrame(() => {
     frame = requestAnimationFrame(() => {
+      revealStartupView();
       if (typeof requestIdleCallback === "function") idle = requestIdleCallback(run, { timeout: 5000 });
       else timer = setTimeout(run, 0);
     });

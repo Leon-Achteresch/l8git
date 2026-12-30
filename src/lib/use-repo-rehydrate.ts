@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useRepoStore } from "@/lib/repo-store";
 import { isPreviewRepo } from "@/lib/preview-repo";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { unpackRepoViewState } from "@/lib/repo-view-state";
+import { matchesStartupRepo, takeStartupData, type StartupRepo } from "@/lib/startup-data";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 let preparedPath: string | null = null;
 let pollPreparedPath: string | null = null;
@@ -12,8 +15,26 @@ export function prepareStartupRepository() {
   if (!activePath || preparedPath === activePath) return;
   preparedPath = activePath;
   pollPreparedPath = activePath;
-  setActive(activePath);
-  void reloadLocalStatus(activePath);
+  const read = () => {
+    setActive(activePath);
+    void reloadLocalStatus(activePath);
+  };
+  const startup = takeStartupData();
+  if (startup?.resume) unpackRepoViewState(startup.resume);
+  if (startup?.pending) {
+    void invoke<StartupRepo | null>("startup_repository").catch(() => null).then(repo => {
+      if (!adoptStartupRepo(repo, activePath)) read();
+    });
+  } else if (!adoptStartupRepo(startup?.repo ?? null, activePath)) {
+    read();
+  }
+}
+
+function adoptStartupRepo(repo: StartupRepo | null, path: string): boolean {
+  if (!matchesStartupRepo(repo, path, useWorkspacePrefs.getState().hideT3Checkpoints)) return false;
+  if (useRepoStore.getState().activePath !== path) return true;
+  useRepoStore.getState().adoptOpenedRepo(path, repo.info, repo.status);
+  return true;
 }
 
 /** True once if `prepareStartupRepository` already kicked off initial reads for `path`. */

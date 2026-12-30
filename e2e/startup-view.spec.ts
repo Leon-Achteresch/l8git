@@ -1,0 +1,56 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import ts from "typescript";
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const shell = read("../index.html").replace(/<script type="module".*<\/script>/, "");
+const { outputText: startupView } = ts.transpileModule(read("../src/lib/startup-view.ts"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+});
+
+test("the last view is visible, scrolled and inert before the app has loaded", async ({ page }) => {
+  await page.route("http://startup.test/**", route => route.fulfill({ contentType: "text/html", body: shell }));
+  await page.goto("http://startup.test/");
+  await expect(page.locator("#startup-view")).toHaveCount(0);
+
+  await page.locator("#root").evaluate(root => {
+    root.innerHTML = `
+      <div id="list" style="height:50px;overflow:auto"><div style="height:500px">Commit one</div></div>
+      <button id="push">Push</button><iframe></iframe>
+      <svg><defs><linearGradient id="logo"></linearGradient></defs></svg>`;
+    root.querySelector("#list")!.scrollTop = 40;
+  });
+  const view = await page.evaluate(async source => {
+    const { serializeView } = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+    return serializeView(document.getElementById("root")) as string;
+  }, startupView);
+  expect(view).not.toContain("<iframe");
+  expect(view).not.toContain('id="push"');
+  expect(view).toContain('id="logo"');
+
+  await page.addInitScript(view => {
+    Object.assign(window, { __L8GIT_STARTUP__: { repo: null, pending: false, view, resume: null } });
+  }, view);
+  await page.reload();
+  const cover = page.locator("#startup-view");
+  await expect(cover.getByText("Commit one")).toBeVisible();
+  expect(await cover.locator("[data-startup-scroll]").evaluate(node => node.scrollTop)).toBe(40);
+  expect(await cover.evaluate(node => [(node as HTMLElement).inert, node.getAttribute("aria-hidden")])).toEqual([true, "true"]);
+  await expect(page.locator("#root")).toBeEmpty();
+});
+
+test("the saved density, text size and motion setting apply before the first paint", async ({ page }) => {
+  await page.route("http://startup.test/**", route => route.fulfill({ contentType: "text/html", body: shell }));
+  await page.goto("http://startup.test/");
+  const read = () => page.evaluate(() => {
+    const { dataset, style } = document.documentElement;
+    return [dataset.density, style.fontSize, dataset.animations];
+  });
+  expect(await read()).toEqual([undefined, "", "off"]);
+  await page.evaluate(() => {
+    localStorage.setItem("l8git-workspace-prefs", JSON.stringify({ state: { uiDensity: "compact", uiScale: 1.1 } }));
+    localStorage.setItem("l8git-animation-prefs", JSON.stringify({ state: { animationsEnabled: true } }));
+  });
+  await page.reload();
+  expect(await read()).toEqual(["compact", "110%", undefined]);
+});

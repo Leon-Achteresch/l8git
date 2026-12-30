@@ -44,6 +44,22 @@ export function hasRepoViewState(path: string) {
   return views.has(path);
 }
 
+export function packRepoViewState(path: string): string | null {
+  const view = views.get(path);
+  return view
+    ? JSON.stringify({ path, view }, (_, value) => (value instanceof Set ? { set: [...value] } : value))
+    : null;
+}
+
+export function unpackRepoViewState(packed: string) {
+  try {
+    const { path, view } = JSON.parse(packed, (_, value) => (Array.isArray(value?.set) ? new Set(value.set) : value));
+    saveRepoViewState(path, view);
+  } catch (error) {
+    console.warn("[l8git] Could not restore the last view", error);
+  }
+}
+
 export type RepoScrollView = "historyScroll" | "filesScroll";
 
 export function readRepoScroll(path: string, view: RepoScrollView, context: string) {

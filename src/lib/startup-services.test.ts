@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const checkForAppUpdate = vi.fn();
 const armNotifications = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+const armStartupMemory = vi.fn();
+const invoke = vi.fn(async (_command: string) => {});
+const removeCover = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke }));
 vi.mock("@/lib/app-updater", () => ({ checkForAppUpdate }));
 vi.mock("@/lib/notifications-wiring", () => ({ armNotifications }));
+vi.mock("@/lib/startup-memory", () => ({ armStartupMemory }));
+vi.mock("@/lib/open-requests", () => ({ armOpenRequests: vi.fn() }));
 
 describe("startup services", () => {
   let frames: Map<number, FrameRequestCallback>;
@@ -28,6 +33,7 @@ describe("startup services", () => {
     vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
     vi.stubGlobal("requestIdleCallback", (callback: () => void) => { idle = callback; return 1; });
     vi.stubGlobal("cancelIdleCallback", () => { idle = undefined; });
+    vi.stubGlobal("document", { getElementById: () => ({ remove: removeCover }) });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -90,6 +96,29 @@ describe("startup services", () => {
     await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2));
     expect(error).toHaveBeenCalledWith("[l8git] Update service startup failed", updateFailure);
     expect(error).toHaveBeenCalledWith("[l8git] Notification service startup failed", notificationFailure);
+  });
+
+  it("uncovers the live view once, after its first paint", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { armStartupServicesFallback, scheduleStartupServices } = await import("./startup-services");
+    armStartupServicesFallback();
+    scheduleStartupServices();
+    paint();
+    expect(removeCover).not.toHaveBeenCalled();
+    paint();
+    expect(removeCover).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledWith("startup_painted");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(removeCover).toHaveBeenCalledOnce();
+    expect(armStartupMemory).toHaveBeenCalledOnce();
+  });
+
+  it("uncovers a view that never reaches a frame", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { armStartupServicesFallback } = await import("./startup-services");
+    armStartupServicesFallback();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(removeCover).toHaveBeenCalledOnce();
   });
 
   it("starts services when a hidden or failed view never reaches a frame", async () => {

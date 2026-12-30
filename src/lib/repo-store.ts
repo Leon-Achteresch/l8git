@@ -13,6 +13,7 @@ import { changedOnlyJSONStorage } from '@/lib/persist-storage';
 import i18n from '@/lib/i18n';
 import { runRemoteOp } from '@/lib/remote-ops';
 import { useTerminalStore } from '@/lib/terminal-store';
+import type { RepoFullStatus } from '@/lib/startup-data';
 import { useWorkspacePrefs } from '@/lib/workspace-prefs';
 import { useWorkspaceStore, workspaceRepo } from '@/lib/workspace-store';
 
@@ -552,6 +553,7 @@ type RepoState = {
   removeRepo: (path: string) => void;
   reorderRepos: (fromIndex: number, toIndex: number) => void;
   setActive: (path: string | null) => void;
+  adoptOpenedRepo: (path: string, opened: RepoInfo, full: RepoFullStatus | null) => void;
   ensureFavicons: () => void;
   setCustomFavicon: (path: string, dataUrl: string) => void;
   clearCustomFavicon: (path: string) => void;
@@ -1180,6 +1182,28 @@ export const useRepoStore = create<RepoState>()(
           });
         }
         if (path) void get().reload(path);
+      },
+
+      adoptOpenedRepo(path, opened, full) {
+        enterRepoWorkspace(path, get().activePath);
+        set(s => {
+          const { [path]: _, ...loading } = s.loading;
+          return {
+            repos: { ...s.repos, [path]: opened },
+            loading,
+            ...(full && {
+              status: { ...s.status, [path]: full.entries },
+              upstreamSync: { ...s.upstreamSync, [path]: full.upstream_sync },
+              hasUpstream: { ...s.hasUpstream, [path]: full.has_upstream },
+            }),
+          };
+        });
+        if (!full) void get().reloadLocalStatus(path);
+        scheduleRemoteCommitAvatars(opened.path, opened.commits);
+        void loadFavicon(path).then(icon => {
+          set(s => (path in s.repos ? { favicons: { ...s.favicons, [path]: icon } } : s));
+        });
+        void get().reloadStashes(path);
       },
 
       ensureFavicons() {

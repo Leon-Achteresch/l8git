@@ -3,6 +3,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "l8git",
         "width": 1280,
         "height": 832,
