@@ -532,7 +532,7 @@ export const CommitComposer = memo(function CommitComposer({
                 }}
                 placeholder={t("commitPanel.bodyPlaceholder")}
                 rows={2}
-                className="max-h-[min(28vh,14rem)] min-h-14 resize-none overflow-y-auto rounded-none border-0 border-t border-border/60 bg-transparent px-3 text-[0.8125rem] leading-relaxed focus-visible:ring-0 md:text-[0.8125rem] dark:bg-transparent"
+                className="max-h-[min(28vh,14rem)] min-h-14 resize-none overflow-y-auto rounded-none border-0 border-t border-border/60 bg-transparent px-3 text-[0.8125rem] leading-relaxed focus-visible:border-border/60 focus-visible:ring-0 md:text-[0.8125rem] dark:bg-transparent"
               />
             )}
           </div>

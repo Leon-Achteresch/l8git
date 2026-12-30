@@ -43,7 +43,8 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 
 const codeLine = "box-border block min-h-5 flex-1 whitespace-pre py-0.5 pl-2 pr-4 font-mono text-[0.6875rem] leading-4";
 const gutterText = "select-none font-mono text-[0.6875rem] leading-4 tabular-nums text-muted-foreground";
-const hunkRow = "border-t border-border/60 bg-[color-mix(in_oklab,var(--muted)_40%,var(--background))]";
+const hunkRow =
+  "bg-[color-mix(in_oklab,var(--muted)_40%,var(--background))] shadow-[inset_0_1px_color-mix(in_oklab,var(--border)_60%,transparent)]";
 
 type WordDiffLookup = (index: number) => WordDiffSegment[] | null;
 type SyntaxLookup = (index: number) => AgentCodeToken[] | undefined;
