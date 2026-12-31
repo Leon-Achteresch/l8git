@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import { create } from 'zustand';
 
 import { useHotkeyBindings } from './hotkey-prefs';
+import { LETTER_KEY, layerOpen, letterKey } from './open-layers';
 import { type Commit } from './repo-store';
+import { pageOpen } from './ui-store';
 
 export type HistorySelection = {
   path: string;
@@ -27,6 +29,8 @@ export const useHistorySelectionStore = create<HistorySelectionState>(set => ({
   clearSelectionForPath: path =>
     set(s => (s.selection?.path === path ? { selection: null } : s)),
 }));
+
+const covered = () => layerOpen() || pageOpen();
 
 export function useHistorySelection(): HistorySelection | null {
   return useHistorySelectionStore(s => s.selection);
@@ -79,30 +83,30 @@ export function useHistoryHotkeys({
   useHotkeys([
     {
       hotkey: bindings.historyCheckoutCommit,
-      callback: () => {
-        if (!commit || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
-        onCheckoutChoice(commit);
-      },
+      callback: letterKey(() => {
+        if (commit && !covered()) onCheckoutChoice(commit);
+      }),
       options: {
+        ...LETTER_KEY,
         enabled: hasCommit,
         meta: { name: t('hotkeys.historyCheckoutCommit') },
       },
     },
     {
       hotkey: bindings.historyRebaseInteractive,
-      callback: () => {
-        if (!parentHash || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
-        onRebaseInteractive(parentHash);
-      },
+      callback: letterKey(() => {
+        if (parentHash && !covered()) onRebaseInteractive(parentHash);
+      }),
       options: {
+        ...LETTER_KEY,
         enabled: hasCommit && !!parentHash,
         meta: { name: t('hotkeys.historyRebaseInteractive') },
       },
     },
     {
       hotkey: bindings.historyCopyHash,
-      callback: () => {
-        if (!commit || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      callback: letterKey(() => {
+        if (!commit || covered()) return;
         void navigator.clipboard
           ?.writeText(commit.hash)
           .then(() =>
@@ -111,8 +115,9 @@ export function useHistoryHotkeys({
             )
           )
           .catch(() => {});
-      },
+      }),
       options: {
+        ...LETTER_KEY,
         enabled: hasCommit,
         meta: { name: t('hotkeys.historyCopyHash') },
       },

@@ -5,6 +5,7 @@ import { create } from 'zustand';
 
 import { toastError } from './error-toast';
 import { useHotkeyBindings } from './hotkey-prefs';
+import { behindLayer } from './open-layers';
 import { useRepoStore } from './repo-store';
 
 type BranchFocusState = {
@@ -54,8 +55,9 @@ export function useBranchSidebarHotkeys({
     },
     {
       hotkey: bindings.branchCheckout,
-      callback: () => {
-        if (!focusedName) return;
+      callback: event => {
+        if (!focusedName || behindLayer(event)) return;
+        event.preventDefault();
         const store = useRepoStore.getState();
         const branch = store.repos[path]?.branches.find(
           b => b.name === focusedName
@@ -79,6 +81,7 @@ export function useBranchSidebarHotkeys({
       },
       options: {
         enabled: active && !!focusedName,
+        preventDefault: false,
         meta: { name: t('hotkeys.branchCheckout') },
       },
     },

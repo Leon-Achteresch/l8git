@@ -2,6 +2,7 @@ import { formatBackendError } from '@/lib/backend-error';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toastError } from "@/lib/error-toast";
@@ -170,251 +171,242 @@ export function CreateRemoteRepoDialog({
     : "";
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("createRemote.dialogAria")}
-      className="fixed inset-0 z-[110] grid place-items-center bg-black/50 p-4 backdrop-blur-sm"
-      onClick={(e) => {
-        e.stopPropagation();
-        dismiss();
-      }}
+    <Modal
+      label={t("createRemote.dialogAria")}
+      onClose={dismiss}
+      overlayClassName="bg-black/50 backdrop-blur-sm"
+      className="overflow-hidden rounded-2xl p-0 shadow-2xl sm:max-w-lg"
     >
-      <div
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-center justify-between gap-2 border-b border-border/70 px-5 py-4">
-          <div className="flex items-center gap-2">
-            {account && (
+      <header className="flex items-center justify-between gap-2 border-b border-border/70 px-5 py-4">
+        <div className="flex items-center gap-2">
+          {account && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              onClick={() => setAccount(null)}
+              aria-label={t("createRemote.backAria")}
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+          )}
+          <div>
+            <ModalTitle className="font-semibold leading-tight">
+              {account
+                ? t("createRemote.titleConfigure")
+                : t("createRemote.titleChoose")}
+            </ModalTitle>
+            <p className="text-xs text-muted-foreground">
+              {account
+                ? t("createRemote.subtitleConfigure", {
+                    provider: brandFor(account).label,
+                  })
+                : t("createRemote.subtitleChoose")}
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("createRemote.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+
+      <div className="px-5 py-4">
+        {!account ? (
+          signedIn.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-background/40 px-4 py-8 text-center">
+              <ShieldAlert className="h-6 w-6 text-muted-foreground" />
+              <p className="text-sm font-medium">
+                {t("createRemote.noAccountsTitle")}
+              </p>
+              <p className="max-w-xs text-xs text-muted-foreground">
+                {t("createRemote.noAccountsHint")}
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              {signedIn.map((a) => {
+                const brand = brandFor(a);
+                const unsupported = UNSUPPORTED_HOSTS.has(a.host);
+                return (
+                  <Button
+                    key={a.id}
+                    type="button"
+                    variant="outline"
+                    disabled={unsupported}
+                    onClick={() => setAccount(a)}
+                    className={cn(
+                      "group h-auto w-full justify-start gap-3 rounded-xl border-border bg-background/50 p-3 text-left transition-all",
+                      "hover:border-primary/40 hover:bg-muted hover:shadow-sm",
+                      "disabled:opacity-50",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "grid size-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br text-sm font-bold uppercase text-white shadow-inner",
+                        brand.gradient,
+                      )}
+                      aria-hidden
+                    >
+                      {brand.label.slice(0, 2)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium">{brand.label}</div>
+                      <div className="truncate text-xs text-muted-foreground">
+                        {a.username ? `${a.username} · ${a.host}` : a.host}
+                      </div>
+                    </div>
+                    {unsupported && (
+                      <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+                        {t("createRemote.soon")}
+                      </span>
+                    )}
+                  </Button>
+                );
+              })}
+            </div>
+          )
+        ) : (
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <div className="grid gap-1.5">
+              <Label htmlFor="crr-name">{t("createRemote.nameLabel")}</Label>
+              <Input
+                id="crr-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="my-awesome-project"
+                spellCheck={false}
+                autoComplete="off"
+                autoFocus
+                disabled={busy}
+              />
+              {fullNamePreview && (
+                <p className="truncate text-xs text-muted-foreground">
+                  {t("createRemote.willCreate")}{" "}
+                  <span className="font-medium text-foreground">
+                    {fullNamePreview}
+                  </span>
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="crr-desc">
+                {t("createRemote.descriptionLabel")}
+              </Label>
+              <Textarea
+                id="crr-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t("createRemote.descriptionPlaceholder")}
+                rows={2}
+                disabled={busy}
+                className="resize-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                aria-pressed={isPrivate}
+                onClick={() => setIsPrivate(true)}
+                className={cn(
+                  "h-auto items-start justify-start gap-2 rounded-lg p-3 text-left transition-colors",
+                  isPrivate
+                    ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                    : "border-border bg-background/40 hover:bg-muted",
+                )}
+              >
+                <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-sm font-medium">
+                    {t("createRemote.private")}
+                    {isPrivate && <Check className="h-3.5 w-3.5 text-primary" />}
+                  </div>
+                  <div className="text-[0.7rem] text-muted-foreground">
+                    {t("createRemote.privateHint")}
+                  </div>
+                </div>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                aria-pressed={!isPrivate}
+                onClick={() => setIsPrivate(false)}
+                className={cn(
+                  "h-auto items-start justify-start gap-2 rounded-lg p-3 text-left transition-colors",
+                  !isPrivate
+                    ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                    : "border-border bg-background/40 hover:bg-muted",
+                )}
+              >
+                <Globe className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-sm font-medium">
+                    {t("createRemote.public")}
+                    {!isPrivate && (
+                      <Check className="h-3.5 w-3.5 text-primary" />
+                    )}
+                  </div>
+                  <div className="text-[0.7rem] text-muted-foreground">
+                    {t("createRemote.publicHint")}
+                  </div>
+                </div>
+              </Button>
+            </div>
+
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/40 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="text-sm font-medium">
+                  {t("createRemote.pushLabel")}
+                </div>
+                <div className="text-[0.7rem] text-muted-foreground">
+                  {t("createRemote.pushHint")}
+                </div>
+              </div>
+              <Switch
+                checked={pushAfter}
+                onCheckedChange={(v) => setPushAfter(!!v)}
+                disabled={busy}
+              />
+            </label>
+
+            <div className="flex justify-end gap-2 pt-1">
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="sm"
+                onClick={dismiss}
                 disabled={busy}
-                onClick={() => setAccount(null)}
-                aria-label={t("createRemote.backAria")}
               >
-                <ArrowLeft className="h-4 w-4" />
+                {t("createRemote.cancel")}
               </Button>
-            )}
-            <div>
-              <h2 className="font-heading text-base font-semibold leading-tight">
-                {account
-                  ? t("createRemote.titleConfigure")
-                  : t("createRemote.titleChoose")}
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {account
-                  ? t("createRemote.subtitleConfigure", {
-                      provider: brandFor(account).label,
-                    })
-                  : t("createRemote.subtitleChoose")}
-              </p>
+              <Button type="submit" size="sm" disabled={busy}>
+                {busy && <SpinIcon icon={Loader2} className="h-3.5 w-3.5" />}
+                {busy
+                  ? t("createRemote.creating")
+                  : t("createRemote.createButton")}
+              </Button>
             </div>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t("createRemote.closeAria")}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
-
-        <div className="px-5 py-4">
-          {!account ? (
-            signedIn.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-background/40 px-4 py-8 text-center">
-                <ShieldAlert className="h-6 w-6 text-muted-foreground" />
-                <p className="text-sm font-medium">
-                  {t("createRemote.noAccountsTitle")}
-                </p>
-                <p className="max-w-xs text-xs text-muted-foreground">
-                  {t("createRemote.noAccountsHint")}
-                </p>
-              </div>
-            ) : (
-              <div className="grid gap-2">
-                {signedIn.map((a) => {
-                  const brand = brandFor(a);
-                  const unsupported = UNSUPPORTED_HOSTS.has(a.host);
-                  return (
-                    <Button
-                      key={a.id}
-                      type="button"
-                      variant="outline"
-                      disabled={unsupported}
-                      onClick={() => setAccount(a)}
-                      className={cn(
-                        "group h-auto w-full justify-start gap-3 rounded-xl border-border bg-background/50 p-3 text-left transition-all",
-                        "hover:border-primary/40 hover:bg-muted hover:shadow-sm",
-                        "disabled:opacity-50",
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          "grid size-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br text-sm font-bold uppercase text-white shadow-inner",
-                          brand.gradient,
-                        )}
-                        aria-hidden
-                      >
-                        {brand.label.slice(0, 2)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium">{brand.label}</div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          {a.username ? `${a.username} · ${a.host}` : a.host}
-                        </div>
-                      </div>
-                      {unsupported && (
-                        <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-[0.65rem] uppercase tracking-wide text-muted-foreground">
-                          {t("createRemote.soon")}
-                        </span>
-                      )}
-                    </Button>
-                  );
-                })}
-              </div>
-            )
-          ) : (
-            <form
-              className="grid gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submit();
-              }}
-            >
-              <div className="grid gap-1.5">
-                <Label htmlFor="crr-name">{t("createRemote.nameLabel")}</Label>
-                <Input
-                  id="crr-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="my-awesome-project"
-                  spellCheck={false}
-                  autoComplete="off"
-                  autoFocus
-                  disabled={busy}
-                />
-                {fullNamePreview && (
-                  <p className="truncate text-xs text-muted-foreground">
-                    {t("createRemote.willCreate")}{" "}
-                    <span className="font-medium text-foreground">
-                      {fullNamePreview}
-                    </span>
-                  </p>
-                )}
-              </div>
-
-              <div className="grid gap-1.5">
-                <Label htmlFor="crr-desc">
-                  {t("createRemote.descriptionLabel")}
-                </Label>
-                <Textarea
-                  id="crr-desc"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder={t("createRemote.descriptionPlaceholder")}
-                  rows={2}
-                  disabled={busy}
-                  className="resize-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  aria-pressed={isPrivate}
-                  onClick={() => setIsPrivate(true)}
-                  className={cn(
-                    "h-auto items-start justify-start gap-2 rounded-lg p-3 text-left transition-colors",
-                    isPrivate
-                      ? "border-primary bg-primary/5 ring-1 ring-primary/30"
-                      : "border-border bg-background/40 hover:bg-muted",
-                  )}
-                >
-                  <Lock className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1 text-sm font-medium">
-                      {t("createRemote.private")}
-                      {isPrivate && <Check className="h-3.5 w-3.5 text-primary" />}
-                    </div>
-                    <div className="text-[0.7rem] text-muted-foreground">
-                      {t("createRemote.privateHint")}
-                    </div>
-                  </div>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  aria-pressed={!isPrivate}
-                  onClick={() => setIsPrivate(false)}
-                  className={cn(
-                    "h-auto items-start justify-start gap-2 rounded-lg p-3 text-left transition-colors",
-                    !isPrivate
-                      ? "border-primary bg-primary/5 ring-1 ring-primary/30"
-                      : "border-border bg-background/40 hover:bg-muted",
-                  )}
-                >
-                  <Globe className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1 text-sm font-medium">
-                      {t("createRemote.public")}
-                      {!isPrivate && (
-                        <Check className="h-3.5 w-3.5 text-primary" />
-                      )}
-                    </div>
-                    <div className="text-[0.7rem] text-muted-foreground">
-                      {t("createRemote.publicHint")}
-                    </div>
-                  </div>
-                </Button>
-              </div>
-
-              <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/40 px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium">
-                    {t("createRemote.pushLabel")}
-                  </div>
-                  <div className="text-[0.7rem] text-muted-foreground">
-                    {t("createRemote.pushHint")}
-                  </div>
-                </div>
-                <Switch
-                  checked={pushAfter}
-                  onCheckedChange={(v) => setPushAfter(!!v)}
-                  disabled={busy}
-                />
-              </label>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={dismiss}
-                  disabled={busy}
-                >
-                  {t("createRemote.cancel")}
-                </Button>
-                <Button type="submit" size="sm" disabled={busy}>
-                  {busy && <SpinIcon icon={Loader2} className="h-3.5 w-3.5" />}
-                  {busy
-                    ? t("createRemote.creating")
-                    : t("createRemote.createButton")}
-                </Button>
-              </div>
-            </form>
-          )}
-        </div>
+          </form>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

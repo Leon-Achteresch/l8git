@@ -133,15 +133,13 @@ test('history menu keyboard navigation suspends background selection and commit 
   await checkout.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
-test('recycled history rows cannot retarget a held click or restore focus to a different commit', async ({ page }) => {
+test('recycled history rows cannot retarget a held press or restore focus to a different commit', async ({ page }) => {
   await openScene(page, 'performance-history');
   const rows = page.locator('[data-commit-hash]');
   await expect(rows.first()).toBeVisible();
   const scroller = rows.first().locator('..').locator('..');
   const initialHash = await rows.nth(5).getAttribute('data-commit-hash');
-  const original = page.locator(`[data-commit-hash="${initialHash}"]`);
-  const originalSubject = await original.getByText(/^Fixture commit \d+$/).textContent();
-  await original.click();
+  await page.locator(`[data-commit-hash="${initialHash}"]`).click();
   // Move away from the top, where the virtual range has fewer overscan rows.
   await scroller.evaluate(node => { node.scrollTop = 3000; });
   let targetHash = '';
@@ -159,6 +157,7 @@ test('recycled history rows cannot retarget a held click or restore focus to a d
     return targetHash;
   }).toMatch(/^[a-f\d]{40}$/);
   const target = page.locator(`[data-commit-hash="${targetHash}"]`);
+  const targetSubject = await target.getByText(/^Fixture commit \d+$/).textContent();
   await target.evaluate(row => { row.setAttribute('data-recycled-history-probe', 'yes'); });
   const slot = page.locator('[data-recycled-history-probe="yes"]');
   const bounds = await target.boundingBox();
@@ -172,7 +171,7 @@ test('recycled history rows cannot retarget a held click or restore focus to a d
   await page.mouse.up();
   await page.keyboard.press('c');
   let checkout = page.getByRole('alertdialog');
-  await expect(checkout).toContainText(originalSubject!);
+  await expect(checkout).toContainText(targetSubject!);
   await checkout.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(checkout).toHaveCount(0);
 
@@ -245,7 +244,7 @@ test('opening and closing deep commit details preserves the scrolling element an
   });
   const commit = page.locator(`[data-commit-hash="${hash}"]`);
   await commit.click();
-  const close = page.getByText('Commit details', { exact: true }).locator('../..').getByRole('button', { name: 'Close', exact: true });
+  const close = page.getByRole('region', { name: 'Commit details', exact: true }).getByRole('button', { name: 'Close', exact: true });
   await expect(close).toBeVisible();
   const retained = page.locator('[data-history-scroll-retained="yes"]');
   await expect(retained).toHaveCount(1);

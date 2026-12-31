@@ -9,10 +9,12 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { toastError } from "@/lib/error-toast";
 import { formatDate } from "@/lib/format";
+import { onPress } from "@/lib/press";
 import type { StashEntry } from "@/lib/repo-store";
 import { useRepoStore } from "@/lib/repo-store";
 import { Archive, GitBranch, Inbox, Layers, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 
 export function StashRow({
@@ -36,8 +38,8 @@ export function StashRow({
       variant="accent"
       active={selected}
       aria-pressed={selected}
-      onClick={onSelect}
-      className="cursor-pointer items-start rounded-lg"
+      {...onPress(onSelect)}
+      className="items-start rounded-lg"
     >
       <Archive className="mt-0.5 opacity-70" />
       <div className="min-w-0 flex-1">
@@ -76,7 +78,7 @@ function StashRowMenuItems({ path, entry, onOpenBranch }: { path: string; entry:
           void (async () => {
             try {
               const out = await stashApply(path, entry.index, entry.hash);
-              toast.success(out || t("stash.toastApplyFallback"));
+              toastGitDone(t("stash.toastApplyFallback"), out);
             } catch (e) {
               toastError(String(e));
             }
@@ -93,7 +95,7 @@ function StashRowMenuItems({ path, entry, onOpenBranch }: { path: string; entry:
           void (async () => {
             try {
               const out = await stashPop(path, entry.index, entry.hash);
-              toast.success(out || t("stash.toastPopFallback"));
+              toastGitDone(t("stash.toastPopFallback"), out);
             } catch (e) {
               toastError(String(e));
             }

@@ -394,7 +394,7 @@ function PrefToggleRow({
           {icon}
         </div>
         <div>
-          <Label htmlFor={id} className="cursor-pointer text-sm font-medium">
+          <Label htmlFor={id} className="text-sm font-medium">
             {title}
           </Label>
           <p className="text-xs text-muted-foreground mt-0.5">{hint}</p>
@@ -775,7 +775,7 @@ export function SidebarCustomizeSection() {
                 >
                   <div className="flex items-center gap-3">
                     <span className="text-muted-foreground">{icon}</span>
-                    <Label htmlFor={`section-${id}`} className="cursor-pointer text-sm font-medium">
+                    <Label htmlFor={`section-${id}`} className="text-sm font-medium">
                       {t(labelKey)}
                     </Label>
                   </div>

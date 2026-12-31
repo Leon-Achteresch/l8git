@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { toastError } from "@/lib/error-toast";
+import { onPress } from "@/lib/press";
 import { repoAvatarHue, repoInitialChar } from "@/lib/repo-avatar";
 import { useRepoGroupsStore } from "@/lib/repo-groups-store";
 import { useRepoStore } from "@/lib/repo-store";
@@ -275,10 +276,12 @@ export const RepoTab = memo(function RepoTab({
             ref={setNodeRef}
             style={style}
             type="button"
-            onClick={() => {
+            {...onPress((event) => {
+              event.preventDefault();
+              if (event.detail > 0 && !active) (document.activeElement as HTMLElement | null)?.blur();
               useRepoStore.getState().setActive(path);
               void router.navigate({ to: "/" });
-            }}
+            })}
             onAuxClick={(e) => {
               if (e.button === 1) useRepoStore.getState().removeRepo(path);
             }}
@@ -286,6 +289,7 @@ export const RepoTab = memo(function RepoTab({
             aria-label={isRail ? label : undefined}
             data-repo-path={path}
             data-active={active || undefined}
+            aria-current={active || undefined}
             {...attributes}
             {...listeners}
             className={cn(
@@ -373,7 +377,7 @@ export const RepoTab = memo(function RepoTab({
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem
-            onSelect={() => void useRepoStore.getState().reload(path)}
+            onSelect={() => void useRepoStore.getState().reload(path, true)}
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {t("repoTab.reload")}

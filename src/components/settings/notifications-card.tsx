@@ -82,7 +82,7 @@ export function NotificationsCard() {
           <div className="space-y-1">
             <Label
               htmlFor="notifications-enabled"
-              className="cursor-pointer text-sm font-medium text-foreground"
+              className="text-sm font-medium text-foreground"
             >
               {t("notifications.enableLabel")}
             </Label>
@@ -105,7 +105,7 @@ export function NotificationsCard() {
               <div className="space-y-1">
                 <Label
                   htmlFor={`notifications-${kind}`}
-                  className="cursor-pointer text-sm font-medium text-foreground"
+                  className="text-sm font-medium text-foreground"
                 >
                   {t(KIND_LABELS[kind].label)}
                 </Label>

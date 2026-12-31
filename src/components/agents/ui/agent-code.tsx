@@ -4,6 +4,7 @@ import {
   Fragment,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { tokenizeAgentCode } from "@/lib/agents/agent-code-highlighter";
@@ -29,7 +30,7 @@ export interface AgentCodeLineProps {
   className?: string;
 }
 
-const MAX_HIGHLIGHT_CHARS = 80_000;
+export const MAX_HIGHLIGHT_CHARS = 80_000;
 
 // Token colours become one shared class per light/dark pair instead of inline
 // custom properties on every span: identical spans can then share computed
@@ -143,6 +144,7 @@ export function useAgentCodeTokens(
     language: AgentCodeLanguage;
     lines: AgentCodeTokenLines;
   } | null>(cached ? { code, language, lines: cached } : null);
+  const requested = useRef("");
 
   useEffect(() => {
     if (!enabled || !code || code.length > MAX_HIGHLIGHT_CHARS) {
@@ -156,6 +158,8 @@ export function useAgentCodeTokens(
     }
 
     let cancelled = false;
+    const growing = requested.current !== "" && code !== requested.current && code.startsWith(requested.current);
+    requested.current = code;
     const timer = window.setTimeout(() => {
       void tokenizeAgentCode(code, language)
         .then((lines) => {
@@ -164,9 +168,9 @@ export function useAgentCodeTokens(
           setResult({ code, language, lines });
         })
         .catch(() => {
-          if (!cancelled) setResult(null);
+          if (!cancelled) setResult({ code, language, lines: [] });
         });
-    }, HIGHLIGHT_DEBOUNCE_MS);
+    }, growing ? HIGHLIGHT_DEBOUNCE_MS : 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

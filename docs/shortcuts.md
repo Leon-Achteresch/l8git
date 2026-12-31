@@ -20,12 +20,20 @@
 | `Mod+,` | Settings |
 | `F1` | Help & workflows |
 | `Mod+/` | Show keyboard shortcuts |
+| `Mod+Alt+↑` | Push |
+| `Mod+Alt+↓` | Pull |
+| `Mod+Alt+Shift+↓` | Fetch |
+| `Mod+Shift+S` | Stash… |
+
+The menu bar on macOS lists the app's commands with their current shortcuts.
 
 ## Navigation
 
 | Shortcut | Action |
 |----------|--------|
 | `Mod+1` … `Mod+8` | Switch to sidebar panel 1 to 8 |
+| `Mod+9` | Write the commit message |
+| `Mod+F` | Search the commits, or the page that is open |
 
 The slots follow the order of the panels in the sidebar, so they respect the reordering and hiding you configure under **Settings → Sidebar**.
 
@@ -49,6 +57,7 @@ Active while the commit panel has focus.
 | `[` | Previous hunk |
 | `]` | Next hunk |
 | `Escape` | Clear the line selection |
+| `Mod+Alt+F` | Filter files |
 
 ## Branch sidebar
 
@@ -82,6 +91,22 @@ These are fixed keys inside specific surfaces:
 | `D` | drop |
 | `Alt+↑` / `Alt+↓` | Move the commit up or down |
 | `↑` / `↓` | Move between commits |
+
+**Commit panel**
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Move between files; with `Shift` select a range |
+| `Space` / `Enter` | Stage or unstage the selection |
+| `Backspace` / `Delete` | Discard the selection, after a confirmation |
+| `→` / `←` | Go to the diff / back to the file list |
+| `Mod+Enter` | Commit |
+
+**Everywhere**
+
+| Key | Action |
+|-----|--------|
+| `Mod++` / `Mod+-` | Make the interface larger or smaller |
 
 **Search and command palette**
 

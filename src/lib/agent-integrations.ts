@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ComponentType } from "react";
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
 
 import { AGENT_PROVIDERS } from "@/lib/agents/provider-registry";
 import { useTerminalStore, type TerminalTab } from "@/lib/terminal-store";
@@ -56,8 +57,8 @@ export function launchAgent(
 }
 
 /** Integration ids whose CLI exists on this machine; null = not detected yet. */
-export const useInstalledAgents = create<{ installed: Set<string> | null }>()(
-  () => ({ installed: null }),
+export const useInstalledAgents = create(
+  persist<{ installed: string[] | null }>(() => ({ installed: null }), { name: "l8git-installed-agents" }),
 );
 
 let detectStarted = false;
@@ -69,11 +70,8 @@ export function detectInstalledAgents(): void {
     commands: AGENT_INTEGRATIONS.map(bin),
   })
     .then((found) => {
-      const set = new Set(found);
       useInstalledAgents.setState({
-        installed: new Set(
-          AGENT_INTEGRATIONS.filter((i) => set.has(bin(i))).map((i) => i.id),
-        ),
+        installed: AGENT_INTEGRATIONS.filter((i) => found.includes(bin(i))).map((i) => i.id),
       });
     })
     .catch(() => {
@@ -131,7 +129,7 @@ export const useProviderReadiness = create<{
 export async function refreshProviderReadiness(integration: AgentIntegration): Promise<ProviderReadinessStatus> {
   const bin = integration.command.split(" ")[0];
   const installed = useInstalledAgents.getState().installed;
-  const binaryFound = installed ? installed.has(integration.id) : null;
+  const binaryFound = installed ? installed.includes(integration.id) : null;
 
   if (bin !== "claude") {
     const status = deriveProviderReadiness({ binaryFound, versionStatus: null, authenticated: null });

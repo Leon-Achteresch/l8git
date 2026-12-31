@@ -400,3 +400,5 @@ pub use blame::*;
 mod commit_scan;
 mod stats;
 pub use stats::*;
+mod time_travel;
+pub use time_travel::*;

@@ -37,7 +37,7 @@ export async function reloadAmState(path: string): Promise<AmState> {
 
 async function refreshRepo(path: string) {
   const repo = useRepoStore.getState();
-  await Promise.all([repo.reload(path), repo.reloadStatus(path), reloadAmState(path)]);
+  await Promise.all([repo.reload(path, true), repo.reloadStatus(path), reloadAmState(path)]);
 }
 
 async function withRefresh<T>(path: string, run: () => Promise<T>): Promise<T> {

@@ -23,6 +23,7 @@ import { useUiStore } from "@/lib/ui-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { useHotkeys } from "@tanstack/react-hotkeys";
 import {
   AlertTriangle,
   CheckSquare,
@@ -36,7 +37,18 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+} from "react";
 import { useBranchRestore } from "@/lib/github-ui/branch-context";
 import { useRepoStore } from "@/lib/repo-store";
 import { flushSync } from "react-dom";
@@ -46,15 +58,21 @@ import { FolderRow } from "./commit-panel-folder-row";
 import { filePathFilter } from "@/lib/file-path-filter";
 import { buildChangeTree, flattenChangeTree, type ChangeTreeNode } from "@/lib/change-tree";
 import { useCommitPrefs } from "@/lib/commit-prefs";
-import { previousPathForRow, type ChangeRow } from "./commit-panel-types";
+import { previousPathForRow, rowId, type ChangeRow } from "./commit-panel-types";
+import { useHotkeyBindings } from "@/lib/hotkey-prefs";
+import { listNavigationIndex } from "@/lib/list-navigation";
+import { outsideOverlay } from "@/lib/open-layers";
 import { rowStagingAction, stagingPaths } from "@/lib/commit-actions";
 import { Illustration } from "@/components/ui/illustration";
 import { ChevronDown as ChevronDownData, ChevronRight as ChevronRightData } from "lucide";
 import { MorphIcon } from "@/components/ui/morph-icon";
+import { onPress } from "@/lib/press";
 
 type SectionId = "conflicts" | "staged" | "unstaged";
 
 const filesViewport = rememberedViewport();
+
+export type FileListHandle = { focusSelection: () => void };
 
 type ListItem =
   | { type: "header"; id: SectionId; label: string; count: number; conflict?: boolean }
@@ -72,6 +90,12 @@ const HEADER_HEIGHT_PX = 34;
 const ROW_HEIGHT_PX = 36;
 const CONFLICT_ROW_HEIGHT_PX = 36;
 const FOLDER_ROW_HEIGHT_PX = 28;
+
+const changeRowOf = (item: ListItem | undefined) =>
+  item?.type === "row" || item?.type === "conflict-row" ? item.row : undefined;
+
+const findRowElement = (scroller: HTMLElement | null, id: string) =>
+  scroller?.querySelector<HTMLElement>(`[data-change-row-id="${CSS.escape(id)}"]`) ?? null;
 
 function menuRowAtElement(element: HTMLElement, items: readonly ListItem[]): ChangeRow | undefined {
   const index = element.parentElement?.dataset.index;
@@ -161,6 +185,7 @@ function buildListItems(
 }
 
 function VirtualFileListInner({
+  ref,
   conflictRows,
   stagedRows,
   unstagedRows,
@@ -181,6 +206,7 @@ function VirtualFileListInner({
   onDiscardPaths,
   onVisibleRowsChange,
 }: {
+  ref?: Ref<FileListHandle>;
   conflictRows: ChangeRow[];
   stagedRows: ChangeRow[];
   unstagedRows: ChangeRow[];
@@ -191,7 +217,7 @@ function VirtualFileListInner({
   onStageAll?: () => void;
   onUnstageAll?: () => void;
   onDiscardAllStaged?: () => void;
-  onSelect: (id: string, shiftKey: boolean) => void;
+  onSelect: (id: string, shiftKey: boolean, settle?: boolean) => void;
   onToggle: (entry: StatusEntry, rowId: string) => void;
   onDiscard: (rowId: string) => void;
   onBlame: (path: string) => void;
@@ -213,6 +239,20 @@ function VirtualFileListInner({
     saveRepoViewState(activePath, { fileList: { query: searchQuery, collapsed, collapsedFolders } });
   }, [activePath, searchQuery, collapsed, collapsedFolders]);
   const treeView = useCommitPrefs((s) => s.fileTreeView);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const viewportRef = useRef<FileListHandle>(null);
+  useImperativeHandle(ref, () => ({ focusSelection: () => viewportRef.current?.focusSelection() }));
+  const bindings = useHotkeyBindings();
+  useHotkeys([
+    {
+      hotkey: bindings.commitFilterFiles,
+      callback: outsideOverlay(() => {
+        filterRef.current?.focus();
+        filterRef.current?.select();
+      }),
+      options: { meta: { name: t("hotkeys.commitFilterFiles") } },
+    },
+  ]);
 
   const toggleFolder = useCallback((id: string) => {
     setCollapsedFolders((prev) => {
@@ -280,12 +320,7 @@ function VirtualFileListInner({
   );
 
   useEffect(() => {
-    if (!onVisibleRowsChange) return;
-    const ids: string[] = [];
-    for (const item of listItems) {
-      if (item.type === "row" || item.type === "conflict-row") ids.push(item.row.id);
-    }
-    onVisibleRowsChange(ids);
+    onVisibleRowsChange?.(listItems.flatMap((item) => changeRowOf(item)?.id ?? []));
   }, [listItems, onVisibleRowsChange]);
 
   const scrollContext = useMemo(
@@ -320,11 +355,22 @@ function VirtualFileListInner({
         </Button>
         <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40" aria-hidden />
         <Input
+          ref={filterRef}
           type="text"
           variant="bare"
           inputSize="xs"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              flushSync(() => setSearchQuery(""));
+              viewportRef.current?.focusSelection();
+            } else if (event.key === "ArrowDown") {
+              event.preventDefault();
+              viewportRef.current?.focusSelection();
+            }
+          }}
           placeholder={`${t("commitPanel.fileListFilter")} (*.ts)`}
           aria-label={t("commitPanel.fileListFilter")}
           className="flex-1"
@@ -401,6 +447,7 @@ function VirtualFileListInner({
         </Empty>
       ) : (
         <VirtualFileViewport
+          ref={viewportRef}
           listItems={listItems}
           stagedRowsCount={stagedRows.length}
           filteredStagedRows={filteredStagedRows}
@@ -441,6 +488,7 @@ function VirtualFileListInner({
 // Keep the virtualizer inside its own memoized viewport so scrolling the file
 // list does not re-render the toolbar, filter input, or section-memo pipeline.
 const VirtualFileViewport = memo(function VirtualFileViewport({
+  ref,
   listItems,
   stagedRowsCount,
   filteredStagedRows,
@@ -473,6 +521,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   onUnstagePaths,
   onDiscardPaths,
 }: {
+  ref?: Ref<FileListHandle>;
   listItems: ListItem[];
   stagedRowsCount: number;
   filteredStagedRows: ChangeRow[];
@@ -496,7 +545,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   onStageAll?: () => void;
   onUnstageAll?: () => void;
   onDiscardAllStaged?: () => void;
-  onSelect: (id: string, shiftKey: boolean) => void;
+  onSelect: (id: string, shiftKey: boolean, settle?: boolean) => void;
   onToggle: (entry: StatusEntry, rowId: string) => void;
   onDiscard: (rowId: string) => void;
   onBlame: (path: string) => void;
@@ -506,6 +555,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   onDiscardPaths?: (paths: string[], worktreeOnly: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const openMergeEditor = useUiStore((s) => s.openMergeEditor);
   const scrollerRef = useRef<HTMLDivElement>(null);
   // One dormant menu belongs to the list. Virtual rows stay ordinary DOM until a
   // user opens a menu, rather than mounting Radix providers for every scroll step.
@@ -578,10 +628,84 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
     virtualItems.map((vi) => vi.key),
     (i) => listItems[virtualItems[i].index]?.type === "row",
   );
+  const pendingFocusRef = useRef<string | null>(null);
+  const focusPendingRow = () => {
+    const id = pendingFocusRef.current;
+    const scroller = scrollerRef.current;
+    if (id === null || !scroller) return false;
+    const active = document.activeElement;
+    if (active && active !== document.body && !scroller.contains(active)) {
+      pendingFocusRef.current = null;
+      return false;
+    }
+    const index = listItems.findIndex((item) => changeRowOf(item)?.id === id);
+    if (index < 0) return false;
+    virtualizer.scrollToIndex(index, { align: "auto" });
+    const row = findRowElement(scroller, id);
+    if (!row) return false;
+    pendingFocusRef.current = null;
+    row.focus({ preventScroll: true });
+    return true;
+  };
+  const focusRow = (id: string) => {
+    pendingFocusRef.current = id;
+    focusPendingRow();
+  };
+  useImperativeHandle(ref, () => ({
+    focusSelection: () => {
+      const rows = listItems.flatMap((item) => changeRowOf(item) ?? []);
+      const target = rows.find((row) => row.id === selectedRowId) ?? rows[0];
+      if (!target) return;
+      scrollerRef.current?.focus({ preventScroll: true });
+      if (target.id !== selectedRowId) onSelect(target.id, false);
+      focusRow(target.id);
+    },
+  }));
+
+  const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    pendingFocusRef.current = null;
+    const target = event.target as HTMLElement;
+    const element = target.closest<HTMLElement>("[data-change-row-id]");
+    const id = element?.dataset.changeRowId ?? selectedRowId;
+    const rows = listItems.flatMap((item) => changeRowOf(item) ?? []);
+    const index = rows.findIndex((row) => row.id === id);
+    const visible = virtualizer.range;
+    const next = listNavigationIndex(event.key, index, rows.length, visible ? visible.endIndex - visible.startIndex : 1);
+    if (next !== undefined) {
+      event.preventDefault();
+      if (next === index) return;
+      onSelect(rows[next].id, event.shiftKey, event.repeat);
+      focusRow(rows[next].id);
+      return;
+    }
+    const row = rows[index];
+    if (!row || (target !== event.currentTarget && !element)) return;
+    if (event.key === "Backspace" || event.key === "Delete") {
+      event.preventDefault();
+      onDiscard(row.id);
+      return;
+    }
+    if ((event.key !== " " && event.key !== "Enter") || target.closest("button")) return;
+    event.preventDefault();
+    if (row.sector === "conflict") {
+      openMergeEditor(activePath, row.path);
+      return;
+    }
+    if (event.repeat || !rowStagingAction(row)) return;
+    const moved = multiSelectedIds.has(row.id) ? multiSelectedIds : new Set([row.id]);
+    const stays = (other: ChangeRow) => other.sector === row.sector && !moved.has(other.id);
+    const neighbour = rows.slice(index + 1).find(stays) ?? rows.slice(0, index).reverse().find(stays);
+    onToggle(row.entry, row.id);
+    if (neighbour) onSelect(neighbour.id, false);
+    focusRow(neighbour?.id ?? rowId(row.path, row.sector === "staged" ? "unstaged" : "staged"));
+  };
+  const selectedMounted = virtualItems.some((vi) => changeRowOf(listItems[vi.index])?.id === selectedRowId);
   // Recycled DOM must never leave focus pointing at a different file. Keep the
   // exact logical row focused while it remains visible; otherwise release it.
   // This runs before the browser can deliver another keyboard activation.
   useLayoutEffect(() => {
+    if (focusPendingRow()) return;
     const focused = focusedRowRef.current;
     if (!focused) return;
     if (!focused.element.isConnected || focused.element !== document.activeElement) {
@@ -606,7 +730,11 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
         <>
         <div
           ref={scrollerRef}
-          className="min-h-0 flex-1 overflow-y-auto"
+          role="group"
+          aria-label={t("commitPanel.changes")}
+          tabIndex={selectedMounted ? -1 : 0}
+          onKeyDown={onListKeyDown}
+          className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
           // The surrounding flex layout owns this viewport's size. Virtual row
           // changes must not invalidate intrinsic layout across the application.
           // Browser anchoring must not follow a recycled slot to a different file.
@@ -658,6 +786,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
           }}
           onPointerDownCapture={(event) => {
             cancelLongPress();
+            pendingFocusRef.current = null;
             const target = findMenuRow(event.target);
             pressedRowRef.current = target ? { rowId: target.row.id, ownerPath: activePath, pointerId: event.pointerId, cancelled: false } : null;
             if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
@@ -698,7 +827,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
                     className="sticky top-0 z-10 bg-background"
                   >
                     <div
-                      className="group flex h-full cursor-pointer items-center justify-between pl-2.5 pr-2 hover:bg-muted/40"
+                      className="group flex h-full items-center justify-between pl-2.5 pr-2 hover:bg-muted/40"
                       onClick={() => toggleSection(item.id)}
                     >
                       <span className="flex items-center gap-1.5">
@@ -860,12 +989,12 @@ function ConflictRowWithPath({
 
   return (
     <div
-      onClick={(e) => {
-        if (e.shiftKey) e.preventDefault();
-        onSelect(row.id, e.shiftKey);
-      }}
+      data-change-row-id={row.id}
+      aria-current={selected || undefined}
+      tabIndex={selected ? 0 : -1}
+      {...onPress((e) => onSelect(row.id, e.shiftKey))}
       className={
-        "group relative flex h-full cursor-pointer select-none items-center gap-2 px-4 py-1.5 text-sm transition-colors " +
+        "group relative flex h-full select-none items-center gap-2 px-4 py-1.5 text-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary " +
         (selected
           ? "bg-git-modified/15 text-foreground before:absolute before:left-0 before:top-0 before:h-full before:w-[2px] before:bg-git-modified"
           : "text-muted-foreground hover:bg-git-modified/10")

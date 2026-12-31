@@ -10,7 +10,7 @@ Changes are split into **Staged** and **Unstaged** sections, with untracked file
 
 Per file you can:
 
-- stage or unstage it
+- stage or unstage it with its checkbox, `Space` or `Enter`
 - discard its changes (with a confirmation — this cannot be undone)
 - discard several selected files at once, or all staged changes
 - show Git blame
@@ -104,7 +104,24 @@ The summary records resolved commit hashes and pins file diffs to those hashes. 
 
 History search applies message, author, date and path filters together. Message search includes commit bodies. Advanced filters validate the date range before applying it, and date shortcuts fill the range. Named saved searches retain filters per repository, including selected branch scope. Failed pagination preserves loaded commits and offers a retry.
 
-Open a commit to inspect its changed files. For commits with six or more files, the search field accepts part of a path or a suffix such as `*.tar.gz`. Renamed files match both their original and current paths. Use the arrow keys to change the displayed file while typing, Enter to open the first match, or Escape to clear the filter. With a file row focused, Home and End select the first and last match, and Page Up and Page Down move by one screen.
+Open a commit to see its subject, description, author, date, hash (click to copy), branches and tags, and its changed files. The **⋯** menu next to the subject explains the commit with AI and shows its metadata, your local Git note and, on GitHub, the decision trail. For commits with six or more files, the search field accepts part of a path or a suffix such as `*.tar.gz`. Renamed files match both their original and current paths. Use the arrow keys to change the displayed file while typing, Enter to open the first match, or Escape to clear the filter. With a file row focused, Home and End select the first and last match, and Page Up and Page Down move by one screen.
+
+### Repo time travel
+
+Open **Repo time travel** from the toolbar, **Tools** or the command palette. The slider moves through the commits of the current branch, and the file tree grows and shrinks to the exact state of each commit. Color the files by hotspots (how often they changed so far) or by their last author. **Open commit** shows the commit in the usual commit view.
+
+| Key | Action |
+|-----|--------|
+| `Space` | Play or pause |
+| `R` | Play backward or pause |
+| `←` / `→` | Previous or next commit; with `Shift` ten commits |
+| `Home` / `End` | First or latest commit |
+| `+` / `-` | Change the speed |
+
+- The ride follows the main line (first parent). A merge counts as one step and shows the author of the merge commit.
+- A rename appears as one deleted and one added file.
+- At most the latest 10,000 commits or 400,000 file changes are loaded. Repositories with more than 400,000 files are refused.
+- **Save video** records the whole ride in real time, 8 to 30 seconds at 1280×720. The file stays on your device. The format is MP4 where the web view supports it, otherwise WebM. If the web view cannot record, usually on Linux, the button is disabled and the view says so.
 
 ## Explaining a diff
 

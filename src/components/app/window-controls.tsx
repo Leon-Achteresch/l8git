@@ -3,6 +3,7 @@ import { Copy, Minus, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { closeWindow } from "@/lib/close-window";
 import { cn } from "@/lib/utils";
 
 const IS_TAURI =
@@ -12,7 +13,7 @@ async function runWindowAction(action: "minimize" | "toggleMaximize" | "close") 
   const win = getCurrentWindow();
   if (action === "minimize") await win.minimize();
   else if (action === "toggleMaximize") await win.toggleMaximize();
-  else await win.close();
+  else await closeWindow();
 }
 
 export function WindowControls() {
@@ -39,7 +40,7 @@ export function WindowControls() {
   if (!IS_TAURI) return null;
 
   const base =
-    "inline-flex h-full w-[46px] items-center justify-center text-muted-foreground transition-colors cursor-pointer hover:bg-muted hover:text-foreground";
+    "inline-flex h-full w-[46px] items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
   return (
     <div

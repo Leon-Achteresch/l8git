@@ -36,7 +36,7 @@ function forgetRemovedWorktree(path: string): void {
 
 async function refreshAfterStep(basePath: string): Promise<void> {
   const store = useRepoStore.getState();
-  await Promise.all([store.reload(basePath), store.reloadStatus(basePath), store.reloadMergeState(basePath), store.reloadWorktrees(basePath)]);
+  await Promise.all([store.reload(basePath, true), store.reloadStatus(basePath), store.reloadMergeState(basePath), store.reloadWorktrees(basePath)]);
 }
 
 export function AgentReviewFinishDialog({ open, onOpenChange, worktreePath, basePath, sessionBranch, baseBranch, worktreeCreatedAt, hasUncommitted, onFinished }: {
@@ -159,7 +159,7 @@ export function AgentReviewFinishDialog({ open, onOpenChange, worktreePath, base
           {state.checkError ? <p role="status" className="text-[0.6875rem] text-git-modified">{localizeError(state.checkError)}</p> : null}
           {busy ? <p className="text-[0.6875rem] text-git-modified">{t("agentReview.agentBusy")}</p> : null}
           {!state.worktreeRemoved && mergeStep.status !== "done" ? (
-            <label className="flex cursor-pointer items-start gap-2 text-[0.6875rem] leading-relaxed">
+            <label className="flex items-start gap-2 text-[0.6875rem] leading-relaxed">
               <Checkbox checked={reviewed} disabled={locked || !state.summary} onCheckedChange={(checked) => controller.markReviewed(checked === true)} className="mt-0.5" />
               {t("agentReviewFinish.reviewed")}
             </label>

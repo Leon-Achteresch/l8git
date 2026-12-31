@@ -11,6 +11,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
+import { modalOpen } from "@/lib/open-layers";
 import { useTerminalStore } from "@/lib/terminal-store";
 import { cn } from "@/lib/utils";
 import { SpinIcon } from "@/components/motion/kit";
@@ -41,7 +42,9 @@ export function InAppTerminalLayout({
   useHotkeys([
     {
       hotkey: bindings.terminalToggle,
-      callback: () => toggleVisible(path),
+      callback: () => {
+        if (!modalOpen()) toggleVisible(path);
+      },
       options: {
         enabled: !!path,
         ignoreInputs: false,
@@ -92,10 +95,12 @@ export function InAppTerminalLayout({
         <>
           <ResizableHandle
             withHandle
+            data-transient
             className="z-20 bg-transparent transition-colors duration-200 hover:bg-primary/15"
           />
           <ResizablePanel
             id="in-app-terminal-area"
+            data-transient
             defaultSize={`${terminalPct}%`}
             minSize="10%"
             maxSize="70%"

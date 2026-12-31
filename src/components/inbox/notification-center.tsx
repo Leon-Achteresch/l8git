@@ -160,7 +160,7 @@ export function NotificationCard({
           onOpen(item.id);
         }}
         className={cn(
-          "group/item relative flex cursor-pointer gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+          "group/item relative flex gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
           "hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
           unread && "bg-primary/[0.05]",
         )}

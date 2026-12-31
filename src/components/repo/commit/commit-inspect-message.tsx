@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { parseCommitInspectMetadata } from "@/lib/commit-inspect-metadata";
+import { parseCommitInspectMetadata, rawCommitHeader } from "@/lib/commit-inspect-metadata";
 import { cn } from "@/lib/utils";
 
 export function CommitInspectMessage({ message }: { message: string }) {
@@ -10,12 +10,7 @@ export function CommitInspectMessage({ message }: { message: string }) {
   // Keyed by message so the next commit opens collapsed again.
   const [openFor, setOpenFor] = useState<string | null>(null);
   const open = openFor === message;
-  // The raw header without the message, which is shown formatted above it.
-  const lines = message.split(/\r?\n/);
-  const messageStart = lines.findIndex((line) => line.startsWith("    "));
-  const rawHeader = (messageStart === -1 ? lines : lines.slice(0, messageStart))
-    .join("\n")
-    .trim();
+  const rawHeader = rawCommitHeader(message);
   const { hash, author, date, subject, body } =
     parseCommitInspectMetadata(message);
   const parsedDate = date ? new Date(date) : null;

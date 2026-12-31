@@ -21,7 +21,6 @@ test('regular commit search focuses the full SHA-256 row and isolates delayed re
   await expect.poll(() => page.evaluate(() => window.__L8GIT_TEST_CALLS__!.findLast(
     call => call.command === 'repo_commit_inspect',
   )?.args?.commit)).toBe(fullId);
-  await page.getByTitle(/^Café UTF-8\s+Show metadata$/).click();
   await expect(page.getByText('Crème et déjà vu.', { exact: true })).toBeVisible();
   await search.fill('g'.repeat(64));
   await expect(page.getByTitle('0 matches', { exact: true })).toBeVisible();

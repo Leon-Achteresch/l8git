@@ -6,13 +6,13 @@ import {
 } from "@/components/ui/context-menu";
 import { useRowT } from "@/lib/i18n";
 import { listNavigationIndex } from "@/lib/list-navigation";
+import { onPress } from "@/lib/press";
 import { useRecycledRows } from "@/lib/recycled-rows";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { cn } from "@/lib/utils";
 import { useSkipTransitionOnRecycle, useVirtualPoolSlots } from "@/lib/virtual-pool";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Columns2, FileCode2, GitCommitHorizontal, Undo2 } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -24,9 +24,11 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import type { CommitChangedFile } from "./commit-inspect-file-item";
+import type { CommitChangedFile } from "@/lib/commit-details";
+import { FilePathLabel, PATH_DETAIL } from "./file-path-label";
+import { GIT_TONE } from "./git-tone";
 
-const ROW_HEIGHT_PX = 24;
+export const ROW_HEIGHT_PX = 24;
 
 export type InspectFileRowsHandle = {
   moveSelection: (event: KeyboardEvent, fromFilter: boolean) => void;
@@ -181,18 +183,15 @@ export const InspectFileRows = memo(function InspectFileRows({
         {menuFile !== null && (
           <ContextMenuContent>
             <ContextMenuItem onSelect={() => onBlame?.(menuFile)} disabled={!onBlame}>
-              <GitCommitHorizontal className="size-3.5" />
               {t("commitPanel.fileRowBlame")}
             </ContextMenuItem>
             {onExternalDiff && (
               <ContextMenuItem onSelect={() => onExternalDiff(menuFile)}>
-                <Columns2 className="size-3.5" />
                 {t("externalTools.openDiff")}
               </ContextMenuItem>
             )}
             {onDiscardFile && (
               <ContextMenuItem variant="destructive" onSelect={() => onDiscardFile(menuFile)}>
-                <Undo2 className="size-3.5" />
                 {t("commitInspect.fileResetMenu")}
               </ContextMenuItem>
             )}
@@ -223,55 +222,39 @@ const InspectFileRow = memo(function InspectFileRow({
   const t = useRowT();
   const rowRef = useRef<HTMLButtonElement>(null);
   useSkipTransitionOnRecycle(rowRef, file.path);
-  const separator = file.path.lastIndexOf("/") + 1;
-  const name = file.path.slice(separator);
-  const directory = file.path.slice(0, separator);
+  const title = file.previous_path ? `${file.previous_path} → ${file.path}` : file.path;
   return (
     <button
       ref={rowRef}
       type="button"
-      onClick={() => onSelectFile(file.path)}
+      tabIndex={0}
+      {...onPress(() => onSelectFile(file.path))}
       data-index={index}
       data-file-path={file.path}
       style={{ height, transform: `translateY(${start}px)` }}
       aria-pressed={active}
-      title={file.previous_path ? `${file.previous_path} → ${file.path}` : file.path}
+      title={title}
       className={cn(
-        "group absolute inset-x-0 top-0 flex w-full min-w-0 select-none items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        active
-          ? "bg-background text-foreground shadow-xs"
-          : "text-muted-foreground hover:bg-muted/60",
+        "absolute inset-x-0 top-0 flex w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[0.8125rem] outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        active ? "bg-accent" : "hover:bg-muted",
       )}
     >
-      <FileCode2
-        className={cn(
-          "size-3.5 shrink-0",
-          active ? "text-foreground" : "text-muted-foreground/60",
+      <FilePathLabel path={file.path} title={null} className="flex-1">
+        {file.previous_path && (
+          <span className={PATH_DETAIL}>{t("pr.previousPath", { path: file.previous_path })}</span>
         )}
-      />
-      <span className="min-w-0 flex-1 truncate text-xs">
-        <span className="font-medium">{name}</span>
-        {file.previous_path && <span className="ml-1.5 text-[10px] text-muted-foreground">{t("pr.previousPath", { path: file.previous_path })}</span>}
-        {directory && (
-          <span className="ml-1.5 text-[10px] text-muted-foreground/70">
-            {directory}
-          </span>
-        )}
-      </span>
+      </FilePathLabel>
+      {file.untracked && <span className="shrink-0 text-xs text-muted-foreground">{t("audit.untracked")}</span>}
       {!statsUnavailable && (
-        <span className="hidden shrink-0 gap-1.5 @[12rem]:flex font-mono text-[10px] tabular-nums">
+        <span className="flex shrink-0 gap-1.5 text-xs tabular-nums">
           {file.binary ? (
             <span className="text-muted-foreground">
               {t("commitInspect.binaryBadge")}
             </span>
           ) : (
             <>
-              <span className="text-git-added">
-                +{file.additions}
-              </span>
-              <span className="text-git-removed">
-                −{file.deletions}
-              </span>
+              <span className={GIT_TONE.added}>+{file.additions}</span>
+              <span className={GIT_TONE.removed}>−{file.deletions}</span>
             </>
           )}
         </span>

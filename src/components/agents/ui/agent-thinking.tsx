@@ -78,7 +78,7 @@ export function AgentThinkingBlock({
 }) {
   return (
     <details open={defaultOpen} className={cn("group text-sm", className)}>
-      <summary className="flex cursor-pointer list-none items-center gap-2 text-muted-foreground marker:hidden">
+      <summary className="flex list-none items-center gap-2 text-muted-foreground marker:hidden">
         <span className="text-foreground">{redacted ? "Geschützter Gedankengang" : "Thinking"}</span>
         {!completed ? <AgentThinking label="" seconds={undefined} className="gap-1" /> : null}
         <ChevronDown

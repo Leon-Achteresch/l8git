@@ -129,7 +129,7 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         if (activeCard) closeCard();
         else if (previous) backToOrigin();
         else onClose();
@@ -177,7 +177,7 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
   const fileDir = displayedFile ? displayedFile.split("/").slice(0, -1).join("/") : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+    <div data-transient className="fixed inset-0 z-50 flex flex-col bg-background">
       <AppHeader />
 
       <div className="flex shrink-0 items-center gap-3 border-b border-border/60 bg-card/60 px-4 py-2.5">
@@ -298,6 +298,7 @@ function BlameContext({ path, initialFile, initialSearch = "", onClose }: GitBla
               <Search className="h-3 w-3 shrink-0 text-muted-foreground/50" />
               <Input
                 ref={filterRef}
+                data-page-search
                 type="text"
                 variant="bare"
                 inputSize="xs"

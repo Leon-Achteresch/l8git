@@ -2,6 +2,7 @@ import { worktreePathParts } from "@/lib/worktree-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type WorktreeEntry } from "@/lib/repo-store";
 import { open as pickDirectory } from "@tauri-apps/plugin-dialog";
@@ -64,54 +65,46 @@ export function WorktreeMoveDialog({
   const { name: entryName } = worktreePathParts(entry.path);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("worktreeMove.aria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onClick={dismiss}
-    >
-      <div className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold">{t("worktreeMove.title")}</h2>
-            <p className="text-[0.6875rem] text-muted-foreground">{entryName}</p>
+    <Modal label={t("worktreeMove.aria")} onClose={dismiss}>
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <div>
+          <ModalTitle className="font-semibold">{t("worktreeMove.title")}</ModalTitle>
+          <p className="text-[0.6875rem] text-muted-foreground">{entryName}</p>
+        </div>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeMove.closeAria")}>
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+
+      <form onSubmit={(e) => void submit(e)} className="grid gap-3">
+        <div className="grid gap-1">
+          <Label htmlFor="wt-new-path">{t("worktreeMove.newPathLabel")}</Label>
+          <div className="flex gap-1.5">
+            <Input
+              id="wt-new-path"
+              value={newPath}
+              onChange={(e) => setNewPath(e.target.value)}
+              placeholder={t("worktreeMove.pathPlaceholder")}
+              spellCheck={false}
+              required
+              className="flex-1"
+            />
+            <Button type="button" variant="outline" size="icon" onClick={() => void pickFolder()} aria-label={t("worktreeMove.pickFolderAria")}>
+              <FolderOpen className="h-4 w-4" />
+            </Button>
           </div>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeMove.closeAria")}>
-            <X className="h-4 w-4" />
+          <p className="text-[0.6875rem] text-muted-foreground">{t("worktreeMove.pathHint")}</p>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+            {t("worktreeMove.cancel")}
           </Button>
-        </header>
-
-        <form onSubmit={(e) => void submit(e)} className="grid gap-3">
-          <div className="grid gap-1">
-            <Label htmlFor="wt-new-path">{t("worktreeMove.newPathLabel")}</Label>
-            <div className="flex gap-1.5">
-              <Input
-                id="wt-new-path"
-                value={newPath}
-                onChange={(e) => setNewPath(e.target.value)}
-                placeholder={t("worktreeMove.pathPlaceholder")}
-                spellCheck={false}
-                required
-                className="flex-1"
-              />
-              <Button type="button" variant="outline" size="icon" onClick={() => void pickFolder()} aria-label={t("worktreeMove.pickFolderAria")}>
-                <FolderOpen className="h-4 w-4" />
-              </Button>
-            </div>
-            <p className="text-[0.6875rem] text-muted-foreground">{t("worktreeMove.pathHint")}</p>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-              {t("worktreeMove.cancel")}
-            </Button>
-            <Button type="submit" size="sm" disabled={busy || !newPath.trim()}>
-              {busy ? t("worktreeMove.submitBusy") : t("worktreeMove.submit")}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <Button type="submit" size="sm" disabled={busy || !newPath.trim()}>
+            {busy ? t("worktreeMove.submitBusy") : t("worktreeMove.submit")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

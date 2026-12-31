@@ -177,16 +177,17 @@ test('commit details fill the panel beside the history and follow a resized wind
   await page.locator('[data-commit-hash]').first().click();
   const group = page.getByRole('group', { name: 'Changed files' });
   await expect(group).toBeVisible();
+  await expect(page.locator('#inspect [data-diff-scroller]')).toBeVisible();
   const boxes = async () => {
     const [history, details] = await Promise.all([page.locator('#commits').boundingBox(), page.locator('#inspect').boundingBox()]);
-    return { history: history!, details: details!, files: (await group.boundingBox())! };
+    return { history: history!, details: details!, diff: (await page.locator('#inspect [data-diff-scroller]').boundingBox())! };
   };
   for (const height of [860, 640]) {
     await page.setViewportSize({ width: 1280, height });
     await expect.poll(async () => Math.round((await boxes()).details.y + (await boxes()).details.height)).toBeLessThanOrEqual(height);
-    const { history, details, files } = await boxes();
+    const { history, details, diff } = await boxes();
     expect(details.height).toBeCloseTo(history.height, 0);
     expect(details.height).toBeGreaterThan(height / 2);
-    expect(Math.abs(files.y + files.height - (details.y + details.height))).toBeLessThan(12);
+    expect(Math.abs(diff.y + diff.height - (details.y + details.height))).toBeLessThan(12);
   }
 });

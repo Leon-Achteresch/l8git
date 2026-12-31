@@ -78,7 +78,7 @@ function ShortcutReference() {
 
   return (
     <details className="group rounded-xl border">
-      <summary className="flex cursor-pointer items-center gap-2 px-5 py-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"><Keyboard className="size-4" />{t("info.shortcutsTitle")}</summary>
+      <summary className="flex items-center gap-2 px-5 py-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"><Keyboard className="size-4" />{t("info.shortcutsTitle")}</summary>
     <Card>
       <CardHeader>
         <CardTitle>{t("info.shortcutsTitle")}</CardTitle>

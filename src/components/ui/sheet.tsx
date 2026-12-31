@@ -5,6 +5,7 @@ import { AnimatePresence, m, useReducedMotion } from "motion/react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { useReturnFocus } from "@/components/ui/modal-shield"
 import { XIcon } from "lucide-react"
 import {
   createOpenContext,
@@ -92,6 +93,7 @@ function SheetContent({
   showCloseButton?: boolean
 }) {
   const isOpen = useSheetOpen()
+  const returnFocus = useReturnFocus(props)
   const { t } = useTranslation()
   const offscreen = sheetOffscreen[side]
   // Reduced motion (and headless browsers reporting it): motion springs can
@@ -108,6 +110,7 @@ function SheetContent({
             forceMount
             asChild
             {...props}
+            {...returnFocus}
           >
             <m.div
               className={cn(

@@ -2,6 +2,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
 } from "@/components/ui/context-menu";
+import { onPress } from "@/lib/press";
 import type { StatusEntry } from "@/lib/repo-store";
 import {
   CheckSquare,
@@ -18,7 +19,7 @@ import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
 import { useTranslation } from "react-i18next";
 import { useRowT } from "@/lib/i18n";
 import { StatusIcon } from "./commit-panel-status-icon";
-import { previousPathForRow, type ChangeRow } from "./commit-panel-types";
+import { canBlameRow, previousPathForRow, type ChangeRow } from "./commit-panel-types";
 
 // Cache interpolated label templates per translator identity so pooled file rows
 // avoid re-running i18next's interpolation parser on every scroll frame.
@@ -76,7 +77,7 @@ function FileRowInner({
     row.sector === "staged" ? row.entry.deletions_staged : row.entry.deletions_unstaged;
 
   const rowClass =
-    "group relative flex h-full cursor-pointer items-center gap-3 px-4 py-2 text-sm transition-colors " +
+    "group relative flex h-full items-center gap-3 px-4 py-2 text-sm transition-colors " +
     (selected
       ? "bg-accent/40 text-foreground before:absolute before:left-0 before:top-0 before:h-full before:w-[2px] before:bg-primary"
       : inMultiSelection
@@ -87,22 +88,15 @@ function FileRowInner({
     <div
       ref={rowRef}
       data-change-row-id={row.id}
-      tabIndex={0}
-      onClick={(e) => {
-        if (e.shiftKey) e.preventDefault();
-        onSelect(row.id, e.shiftKey);
-      }}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          onSelect(row.id, event.shiftKey);
-        }
-      }}
+      aria-current={selected || undefined}
+      tabIndex={selected ? 0 : -1}
+      {...onPress((e) => onSelect(row.id, e.shiftKey))}
       className={rowClass + " select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"}
       style={depth === undefined ? undefined : { paddingLeft: 16 + depth * 14 }}
     >
       <button
         type="button"
+        tabIndex={-1}
         className="flex items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40"
         disabled={row.entry.embedded_repo || row.sector === "conflict"}
         aria-label={toggleLabel}
@@ -171,10 +165,9 @@ export function FileRowMenu({
   onCloseAutoFocus?: ComponentProps<typeof ContextMenuContent>["onCloseAutoFocus"];
 }) {
   const { t } = useTranslation();
-  const canBlame = !row.entry.untracked && row.entry.index_status !== "A";
   return (
     <ContextMenuContent onCloseAutoFocus={onCloseAutoFocus}>
-      {canBlame && (
+      {canBlameRow(row) && (
         <ContextMenuItem onSelect={() => onBlame(row.path)}>
           <GitCommitHorizontal className="h-3.5 w-3.5" />
           {t("commitPanel.fileRowBlame")}

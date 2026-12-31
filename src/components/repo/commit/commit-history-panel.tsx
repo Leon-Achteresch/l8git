@@ -21,12 +21,14 @@ import {
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
 import { toastError } from '@/lib/error-toast';
+import { toastGitDone } from '@/lib/git-toast';
 import { normalizeGitOid } from '@/lib/graph';
+import { onIdle } from '@/lib/idle';
 import type { Branch, Commit } from '@/lib/repo-store';
 import { useRepoStore } from '@/lib/repo-store';
 import { hasRepoViewState, readRepoViewState, saveRepoViewState } from '@/lib/repo-view-state';
 import { useHistoryHotkeys } from '@/lib/use-history-hotkeys';
-import { useUiStore } from '@/lib/ui-store';
+import { pageOpen, useUiStore } from '@/lib/ui-store';
 import { writeLocalStorageDebounced } from '@/lib/utils';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,9 +38,8 @@ import { StackGraphLegend } from '../branch/stack-graph-legend';
 import { BisectStatusBanner } from '../bisect/bisect-status-banner';
 import { AmStatusBanner } from './am-status-banner';
 import { CherryPickStatusBanner } from './cherry-pick-status-banner';
-import { loadablePanel } from '@/components/ui/loadable-panel';
 import { MountLater } from '@/components/ui/mount-later';
-import { PanelLoading } from '@/components/ui/panel-loading';
+import { CommitDetailPane, preloadCommitDetail } from './commit-detail-pane';
 import { CommitList } from './commit-list';
 import { MergeStatusBanner } from '../merge/merge-status-banner';
 import { RebaseStatusBanner } from '../rebase/rebase-status-banner';
@@ -46,7 +47,6 @@ import { RebaseStatusBanner } from '../rebase/rebase-status-banner';
 const CommitCompareDialog = deferredDialog(() => import("../compare/commit-compare-dialog").then(m => m.CommitCompareDialog));
 const NewBranchDialog = deferredDialog(() => import("@/components/repo/branch/new-branch-dialog").then(m => m.NewBranchDialog));
 const RebaseInteractiveEditor = deferredDialog(() => import("../rebase/rebase-interactive-editor").then(m => m.RebaseInteractiveEditor));
-const CommitInspectDetail = loadablePanel(() => import("./commit-inspect-detail").then(m => m.CommitInspectDetail), <PanelLoading />).Component;
 
 const layoutStorageKey = 'l8git.history-split.layout.v1';
 const EMPTY_HASH_SET: ReadonlySet<string> = new Set();
@@ -54,6 +54,8 @@ const EMPTY_BRANCH_SET: ReadonlySet<string> = new Set();
 const EMPTY_BRANCHES: Branch[] = [];
 
 export type CommitSelectMode = 'single' | 'toggle' | 'range';
+
+let panelSeen = false;
 
 function isInputFocused(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -73,7 +75,10 @@ export function CommitHistoryPanel({
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
   const selectedBranchNames =
     useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_SET;
-  const [listSteps] = useState(() => (hasRepoViewState(path) ? 1 : 0));
+  const [listSteps] = useState(() => (panelSeen && hasRepoViewState(path) ? 1 : 0));
+  useEffect(() => {
+    panelSeen = true;
+  }, []);
   const [savedSelection] = useState(() => readRepoViewState(path).historySelection);
   const [selectedHash, setSelectedHash] = useState<string | null>(savedSelection?.selectedHash ?? null);
   const [selectedHashes, setSelectedHashes] =
@@ -234,7 +239,7 @@ export function CommitHistoryPanel({
     if (sidebarTab !== 'history' || activePath !== path) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isInputFocused(e.target)) return;
+      if (e.defaultPrevented || isInputFocused(e.target) || pageOpen()) return;
       const {
         hashList,
         hashIndex,
@@ -329,10 +334,9 @@ export function CommitHistoryPanel({
     return () => ro.disconnect();
   }, []);
 
-  const selectedCommit = useMemo(
-    () => (selectedHash ? (filteredCommits.find(c => c.hash === selectedHash) ?? null) : null),
-    [filteredCommits, selectedHash]
-  );
+  const selectedCommit = selectedHash ? (filteredCommits[hashIndex.get(selectedHash) ?? -1] ?? null) : null;
+  const closeDetail = useCallback(() => setSelectedHash(null), []);
+  useEffect(() => onIdle(preloadCommitDetail), []);
 
   const [checkoutChoice, setCheckoutChoice] = useState<Commit | null>(null);
   const [branchFromCommit, setBranchFromCommit] = useState<Commit | null>(null);
@@ -373,12 +377,7 @@ export function CommitHistoryPanel({
         const out = await useRepoStore
           .getState()
           .cherryPick(path, ordered, opts);
-        toast.success(
-          out.trim() ||
-            (ordered.length === 1
-              ? 'Commit cherry-gepickt.'
-              : `${ordered.length} Commits cherry-gepickt.`),
-        );
+        toastGitDone(t('remoteProgress.doneToast', { action: 'Cherry-Pick' }), out);
         setSelectedHashes(EMPTY_HASH_SET);
       } catch (err) {
         const state = useRepoStore.getState().cherryPickState[path];
@@ -387,7 +386,7 @@ export function CommitHistoryPanel({
         }
       }
     },
-    [hashIndex, path],
+    [hashIndex, path, t],
   );
 
   const list = filtered && !history.loading && !history.error && filteredCommits.length === 0 ? (
@@ -414,6 +413,7 @@ export function CommitHistoryPanel({
       selectedHashes={selectedHashes}
       onToggleSelect={onToggleSelect}
       onCherryPick={onCherryPick}
+      onCheckout={setCheckoutChoice}
     />
   );
 
@@ -478,11 +478,11 @@ export function CommitHistoryPanel({
               minSize='22%'
               className='flex min-h-0 flex-col'
             >
-              <CommitInspectDetail
+              <CommitDetailPane
                 path={path}
                 commitHash={selectedHash}
                 focusFile={selectedCommit?.path}
-                onClose={() => setSelectedHash(null)}
+                onClose={closeDetail}
               />
             </ResizablePanel>
           </>

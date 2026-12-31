@@ -40,7 +40,7 @@ function FolderRowInner({
       aria-expanded={!collapsed}
       onClick={onToggleCollapsed}
       style={{ paddingLeft: 16 + depth * 14 }}
-      className="group flex h-full w-full cursor-pointer select-none items-center gap-2 pr-4 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+      className="group flex h-full w-full select-none items-center gap-2 pr-4 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
     >
       <MorphIcon
         icon={collapsed ? ChevronRightData : ChevronDownData}

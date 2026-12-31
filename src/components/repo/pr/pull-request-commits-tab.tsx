@@ -111,7 +111,7 @@ export function PullRequestCommitsTab({
             <button
               type="button"
               onClick={() => copyHash(c.hash)}
-              className="flex items-center gap-1 shrink-0 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[0.6875rem] text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors cursor-pointer"
+              className="flex items-center gap-1 shrink-0 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[0.6875rem] text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors"
               title={`Copy ${c.hash}`}
             >
               <span>{c.short_hash}</span>

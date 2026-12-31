@@ -168,7 +168,7 @@ export function PaletteInput({ onValueChange, ...props }: Omit<ComponentProps<"i
           autoCorrect="off"
           spellCheck={false}
           onChange={(event) => onValueChange(event.target.value)}
-          className="w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+          className="w-full text-sm outline-hidden disabled:opacity-50"
         />
         <InputGroupAddon>
           <SearchIcon className="size-4 shrink-0 opacity-50" />
@@ -219,7 +219,7 @@ export function PaletteSeparator() {
 }
 
 const ITEM_CLASS =
-  "group/command-item relative flex cursor-pointer items-center gap-2 rounded-lg py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground";
+  "group/command-item relative flex items-center gap-2 rounded-lg py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground";
 
 export function PaletteItem({ value, disabled, onSelect, className, children }: {
   value: string;

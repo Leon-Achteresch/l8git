@@ -5,7 +5,7 @@ import { useRepoStore } from "@/lib/repo-store";
 import { AlertTriangle, FastForward, SkipForward, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 /** Shows a stopped `git am` with continue, skip and abort, like the cherry-pick banner. */
 export function AmStatusBanner({ path }: { path: string }) {
@@ -31,7 +31,7 @@ export function AmStatusBanner({ path }: { path: string }) {
     setBusy(kind);
     try {
       const out = await fn(path);
-      toast.success(out.trim() || successMsg);
+      toastGitDone(successMsg, out);
     } catch (err) {
       toastError(String(err));
     } finally {

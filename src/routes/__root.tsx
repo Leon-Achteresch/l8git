@@ -1,6 +1,7 @@
 import { useInboxRefresh } from "@/lib/use-inbox-refresh";
 import { createRootRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 
 const AppUpdateDialog = lazy(() =>
@@ -18,10 +19,17 @@ const ContextReviewDialog = deferredDialog<{ open: boolean }>(() => import("@/co
 const HotkeysOverlay = deferredDialog(() => import("@/components/app/hotkeys-overlay").then(m => m.HotkeysOverlay));
 import { IdleBackground } from "@/components/app/idle-background";
 import { RemoteProgressDock } from "@/components/app/remote-progress-dock";
+import { RepoActionDialogs } from "@/components/repo/repo-action-dialogs";
 
 const ReflogPage = lazy(() =>
   import("@/components/repo/reflog/reflog-page").then((m) => ({
     default: m.ReflogPage,
+  })),
+);
+
+const TimeTravelPage = lazy(() =>
+  import("@/components/repo/time-travel/time-travel-page").then((m) => ({
+    default: m.TimeTravelPage,
   })),
 );
 
@@ -89,6 +97,7 @@ function RootFrame({ children }: { children: ReactNode }) {
     }
     return useRepoStore.persist.onFinishHydration(seed);
   }, []);
+  const { t } = useTranslation();
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
   useAppHotkeys({ onShowShortcuts: () => setHotkeysOpen(true) });
   const addRepo = useRepoStore((s) => s.addRepo);
@@ -96,6 +105,8 @@ function RootFrame({ children }: { children: ReactNode }) {
   const uiScale = useWorkspacePrefs((s) => s.uiScale);
   const reflogViewPath = useUiStore((s) => s.reflogViewPath);
   const closeReflogView = useUiStore((s) => s.closeReflogView);
+  const timeTravelPath = useUiStore((s) => s.timeTravelPath);
+  const closeTimeTravel = useUiStore((s) => s.closeTimeTravel);
   const commandLogOpen = useUiStore((s) => s.commandLogOpen);
   const closeCommandLog = useUiStore((s) => s.closeCommandLog);
   const updateDialogRequested = useAppUpdateDialogRequested();
@@ -125,12 +136,12 @@ function RootFrame({ children }: { children: ReactNode }) {
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-sidebar text-foreground">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1/2 focus:z-[100] focus:-translate-x-1/2 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
       >
-        Skip to content
+        {t("common.skipToContent")}
       </a>
       <ContextReviewDialog open={contextReviewPending} />
-      {children}
+      <div id="app-content" className="contents">{children}</div>
       <div aria-live="off" className="contents">
         <Toaster />
       </div>
@@ -139,12 +150,18 @@ function RootFrame({ children }: { children: ReactNode }) {
           <ReflogPage path={reflogViewPath} onClose={closeReflogView} />
         </Suspense>
       )}
+      {timeTravelPath && (
+        <Suspense fallback={null}>
+          <TimeTravelPage path={timeTravelPath} onClose={closeTimeTravel} />
+        </Suspense>
+      )}
       {commandLogOpen && (
         <Suspense fallback={null}>
           <GitCommandLogPage onClose={closeCommandLog} />
         </Suspense>
       )}
       <RemoteProgressDock />
+      <RepoActionDialogs />
       <IdleBackground />
       <HotkeysOverlay open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
       {updateDialogRequested && (

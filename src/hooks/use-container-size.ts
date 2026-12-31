@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 /** Measure the actual allocation, including docked panels, without CSS transform magnification. */
 export function useContainerSize<T extends HTMLElement>(
@@ -22,7 +23,7 @@ export function useContainerSize<T extends HTMLElement>(
     }
     // The observer delivers the initial size after layout too. A synchronous
     // clientWidth read here forces a separate layout for every mounting panel.
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(element);
     return () => observer.disconnect();
   }, [ref, parent, enabled]);

@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Modal, ModalTitle } from '@/components/ui/modal';
 import {
   Select,
   SelectContent,
@@ -425,19 +426,10 @@ export function RebaseInteractiveEditor({
     if (target) rowRefs.current.get(target.hash)?.focus();
   }, [entries]);
 
-  const dismiss = useCallback(() => {
+  function dismiss() {
     if (busy) return;
     onClose();
-  }, [busy, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') dismiss();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, dismiss]);
+  }
 
   const issue = useMemo(() => validateEntries(entries), [entries]);
   const incompleteMessages = entries.some(
@@ -542,112 +534,108 @@ export function RebaseInteractiveEditor({
         ? t('rebase.errors.allDropped')
         : null;
 
-  return createPortal(
-    <div
-      role='dialog'
-      aria-modal='true'
-      aria-label={t('rebaseEditor.dialogAria')}
-      className='fixed inset-0 z-[100] grid place-items-center bg-black/40 p-4'
-      onClick={dismiss}
+  return (
+    <Modal
+      label={t('rebaseEditor.dialogAria')}
+      onClose={() => { if (!dragId) dismiss(); }}
+      className='flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl'
     >
-      <div
-        className='flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl'
-        onClick={e => e.stopPropagation()}
-      >
-        <header className='flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3'>
-          <div className='min-w-0'>
-            <h2 className='flex items-center gap-2 font-heading text-base font-medium'>
-              <ListOrdered className='h-4 w-4' />
-              {t('rebaseEditor.title')}
-            </h2>
-            <p className='truncate text-xs text-muted-foreground'>
-              {t('rebaseEditor.subtitle', {
-                branch: currentBranch || t('rebase.headFallback'),
-              })}
-            </p>
-          </div>
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon-sm'
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t('dialogs.closeAria')}
-          >
-            <X className='h-4 w-4' />
-          </Button>
-        </header>
-
-        <div className='grid gap-2 border-b border-border/60 px-4 py-3'>
-          <div className='grid gap-1'>
-            <Label htmlFor='rebase-editor-base'>
-              {t('rebaseEditor.baseLabel')}
-            </Label>
-            <Input
-              id='rebase-editor-base'
-              value={baseRef}
-              onChange={e => setBaseRef(e.target.value)}
-              placeholder={t('rebaseEditor.basePlaceholder')}
-              spellCheck={false}
-              disabled={busy}
-              className='font-mono text-xs'
-            />
-            <p className='text-[0.6875rem] text-muted-foreground'>
-              {t('rebaseEditor.baseHint')}
-            </p>
-          </div>
-          {rebaseInProgress ? (
-            <p className='flex items-start gap-2 rounded-md border border-git-modified/40 bg-git-modified/10 p-2 text-xs'>
-              <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0 text-git-modified' />
-              {t('rebase.errors.alreadyInProgress')}
-            </p>
-          ) : null}
+      <header className='flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3'>
+        <div className='min-w-0'>
+          <ModalTitle className='flex items-center gap-2'>
+            <ListOrdered className='h-4 w-4' />
+            {t('rebaseEditor.title')}
+          </ModalTitle>
+          <p className='truncate text-xs text-muted-foreground'>
+            {t('rebaseEditor.subtitle', {
+              branch: currentBranch || t('rebase.headFallback'),
+            })}
+          </p>
         </div>
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-sm'
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t('dialogs.closeAria')}
+        >
+          <X className='h-4 w-4' />
+        </Button>
+      </header>
 
-        <div className='min-h-0 flex-1 overflow-y-auto px-4 py-3'>
-          {loading ? (
-            <p className='flex items-center gap-2 py-6 text-xs text-muted-foreground'>
-              <SpinIcon icon={Loader2} className='h-3.5 w-3.5 ' />
-              {t('rebaseEditor.loading')}
-            </p>
-          ) : loadError ? (
-            <p className='flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive'>
-              <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
-              {loadError}
-            </p>
-          ) : entries.length === 0 ? (
-            <p className='py-6 text-center text-xs text-muted-foreground'>
-              {t('rebaseEditor.empty')}
-            </p>
-          ) : (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragStart={handleDragStart}
-              onDragEnd={handleDragEnd}
+      <div className='grid gap-2 border-b border-border/60 px-4 py-3'>
+        <div className='grid gap-1'>
+          <Label htmlFor='rebase-editor-base'>
+            {t('rebaseEditor.baseLabel')}
+          </Label>
+          <Input
+            id='rebase-editor-base'
+            value={baseRef}
+            onChange={e => setBaseRef(e.target.value)}
+            placeholder={t('rebaseEditor.basePlaceholder')}
+            spellCheck={false}
+            disabled={busy}
+            className='font-mono text-xs'
+          />
+          <p className='text-[0.6875rem] text-muted-foreground'>
+            {t('rebaseEditor.baseHint')}
+          </p>
+        </div>
+        {rebaseInProgress ? (
+          <p className='flex items-start gap-2 rounded-md border border-git-modified/40 bg-git-modified/10 p-2 text-xs'>
+            <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0 text-git-modified' />
+            {t('rebase.errors.alreadyInProgress')}
+          </p>
+        ) : null}
+      </div>
+
+      <div className='min-h-0 flex-1 overflow-y-auto px-4 py-3'>
+        {loading ? (
+          <p className='flex items-center gap-2 py-6 text-xs text-muted-foreground'>
+            <SpinIcon icon={Loader2} className='h-3.5 w-3.5 ' />
+            {t('rebaseEditor.loading')}
+          </p>
+        ) : loadError ? (
+          <p className='flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive'>
+            <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+            {loadError}
+          </p>
+        ) : entries.length === 0 ? (
+          <p className='py-6 text-center text-xs text-muted-foreground'>
+            {t('rebaseEditor.empty')}
+          </p>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={() => setDragId(null)}
+          >
+            <SortableContext
+              items={sortableIds}
+              strategy={verticalListSortingStrategy}
             >
-              <SortableContext
-                items={sortableIds}
-                strategy={verticalListSortingStrategy}
-              >
-                <div role='list' className='grid gap-1.5'>
-                  {entries.map((entry, index) => (
-                    <EntryRow
-                      key={entry.hash}
-                      entry={entry}
-                      index={index}
-                      count={entries.length}
-                      disabled={busy}
-                      messageLoading={!!messageLoading[entry.hash]}
-                      registerRef={registerRef}
-                      onAction={setAction}
-                      onMessage={setMessage}
-                      onMove={move}
-                      onFocusIndex={focusIndex}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
+              <div role='list' className='grid gap-1.5'>
+                {entries.map((entry, index) => (
+                  <EntryRow
+                    key={entry.hash}
+                    entry={entry}
+                    index={index}
+                    count={entries.length}
+                    disabled={busy}
+                    messageLoading={!!messageLoading[entry.hash]}
+                    registerRef={registerRef}
+                    onAction={setAction}
+                    onMessage={setMessage}
+                    onMove={move}
+                    onFocusIndex={focusIndex}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+            {createPortal(
               <DragOverlay dropAnimation={{ duration: 150 }}>
                 {dragEntry ? (
                   <EntryRow
@@ -662,107 +650,107 @@ export function RebaseInteractiveEditor({
                     overlay
                   />
                 ) : null}
-              </DragOverlay>
-            </DndContext>
-          )}
+              </DragOverlay>,
+              document.body
+            )}
+          </DndContext>
+        )}
+      </div>
+
+      <footer className='grid gap-2 border-t border-border/60 px-4 py-3'>
+        <p className='text-[0.6875rem] text-muted-foreground'>
+          {t('rebaseEditor.shortcuts')}
+        </p>
+        <div className='flex flex-wrap items-center gap-1.5 text-[0.6875rem]'>
+          <span className='text-muted-foreground'>
+            {t('rebaseEditor.summaryLabel')}
+          </span>
+          {REBASE_ACTIONS.filter(a => summary.counts[a] > 0).map(a => (
+            <span
+              key={a}
+              className={cn(
+                'rounded border px-1.5 py-0.5 font-mono',
+                ACTION_TEXT[a],
+                ACTION_BORDER[a]
+              )}
+            >
+              {summary.counts[a]}× {t(`rebaseBanner.action_${a}`)}
+            </span>
+          ))}
+          {summary.reordered ? (
+            <span className='rounded border border-git-branch/50 px-1.5 py-0.5 text-git-branch'>
+              {t('rebaseEditor.summaryReordered')}
+            </span>
+          ) : null}
+          {!summary.changed && entries.length > 0 ? (
+            <span className='text-muted-foreground'>
+              {t('rebaseEditor.summaryUnchanged')}
+            </span>
+          ) : null}
         </div>
 
-        <footer className='grid gap-2 border-t border-border/60 px-4 py-3'>
-          <p className='text-[0.6875rem] text-muted-foreground'>
-            {t('rebaseEditor.shortcuts')}
+        <label className='flex items-center gap-2 text-xs'>
+          <Checkbox
+            checked={autostash}
+            onCheckedChange={checked => setAutostash(checked === true)}
+            disabled={busy}
+          />
+          {t('rebase.autostashLabel')}
+        </label>
+
+        {issueText ? (
+          <p className='flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive'>
+            <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+            {issueText}
           </p>
-          <div className='flex flex-wrap items-center gap-1.5 text-[0.6875rem]'>
-            <span className='text-muted-foreground'>
-              {t('rebaseEditor.summaryLabel')}
-            </span>
-            {REBASE_ACTIONS.filter(a => summary.counts[a] > 0).map(a => (
-              <span
-                key={a}
-                className={cn(
-                  'rounded border px-1.5 py-0.5 font-mono',
-                  ACTION_TEXT[a],
-                  ACTION_BORDER[a]
-                )}
-              >
-                {summary.counts[a]}× {t(`rebaseBanner.action_${a}`)}
-              </span>
-            ))}
-            {summary.reordered ? (
-              <span className='rounded border border-git-branch/50 px-1.5 py-0.5 text-git-branch'>
-                {t('rebaseEditor.summaryReordered')}
-              </span>
-            ) : null}
-            {!summary.changed && entries.length > 0 ? (
-              <span className='text-muted-foreground'>
-                {t('rebaseEditor.summaryUnchanged')}
-              </span>
-            ) : null}
-          </div>
+        ) : null}
+        {error ? (
+          <p className='flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive'>
+            <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
+            {error}
+          </p>
+        ) : null}
+        {failedMessages ? (
+          <Button type='button' size='sm' variant='outline' disabled={busy} onClick={() => {
+            setError(null);
+            setEntries(previous => previous.map(entry => entry.messageFailed
+              ? { ...entry, messageLoaded: false, messageFailed: false }
+              : entry));
+          }}>
+            {t('common.retry')}
+          </Button>
+        ) : null}
+        {armed ? (
+          <p className='rounded-md border border-git-modified/40 bg-git-modified/10 p-2 text-xs'>
+            {t('rebaseEditor.dropConfirm', { count: summary.dropped })}
+          </p>
+        ) : null}
 
-          <label className='flex cursor-pointer items-center gap-2 text-xs'>
-            <Checkbox
-              checked={autostash}
-              onCheckedChange={checked => setAutostash(checked === true)}
-              disabled={busy}
-            />
-            {t('rebase.autostashLabel')}
-          </label>
-
-          {issueText ? (
-            <p className='flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive'>
-              <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
-              {issueText}
-            </p>
-          ) : null}
-          {error ? (
-            <p className='flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive'>
-              <AlertTriangle className='mt-0.5 h-3.5 w-3.5 shrink-0' />
-              {error}
-            </p>
-          ) : null}
-          {failedMessages ? (
-            <Button type='button' size='sm' variant='outline' disabled={busy} onClick={() => {
-              setError(null);
-              setEntries(previous => previous.map(entry => entry.messageFailed
-                ? { ...entry, messageLoaded: false, messageFailed: false }
-                : entry));
-            }}>
-              {t('common.retry')}
-            </Button>
-          ) : null}
-          {armed ? (
-            <p className='rounded-md border border-git-modified/40 bg-git-modified/10 p-2 text-xs'>
-              {t('rebaseEditor.dropConfirm', { count: summary.dropped })}
-            </p>
-          ) : null}
-
-          <div className='flex justify-end gap-2'>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              onClick={dismiss}
-              disabled={busy}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type='button'
-              size='sm'
-              variant={armed ? 'destructive' : 'default'}
-              onClick={() => void start()}
-              disabled={busy || loading || !!loadError || rebaseInProgress || incompleteMessages || !!issue || entries.length === 0}
-            >
-              {busy
-                ? t('rebase.submitBusy')
-                : armed
-                  ? t('rebaseEditor.startConfirm')
-                  : t('rebaseEditor.start')}
-            </Button>
-          </div>
-        </footer>
-      </div>
-    </div>,
-    document.body
+        <div className='flex justify-end gap-2'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            onClick={dismiss}
+            disabled={busy}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            type='button'
+            size='sm'
+            variant={armed ? 'destructive' : 'default'}
+            onClick={() => void start()}
+            disabled={busy || loading || !!loadError || rebaseInProgress || incompleteMessages || !!issue || entries.length === 0}
+          >
+            {busy
+              ? t('rebase.submitBusy')
+              : armed
+                ? t('rebaseEditor.startConfirm')
+                : t('rebaseEditor.start')}
+          </Button>
+        </div>
+      </footer>
+    </Modal>
   );
 }

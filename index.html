@@ -7,6 +7,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>l8git</title>
     <script>
+      (function () {
+        if (!window.__L8GIT_STARTUP__) return;
+        window.__L8GIT_PRESS__ = null;
+        addEventListener(
+          "mousedown",
+          function hold(event) {
+            if (window.__L8GIT_PRESS__ === undefined) return removeEventListener("mousedown", hold, true);
+            if (event.button) return;
+            event.stopImmediatePropagation();
+            window.__L8GIT_PRESS__ = event;
+          },
+          true,
+        );
+      })();
+    </script>
+    <script>
       // Apply theme before first paint to avoid flash.
       (function () {
         try {
@@ -17,6 +33,11 @@
               window.matchMedia("(prefers-color-scheme: dark)").matches);
           document.documentElement.classList.toggle("dark", dark);
           document.documentElement.style.colorScheme = dark ? "dark" : "light";
+          var p = JSON.parse(localStorage.getItem("l8git-workspace-prefs") || "{}").state || {};
+          if (p.uiDensity) document.documentElement.dataset.density = p.uiDensity;
+          if (p.uiScale && p.uiScale !== 1) document.documentElement.style.fontSize = p.uiScale * 100 + "%";
+          var a = JSON.parse(localStorage.getItem("l8git-animation-prefs") || "{}").state || {};
+          if (a.animationsEnabled === false) document.documentElement.dataset.animations = "off";
         } catch (_) {}
       })();
     </script>
@@ -24,6 +45,24 @@
 
   <body>
     <div id="root"></div>
+    <script>
+      (function () {
+        var startup = window.__L8GIT_STARTUP__;
+        if (!startup || !startup.view) return;
+        var cover = document.createElement("div");
+        cover.id = "startup-view";
+        cover.inert = true;
+        cover.setAttribute("aria-hidden", "true");
+        cover.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+        cover.innerHTML = startup.view;
+        document.body.appendChild(cover);
+        cover.querySelectorAll("[data-startup-scroll]").forEach(function (element) {
+          var at = element.getAttribute("data-startup-scroll").split(",");
+          element.scrollTop = +at[0];
+          element.scrollLeft = +at[1];
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

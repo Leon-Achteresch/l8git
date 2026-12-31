@@ -305,7 +305,7 @@ function CommitCompareContent({ path, initialBase, initialHead }: { path: string
         <datalist id={refsId}><option value="HEAD" /><option value="HEAD~1" /></datalist>
         <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
           <legend className="sr-only">{t('compare.mode')}</legend>
-          {(['direct', 'merge-base'] as const).map(mode => <label key={mode} className="flex cursor-pointer items-center gap-1.5"><input type="radio" name={modeId} checked={draft.mode === mode} onChange={() => setDraft(current => ({ ...current, mode }))} className="accent-primary" />{t(mode === 'direct' ? 'compare.direct' : 'compare.mergeBase')}</label>)}
+          {(['direct', 'merge-base'] as const).map(mode => <label key={mode} className="flex items-center gap-1.5"><input type="radio" name={modeId} checked={draft.mode === mode} onChange={() => setDraft(current => ({ ...current, mode }))} className="accent-primary" />{t(mode === 'direct' ? 'compare.direct' : 'compare.mergeBase')}</label>)}
           <span className="text-muted-foreground">{t(draft.mode === 'direct' ? 'compare.directHint' : 'compare.mergeBaseHint')}</span>
         </fieldset>
         {refError && <p role="alert" className="text-xs text-destructive">{t(`compare.${refError}`)}</p>}
@@ -366,7 +366,7 @@ function CommitCompareContent({ path, initialBase, initialHead }: { path: string
                     <select aria-label={t('compare.fileStatus')} className={`${SELECT_CLASS} flex-1`} value={status} onChange={event => setStatus(event.target.value as typeof status)}><option value="all">{t('compare.allStatuses')}</option>{Object.entries(COMPARE_FILE_STATUS_KEYS).map(([key, label]) => <option key={key} value={key}>{t(`compare.${label}`)}</option>)}</select>
                     <select aria-label={t('compare.sortFiles')} className={`${SELECT_CLASS} flex-1`} value={sort} onChange={event => setSort(event.target.value as CommitCompareFileSort)}><option value="path">{t('compare.sortPath')}</option><option value="changes">{t('compare.sortChanges')}</option><option value="status">{t('compare.sortStatus')}</option></select>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground"><span>{t('compare.reviewProgress', { reviewed: reviewed.size, count: comparison.files.length })}</span><label htmlFor={hideReviewedId} className="flex cursor-pointer items-center gap-1.5"><Checkbox id={hideReviewedId} checked={hideReviewed} onCheckedChange={value => setHideReviewed(value === true)} className="size-3.5" />{t('compare.hideReviewed')}</label></div>
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground"><span>{t('compare.reviewProgress', { reviewed: reviewed.size, count: comparison.files.length })}</span><label htmlFor={hideReviewedId} className="flex items-center gap-1.5"><Checkbox id={hideReviewedId} checked={hideReviewed} onCheckedChange={value => setHideReviewed(value === true)} className="size-3.5" />{t('compare.hideReviewed')}</label></div>
                 </div>
                 <div className="shrink-0 border-b border-border px-3 py-1.5"><DiffProfileBar hiddenCount={profileSplit.hidden.length} showHidden={showHidden} onShowHidden={setShowHidden} /></div>
                 <CommitCompareFiles files={visibleFiles} selectedPath={selectedPath} reviewed={reviewed} onSelect={selectFile} onReviewedChange={setReviewed} />

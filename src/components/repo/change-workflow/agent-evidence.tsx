@@ -143,7 +143,7 @@ function SnapshotView({ snapshot, files, at }: { snapshot: EvidenceSnapshot; fil
       </p>
       <p className="text-muted-foreground">{t("agentEvidence.capturedAt", { at: when(at) })}</p>
       <details>
-        <summary className="cursor-pointer">{t("agentEvidence.files", { count: files.length })}</summary>
+        <summary>{t("agentEvidence.files", { count: files.length })}</summary>
         <ul className="max-h-24 overflow-auto font-mono text-[0.625rem]">{files.map((f) => <li key={f}>{f}</li>)}</ul>
       </details>
     </div>
@@ -236,7 +236,7 @@ function EvidenceCard({ evidence, basePath, current, busy, setBusy, onCurrent, o
           const cs = evidenceState(c, current);
           return (
             <details key={c.id} className="rounded border border-border/40 px-2 py-1 text-[0.6875rem]">
-              <summary className="flex cursor-pointer items-center gap-1.5">
+              <summary className="flex items-center gap-1.5">
                 <StateBadge state={c.outcome} label={t(`agentEvidence.outcome.${c.outcome}`)} />
                 <StateBadge state={cs} label={t(`agentEvidence.state.${cs}`)} />
                 <code className="min-w-0 flex-1 truncate">{c.command}</code>

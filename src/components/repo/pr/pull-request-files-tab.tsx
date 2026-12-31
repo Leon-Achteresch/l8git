@@ -724,7 +724,7 @@ const PrFileRow = memo(function PrFileRow({ file: f, index, start, active, measu
         active={active}
         aria-current={active ? "true" : undefined}
         onClick={() => onSelect(f.path)}
-        className="w-auto min-w-0 flex-1 cursor-pointer rounded-none px-3 py-2 transition-colors"
+        className="w-auto min-w-0 flex-1 rounded-none px-3 py-2 transition-colors"
         title={f.previous_path ? `${f.previous_path} → ${f.path}` : f.path}
       >
         <span

@@ -15,16 +15,19 @@ import {
   ContextMenuLabel,
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
+import { copyText } from "@/lib/copy-text";
 import { toastError } from "@/lib/error-toast";
+import { toastGitDone } from "@/lib/git-toast";
 import {
   laneColor,
   type GraphRow,
 } from "@/lib/graph";
+import { onPress } from "@/lib/press";
 import { useRepoStore, type Branch } from "@/lib/repo-store";
 import type { StackLabel } from "@/lib/stack";
 import { useUiStore } from "@/lib/ui-store";
 import { splitConventionalSubjectDisplay } from "@/lib/conventional-commit";
-import { AlertTriangle, CheckCircle2, CircleDot, Combine, FileDown, GitBranch, GitBranchPlus, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDot, Combine, Copy, FileDown, GitBranch, GitBranchPlus, GitCommitHorizontal, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
 import { useRowT } from "@/lib/i18n";
@@ -57,7 +60,7 @@ const MAX_VISIBLE_BRANCHES = 2;
 
 // `@container` lives once on the CommitList `<ul>` instead of on every recycled row.
 const ROW_BASE_CLASS =
-  "relative mx-1.5 my-px flex cursor-pointer items-stretch rounded-md outline-none transition-[background-color,box-shadow] duration-150 focus-visible:outline-none";
+  "relative mx-1.5 my-px flex items-stretch rounded-md outline-none transition-[background-color,box-shadow] duration-150 focus-visible:outline-none";
 
 const BISECT_CLASSES: Record<BisectRole, string> = {
   bad: "bg-git-removed/10 before:pointer-events-none before:absolute before:left-1 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-sm before:bg-git-removed before:content-['']",
@@ -151,7 +154,7 @@ function CommitRowInner({
     [branchesAtCommit],
   );
 
-  const handleClick = (e: React.MouseEvent) => {
+  const handlePress = (e: React.MouseEvent) => {
     const mode: CommitSelectMode =
       e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single";
     onSelectHash(commit.hash, mode);
@@ -161,7 +164,7 @@ function CommitRowInner({
     <div
       key={focusPulseToken != null ? `pulse-${focusPulseToken}` : "row"}
       ref={rowRef}
-      onClick={handleClick}
+      {...onPress(handlePress)}
       className={commitRowClassName(
         selected,
         multiSelected,
@@ -302,6 +305,7 @@ function CommitRowActionsInner({
   multiSelected,
   selectedHashes,
   onCherryPick,
+  onCheckout,
   onExportPatches,
   bisectRole,
   bisectActive,
@@ -314,6 +318,7 @@ function CommitRowActionsInner({
   multiSelected: boolean;
   selectedHashes: ReadonlySet<string>;
   onCherryPick: (hashes: string[], opts?: { mainline?: number }) => void;
+  onCheckout: (commit: GraphRow["commit"]) => void;
   onExportPatches?: (hashes: string[]) => void;
   bisectRole: BisectRole | null;
   bisectActive: boolean;
@@ -395,7 +400,7 @@ function CommitRowActionsInner({
                 }),
               );
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
           >
             <Sparkles className="h-4 w-4 text-primary" />
             <span className="font-medium">{t("commitRow.explainCommit")}</span>
@@ -405,7 +410,7 @@ function CommitRowActionsInner({
             onSelect={() => {
               window.requestAnimationFrame(() => setTagOpen(true));
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
           >
             <Tag className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{t("commitRow.addTag")}</span>
@@ -414,7 +419,7 @@ function CommitRowActionsInner({
             onSelect={() => {
               window.requestAnimationFrame(() => setBranchOpen(true));
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
           >
             <GitBranch className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{t("commitRow.branchFromHere")}</span>
@@ -429,7 +434,7 @@ function CommitRowActionsInner({
                   : undefined,
               );
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
           >
             <GitBranchPlus className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{cherryPickLabel}</span>
@@ -437,7 +442,7 @@ function CommitRowActionsInner({
           {onExportPatches && (
             <ContextMenuItem
               onSelect={() => onExportPatches(cherryPickTargets())}
-              className="gap-2 cursor-pointer"
+              className="gap-2"
             >
               <FileDown className="h-4 w-4 text-muted-foreground" />
               <span className="font-medium">
@@ -456,13 +461,13 @@ function CommitRowActionsInner({
                     commit.hash,
                     isMergeCommit,
                   );
-                  toast.success(out.trim() || t("commitRow.revertToast"));
+                  toastGitDone(t("commitRow.revertToast"), out);
                 } catch (e) {
                   toastError(String(e));
                 }
               })();
             }}
-            className="gap-2 cursor-pointer text-destructive focus:text-destructive focus:bg-destructive/10"
+            className="gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
           >
             <Undo2 className="h-4 w-4" />
             <span className="font-medium">{t("commitRow.revertCommit")}</span>
@@ -472,10 +477,23 @@ function CommitRowActionsInner({
             onSelect={() => {
               window.requestAnimationFrame(() => setResetOpen(true));
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
           >
             <History className="h-4 w-4 text-muted-foreground" />
             <span className="font-medium">{t("commitRow.resetTo")}</span>
+          </ContextMenuItem>
+          {!isPartOfMulti && (
+            <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onCheckout(commit))} className="gap-2">
+              <GitCommitHorizontal className="h-4 w-4 text-muted-foreground" />
+              <span className="font-medium">{t("commitHistory.checkoutChoiceTitle")}…</span>
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            onSelect={() => void copyText(commit.hash, t("hotkeys.historyCopyHashToast", { hash: commit.short_hash }), t("crash.copyFailed"))}
+            className="gap-2"
+          >
+            <Copy className="h-4 w-4 text-muted-foreground" />
+            <span className="font-medium">{t("reflog.copyHash")}</span>
           </ContextMenuItem>
 
           <ContextMenuSeparator />
@@ -488,7 +506,7 @@ function CommitRowActionsInner({
                 setRebaseEditor({ preset: null }),
               );
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
             title={parentHash ? undefined : t("commitRow.rebaseRootHint")}
           >
             <ListOrdered className="h-4 w-4 text-muted-foreground" />
@@ -503,7 +521,7 @@ function CommitRowActionsInner({
                 }),
               );
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
             title={parentHash ? undefined : t("commitRow.rebaseRootHint")}
           >
             <Pencil className="h-4 w-4 text-muted-foreground" />
@@ -514,7 +532,7 @@ function CommitRowActionsInner({
             onSelect={() => {
               void fixupStaged(path, commit.hash);
             }}
-            className="gap-2 cursor-pointer"
+            className="gap-2"
             title={staged ? undefined : t("rebase.errors.nothingStaged")}
           >
             <Combine className="h-4 w-4 text-muted-foreground" />
@@ -525,7 +543,7 @@ function CommitRowActionsInner({
             onSelect={() => {
               window.requestAnimationFrame(() => setDropOpen(true));
             }}
-            className="gap-2 cursor-pointer text-destructive focus:text-destructive focus:bg-destructive/10"
+            className="gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
             title={parentHash ? undefined : t("commitRow.rebaseRootHint")}
           >
             <Trash2 className="h-4 w-4" />
@@ -539,28 +557,28 @@ function CommitRowActionsInner({
             <>
               <ContextMenuItem
                 onSelect={() => handleBisectMark('good')}
-                className="gap-2 cursor-pointer"
+                className="gap-2"
               >
                 <CheckCircle2 className="h-4 w-4 text-git-added" />
                 <span className="font-medium">{t("commitRow.markGood")}</span>
               </ContextMenuItem>
               <ContextMenuItem
                 onSelect={() => handleBisectMark('bad')}
-                className="gap-2 cursor-pointer"
+                className="gap-2"
               >
                 <XCircle className="h-4 w-4 text-git-removed" />
                 <span className="font-medium">{t("commitRow.markBad")}</span>
               </ContextMenuItem>
               <ContextMenuItem
                 onSelect={() => handleBisectMark('skip')}
-                className="gap-2 cursor-pointer"
+                className="gap-2"
               >
                 <SkipForward className="h-4 w-4 text-muted-foreground" />
                 <span className="font-medium">{t("commitRow.bisectSkip")}</span>
               </ContextMenuItem>
               <ContextMenuItem
                 onSelect={handleBisectReset}
-                className="gap-2 cursor-pointer text-destructive focus:text-destructive focus:bg-destructive/10"
+                className="gap-2 text-destructive focus:text-destructive focus:bg-destructive/10"
               >
                 <RotateCcw className="h-4 w-4" />
                 <span className="font-medium">{t("commitRow.endBisect")}</span>
@@ -570,7 +588,7 @@ function CommitRowActionsInner({
             <>
               <ContextMenuItem
                 onSelect={() => handleSetPending('bad')}
-                className="gap-2 cursor-pointer"
+                className="gap-2"
               >
                 <XCircle className="h-4 w-4 text-git-removed" />
                 <span className="font-medium">{t("commitRow.setBadCommit")}</span>
@@ -580,7 +598,7 @@ function CommitRowActionsInner({
               </ContextMenuItem>
               <ContextMenuItem
                 onSelect={() => handleSetPending('good')}
-                className="gap-2 cursor-pointer"
+                className="gap-2"
               >
                 <CheckCircle2 className="h-4 w-4 text-git-added" />
                 <span className="font-medium">{t("commitRow.setGoodCommit")}</span>

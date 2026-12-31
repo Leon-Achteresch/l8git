@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 import { SubmoduleDetail } from "./submodule-detail";
 import { SubmoduleRow } from "./submodule-row";
 import { getDisplayStatus } from "./submodule-status-badge";
@@ -112,7 +112,7 @@ export function SubmoduleList({
     setBulkBusy(true);
     try {
       const out = await fn();
-      toast.success(out || msg);
+      toastGitDone(msg, out);
     } catch (e) {
       toastError(String(e));
     } finally {

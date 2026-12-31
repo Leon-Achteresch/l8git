@@ -120,7 +120,7 @@ export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
   const visible = useMemo(() => filterCommandLog(entries, filter), [entries, filter]);
 
   return (
-    <div className='fixed inset-0 z-50 flex flex-col bg-background'>
+    <div data-transient className='fixed inset-0 z-50 flex flex-col bg-background'>
       <AppHeader />
       <div className='flex min-h-0 flex-1 flex-col'>
         <div className='flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5'>
@@ -137,6 +137,7 @@ export function GitCommandLogPage({ onClose }: { onClose: () => void }) {
           </div>
           <div className='ml-auto flex shrink-0 items-center gap-1'>
             <Input
+              data-page-search
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={e => {

@@ -43,7 +43,7 @@ export function InterfaceElementsCard() {
           <div className="space-y-1">
             <Label
               htmlFor="ui-agent-dock"
-              className="cursor-pointer text-sm font-medium text-foreground"
+              className="text-sm font-medium text-foreground"
             >
               {t("settings.dockLabel")}
             </Label>

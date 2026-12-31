@@ -89,7 +89,7 @@ export function ReflogPage({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pending && !undoOpen && !document.querySelector('[role="dialog"], [role="alertdialog"]') && !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]'))) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !pending && !undoOpen && !document.querySelector('[role="dialog"], [role="alertdialog"]') && !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]'))) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -144,7 +144,7 @@ export function ReflogPage({
   const hard = visiblePending?.mode === 'hard';
 
   return (
-    <div className='fixed inset-0 z-50 flex flex-col bg-background'>
+    <div data-transient className='fixed inset-0 z-50 flex flex-col bg-background'>
       <AppHeader />
       <div className='flex min-h-0 flex-1 flex-col'>
         <div className='flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5'>
@@ -207,7 +207,7 @@ export function ReflogPage({
           </div>}
           {entries.length > 0 && (
             <div className='mx-auto mb-2 flex max-w-5xl items-center gap-2'>
-              <Input type='search' inputSize='sm' className='max-w-md'
+              <Input type='search' data-page-search inputSize='sm' className='max-w-md'
                 aria-label={t('reflog.searchLoaded')} placeholder={t('reflog.searchLoaded')}
                 value={query} onChange={event => setQuery(event.target.value)}
                 onKeyDown={event => {

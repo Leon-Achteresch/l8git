@@ -1,6 +1,13 @@
-import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { BranchMultiSelect } from '@/components/repo/commit/branch-multi-select';
-import { isRemoteCanceled, runRemoteOp } from '@/lib/remote-ops';
+import {
+  defaultPushRemote,
+  openRepoInIde,
+  openRepoInTerminal,
+  revealRepoFolder,
+  runRemoteAction,
+  useRepoActions,
+  type GitRemote,
+} from '@/lib/repo-actions';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,7 +34,6 @@ import { PopIn } from '@/components/motion/pop-in';
 import { useRepoToolsStore, type RepoTool, type ToolAction } from '@/lib/repo-tools-store';
 import { useTerminalStore } from '@/lib/terminal-store';
 import { Input } from '@/components/ui/input';
-import { toastError, toastGitError } from '@/lib/error-toast';
 import {
   COMMIT_SEARCH_DEBOUNCE_MS,
   COMMIT_SEARCH_MIN_CHARS,
@@ -62,22 +68,13 @@ import {
   Undo2,
   Wrench,
   X,
+  Telescope,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from 'sonner';
 import { ToolbarButton } from './toolbar-button';
 import { ToolbarGroup } from './toolbar-group';
 import { SpinIcon } from "@/components/motion/kit";
-
-const CreateRemoteRepoDialog = deferredDialog(() => import("./create-remote-repo-dialog").then(m => m.CreateRemoteRepoDialog));
-const EditRemoteDialog = deferredDialog(() => import("./edit-remote-dialog").then(m => m.EditRemoteDialog));
-const PushUpstreamDialog = deferredDialog(() => import("./push-upstream-dialog").then(m => m.PushUpstreamDialog));
-const UndoConfirmDialog = deferredDialog(() => import("@/components/repo/undo/undo-confirm-dialog").then(m => m.UndoConfirmDialog));
-
-type RemoteOp = 'fetch' | 'pull' | 'push';
-
-type GitRemoteRow = { name: string; url: string };
 
 const SPINNER_DELAY_MS = 200;
 const EMPTY_BRANCH_FILTER: ReadonlySet<string> = new Set();
@@ -86,12 +83,10 @@ const EMPTY_TOOLS: readonly RepoTool[] = [];
 
 export function RepoRemoteToolbar({ path }: { path: string }) {
   const { t } = useTranslation();
-  const reload = useRepoStore(s => s.reload);
   const reloadStatus = useRepoStore(s => s.reloadStatus);
   const pullCount = useRepoStore(s => s.upstreamSync[path]?.behind ?? 0);
   const pushCount = useRepoStore(s => s.upstreamSync[path]?.ahead ?? 0);
   const lackUpstream = useRepoStore(s => s.hasUpstream[path] === false);
-  const branch = useRepoStore(s => s.repos[path]?.branch ?? '');
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
   const searchCommits = useRepoStore(s => s.searchCommits);
   const clearCommitSearch = useRepoStore(s => s.clearCommitSearch);
@@ -111,8 +106,8 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const setBisectVisible = useUiStore(s => s.setBisectVisible);
   const openBlameEditor = useUiStore(s => s.openBlameEditor);
   const openReflogView = useUiStore(s => s.openReflogView);
+  const openTimeTravel = useUiStore(s => s.openTimeTravel);
   const ideLaunchCommand = useWorkspacePrefs(s => s.ideLaunchCommand);
-  const repoTerminalKind = useWorkspacePrefs(s => s.repoTerminalKind);
   const terminalButtonMode = useWorkspacePrefs(s => s.terminalButtonMode);
   const setTerminalButtonMode = useWorkspacePrefs(s => s.setTerminalButtonMode);
   const terminalVisible = useTerminalStore(s => !!s.visibleByPath[path]);
@@ -140,15 +135,15 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const setPushDryRun = useWorkspacePrefs(s => s.setPushDryRun);
   const pullStrategy = useWorkspacePrefs(s => s.pullStrategy);
   const setPullStrategy = useWorkspacePrefs(s => s.setPullStrategy);
-  const [busy, setBusy] = useState<RemoteOp | null>(null);
+  const busy = useRepoActions(s => s.busy[path]);
+  const openDialog = useRepoActions(s => s.openDialog);
+  const chosenRemote = useRepoActions(s => s.pushRemote[path]);
+  const setPushRemote = useRepoActions(s => s.setPushRemote);
   const [showSpinner, setShowSpinner] = useState(false);
-  const [pushDialogOpen, setPushDialogOpen] = useState(false);
-  const [remoteDialogOpen, setRemoteDialogOpen] = useState(false);
-  const [createRemoteOpen, setCreateRemoteOpen] = useState(false);
-  const [undoOpen, setUndoOpen] = useState(false);
   const [draftQuery, setDraftQuery] = useState('');
-  const [remotes, setRemotes] = useState<GitRemoteRow[]>([]);
-  const [pushRemote, setPushRemote] = useState<string | null>(null);
+  const [remotes, setRemotes] = useState<GitRemote[]>([]);
+  const [defaultRemote, setDefaultRemote] = useState<string | null>(null);
+  const pushRemote = remotes.some(r => r.name === chosenRemote) ? chosenRemote : defaultRemote;
 
   useEffect(() => {
     setDraftQuery('');
@@ -158,23 +153,16 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   useEffect(() => {
     let alive = true;
     setRemotes(current => (current.length ? [] : current));
-    setPushRemote(null);
+    setDefaultRemote(null);
     void (async () => {
       try {
-        const [list, preferred] = await Promise.all([
-          invoke<GitRemoteRow[]>('list_git_remotes', { path }),
-          invoke<string>('branch_push_remote', { path }).catch(() => 'origin'),
-        ]);
+        const list = await invoke<GitRemote[]>('list_git_remotes', { path });
+        const preferred = list.length > 1 ? await defaultPushRemote(path, list) : null;
         if (!alive) return;
         setRemotes(list);
-        setPushRemote(
-          list.some(r => r.name === preferred) ? preferred : (list[0]?.name ?? null)
-        );
+        setDefaultRemote(preferred);
       } catch {
-        if (alive) {
-          setRemotes([]);
-          setPushRemote(null);
-        }
+        if (alive) setRemotes([]);
       }
     })();
     return () => {
@@ -207,137 +195,8 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
     void reloadStatus(path);
   }, [path, reloadStatus]);
 
-  const run = useCallback(
-    async (op: RemoteOp) => {
-      setBusy(op);
-      try {
-        const out = await runRemoteOp(op, path, opId =>
-          op === 'fetch'
-            ? invoke<string>('git_fetch', {
-                path,
-                pruneBranches: fetchPruneBranches,
-                pruneTags: fetchPruneTags,
-                opId,
-              })
-            : op === 'pull'
-              ? invoke<string>('git_pull', {
-                  path,
-                  strategy: pullStrategy,
-                  opId,
-                })
-              : invoke<string>('git_push', {
-                  path,
-                  setUpstream: false,
-                  remote: remotes.length > 1 ? pushRemote : null,
-                  forceMode: pushForceMode === 'none' ? null : pushForceMode,
-                  tagsMode: pushTagsMode === 'none' ? null : pushTagsMode,
-                  atomic: pushAtomic,
-                  noVerify: pushNoVerify,
-                  dryRun: pushDryRun,
-                  opId,
-                }),
-        );
-        await Promise.all([reload(path), reloadStatus(path)]);
-        toast.success(out.trim() || t("toolbar.actionSuccess"));
-      } catch (e) {
-        if (isRemoteCanceled(e)) {
-          toast.info(t('remoteProgress.canceledToast'));
-          await Promise.all([reload(path), reloadStatus(path)]);
-          return;
-        }
-        toastGitError(String(e), {
-          repoPath: path,
-          onPull: () => void run('pull'),
-          onStashAndPull: () => void (async () => {
-            try {
-              await invoke<string>('git_stash_push', { path, message: null, includeUntracked: false });
-              await runRemoteOp('pull', path, opId =>
-                invoke<string>('git_pull', { path, strategy: pullStrategy, opId })
-              );
-              await Promise.all([reload(path), reloadStatus(path)]);
-              toast.success(t("toolbar.actionSuccess"));
-            } catch (e2) {
-              toastError(String(e2));
-            }
-          })(),
-        });
-      } finally {
-        setBusy(null);
-      }
-    },
-    [
-      path,
-      reload,
-      reloadStatus,
-      fetchPruneBranches,
-      fetchPruneTags,
-      pullStrategy,
-      pushForceMode,
-      pushTagsMode,
-      pushAtomic,
-      pushNoVerify,
-      pushDryRun,
-      pushRemote,
-      remotes,
-      t,
-    ]
-  );
-
-  const runPush = useCallback(async () => {
-    // No remote yet → offer to create one on a provider instead of failing.
-    try {
-      const remotes = await invoke<{ name: string; url: string }[]>(
-        'list_git_remotes',
-        { path }
-      );
-      if (remotes.length === 0) {
-        setCreateRemoteOpen(true);
-        return;
-      }
-    } catch {
-      // If we can't determine remotes, fall back to the normal push flow.
-    }
-    if (lackUpstream) {
-      setPushDialogOpen(true);
-      return;
-    }
-    void run('push');
-  }, [lackUpstream, run, path]);
-
-  const remoteDisabled = busy !== null;
+  const remoteDisabled = !!busy;
   const ideConfigured = ideLaunchCommand.trim().length > 0;
-
-  async function revealFolder() {
-    try {
-      await invoke('reveal_repo_folder', { path });
-    } catch (e) {
-      toastError(String(e));
-    }
-  }
-
-  async function openTerminalHere() {
-    try {
-      await invoke('open_repo_terminal', {
-        path,
-        useGitBash: repoTerminalKind === 'git_bash',
-      });
-    } catch (e) {
-      toastError(String(e));
-    }
-  }
-
-  async function openIdeHere() {
-    const ide = ideLaunchCommand.trim();
-    if (!ide) {
-      toastError(t("toolbar.noIdeCommand"));
-      return;
-    }
-    try {
-      await invoke('open_repo_in_ide', { path, ideLaunch: ide });
-    } catch (e) {
-      toastError(String(e));
-    }
-  }
 
   const fetchMenu = useMemo(
     () => (
@@ -396,7 +255,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
             <DropdownMenuLabel>{t("pushRemote.menuLabel")}</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={pushRemote ?? ''}
-              onValueChange={(v) => setPushRemote(v)}
+              onValueChange={(v) => setPushRemote(path, v)}
             >
               {remotes.map((r) => (
                 <DropdownMenuRadioItem
@@ -468,11 +327,13 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
       pushNoVerify,
       pushRemote,
       pushTagsMode,
+      path,
       remotes,
       setPushAtomic,
       setPushDryRun,
       setPushForceMode,
       setPushNoVerify,
+      setPushRemote,
       setPushTagsMode,
       t,
     ],
@@ -527,7 +388,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
         <DropdownMenuItem onSelect={() => toggleTerminal(path)}>
           {t("toolbar.terminalToggleInApp")}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void openTerminalHere()}>
+        <DropdownMenuItem onSelect={() => void openRepoInTerminal(path)}>
           {t("toolbar.terminalOpenExternal")}
         </DropdownMenuItem>
       </>
@@ -577,7 +438,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               label={t("toolbar.fetchLabel")}
               disabled={remoteDisabled}
               isActive={busy === 'fetch'}
-              onClick={() => void run('fetch')}
+              onClick={() => void runRemoteAction(path, 'fetch')}
               icon={
                 busy === 'fetch' && showSpinner ? (
                   <SpinIcon icon={Loader2} className='h-3.5 w-3.5 ' />
@@ -596,7 +457,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               badge={pullCount}
               disabled={remoteDisabled}
               isActive={busy === 'pull'}
-              onClick={() => void run('pull')}
+              onClick={() => void runRemoteAction(path, 'pull')}
               icon={
                 busy === 'pull' && showSpinner ? (
                   <SpinIcon icon={Loader2} className='h-3.5 w-3.5 ' />
@@ -614,7 +475,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               warnDot={pushForceMode !== 'none' || pushNoVerify || pushDryRun}
               disabled={remoteDisabled}
               isActive={busy === 'push'}
-              onClick={() => void runPush()}
+              onClick={() => void runRemoteAction(path, 'push', { withPushOptions: true })}
               icon={
                 busy === 'push' && showSpinner ? (
                   <SpinIcon icon={Loader2} className='h-3.5 w-3.5 ' />
@@ -630,12 +491,12 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
           <div className='flex min-w-0 items-center gap-0.5'>
             <ToolbarButton
               title={t("toolbar.editRemoteTitle")}
-              onClick={() => setRemoteDialogOpen(true)}
+              onClick={() => openDialog('editRemote', path)}
               icon={<Link className='h-3.5 w-3.5' />}
             />
             <ToolbarButton
               title={t("toolbar.revealTitle")}
-              onClick={() => void revealFolder()}
+              onClick={() => void revealRepoFolder(path)}
               icon={<FolderOpen className='h-3.5 w-3.5' />}
             />
             <ToolbarButton
@@ -645,7 +506,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
                 if (terminalButtonMode === 'embedded') {
                   toggleTerminal(path);
                 } else {
-                  void openTerminalHere();
+                  void openRepoInTerminal(path);
                 }
               }}
               icon={<SquareTerminal className='h-3.5 w-3.5' />}
@@ -655,7 +516,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
             <ToolbarButton
               title={ideConfigured ? t("toolbar.ideOpenTitle") : t("toolbar.ideConfigureTitle")}
               disabled={!ideConfigured}
-              onClick={() => void openIdeHere()}
+              onClick={() => void openRepoInIde(path)}
               icon={<Code2 className='h-3.5 w-3.5' />}
             />
             <ToolbarButton
@@ -665,13 +526,18 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
             />
             <ToolbarButton
               title={t("undo.buttonTitle")}
-              onClick={() => setUndoOpen(true)}
+              onClick={() => openDialog('undo', path)}
               icon={<Undo2 className='h-3.5 w-3.5' />}
             />
             <ToolbarButton
               title={t("reflog.openTitle")}
               onClick={() => openReflogView(path)}
               icon={<History className='h-3.5 w-3.5' />}
+            />
+            <ToolbarButton
+              title={t("timeTravel.openTitle")}
+              onClick={() => openTimeTravel(path)}
+              icon={<Telescope className='h-3.5 w-3.5' />}
             />
             <ToolbarButton
               title={bisectToolbarTitle}
@@ -726,7 +592,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
           <div
             className={cn(
               'group relative min-w-0 flex-1 transition-[width] duration-300 ease-out sm:flex-none',
-              trimmedQuery ? 'sm:w-72' : 'sm:w-44 sm:focus-within:w-72',
+              trimmedQuery ? 'sm:w-72' : 'sm:w-44 @min-[56rem]:@max-[65rem]:not-focus-within:w-26 sm:focus-within:w-72',
             )}
           >
             <Search
@@ -748,7 +614,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               spellCheck={false}
               autoComplete="off"
               aria-label={t("toolbar.commitSearchAria")}
-              className={cn('h-8 pl-7', trimmedQuery ? 'pr-[5.75rem]' : 'pr-2')}
+              className={cn('h-8 pl-7 text-ellipsis', trimmedQuery ? 'pr-[5.75rem]' : 'pr-2')}
             />
             {trimmedQuery && (
               <div className='absolute inset-y-0 right-1 flex items-center gap-0.5'>
@@ -819,27 +685,6 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
           </div>
         </div>
       </div>
-      <PushUpstreamDialog
-        open={pushDialogOpen}
-        onClose={() => setPushDialogOpen(false)}
-        path={path}
-        branch={branch}
-      />
-      <EditRemoteDialog
-        open={remoteDialogOpen}
-        onClose={() => setRemoteDialogOpen(false)}
-        path={path}
-      />
-      <CreateRemoteRepoDialog
-        open={createRemoteOpen}
-        onClose={() => setCreateRemoteOpen(false)}
-        path={path}
-      />
-      <UndoConfirmDialog
-        open={undoOpen}
-        path={path}
-        onClose={() => setUndoOpen(false)}
-      />
       <AlertDialog
         open={!!pendingTool}
         onOpenChange={(next) => {

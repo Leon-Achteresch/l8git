@@ -33,6 +33,7 @@ test.describe("remote dialog layout and interactions", () => {
   test("keeps the empty-remote CTA and fields inside the modal", async ({ page }) => {
     const dialog = page.getByRole("dialog", { name: "Remote bearbeiten" });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Name")).toBeFocused();
     await expectInside(dialog.getByRole("button", { name: /Bei einem Anbieter erstellen/ }), dialog);
     await expectInside(dialog.getByLabel("Name"), dialog);
     await expectInside(dialog.getByLabel("URL"), dialog);

@@ -49,7 +49,7 @@ function TagRowInner({
         useUiStore.getState().focusCommitFromBranchTip(path, tag.commit);
       }}
       title={rowTitle}
-      className="group/row relative flex min-w-0 max-w-full cursor-pointer items-start gap-2 rounded-md py-1 pl-2 pr-1.5 text-[0.8125rem] text-muted-foreground transition-all hover:bg-sidebar-accent/40 hover:text-foreground hover:shadow-2xs"
+      className="group/row relative flex min-w-0 max-w-full items-start gap-2 rounded-md py-1 pl-2 pr-1.5 text-[0.8125rem] text-muted-foreground transition-all hover:bg-sidebar-accent/40 hover:text-foreground hover:shadow-2xs"
     >
       <span
         aria-hidden

@@ -117,7 +117,7 @@ export function WorkflowHelpCenter() {
         <ol className="mt-5 space-y-4">
           {selected.steps.map((step, index) => <li key={`${selected.id}-${index}`} className="flex items-start gap-3">
             <Checkbox id={`guide-${selected.id}-${index}`} className="mt-1" checked={progress.includes(index)} onCheckedChange={value => setChecked(current => ({ ...current, [selected.id]: value === true ? [...new Set([...progress, index])] : progress.filter(item => item !== index) }))} />
-            <label htmlFor={`guide-${selected.id}-${index}`} className="cursor-pointer text-sm leading-relaxed"><span className="mr-2 font-mono text-xs text-muted-foreground">{index + 1}.</span>{step}</label>
+            <label htmlFor={`guide-${selected.id}-${index}`} className="text-sm leading-relaxed"><span className="mr-2 font-mono text-xs text-muted-foreground">{index + 1}.</span>{step}</label>
           </li>)}
         </ol>
         {progress.length === selected.steps.length && <p className="mt-4 flex items-center gap-2 text-xs text-muted-foreground" role="status"><Check className="size-4" />{t('helpCenter.checklistComplete')}</p>}
@@ -131,7 +131,7 @@ export function WorkflowHelpCenter() {
     </div>}
 
     {terms.length > 0 && <details className="rounded-xl border" open={query.trim().length > 0 || undefined}>
-      <summary className="cursor-pointer px-5 py-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('helpCenter.glossary', { count: terms.length })}</summary>
+      <summary className="px-5 py-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('helpCenter.glossary', { count: terms.length })}</summary>
       <dl className="grid gap-5 px-5 pb-5 sm:grid-cols-2">{terms.map(term => <div key={term.id} className="min-w-0 border-t pt-4"><dt className="text-sm font-semibold">{term.name}</dt><dd className="mt-1 text-sm leading-relaxed text-muted-foreground">{term.definition}<p className="mt-2 text-xs leading-relaxed">{term.example}</p><a className="mt-2 inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline" href={term.reference} target="_blank" rel="noopener noreferrer">{t('helpCenter.gitReference')}<ExternalLink className="size-3" /></a></dd></div>)}</dl>
     </details>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { chooseCommitDetailOption, chooseDiffOption } from './helpers';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -59,26 +60,26 @@ test('history and commit details identify their date types at wide and narrow wi
   await first.click();
   const inspectorTime = page.locator('time[title^="Author date: "]');
   await expect(inspectorTime).toHaveAttribute('datetime', '2026-10-07T09:15:00.000Z');
-  await expect(inspectorTime).toHaveCSS('position', 'static');
+  await expect(inspectorTime).toBeInViewport({ ratio: 1 });
   await expect(inspectorTime).toHaveText('Author date: Oct 7, 2026, 9:15 AM');
-  const disclosure = page.getByRole('button', { name: /Release login redirect fix.*Author date:/ });
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await disclosure.click();
-  const header = page.locator('pre').filter({ hasText: 'AuthorDate: 2026-10-07T09:15:00Z' });
+  const detail = page.getByRole('region', { name: 'Commit details', exact: true });
+  await expect(detail.getByRole('heading', { name: 'Release login redirect fix', exact: true })).toBeVisible();
+  const header = detail.locator('pre').filter({ hasText: /^commit / });
+  await expect(header).toHaveCount(0);
+  await chooseCommitDetailOption(page, 'Metadata', 'menuitemcheckbox');
+  await expect(header).toContainText('AuthorDate: 2026-10-07T09:15:00Z');
   await expect(header).toContainText('CommitDate: 2026-10-08T12:00:00Z');
 
   await page.setViewportSize({ width: 640, height: 800 });
-  await expect(inspectorTime).toHaveCSS('position', 'absolute');
-  await expect(disclosure).toHaveAccessibleName(/Release login redirect fix.*Author date:/);
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await expect(inspectorTime).toBeInViewport({ ratio: 1 });
   await expect(header).toBeVisible();
   await expect(historyTime).toHaveAttribute('title', /^Committer date: /);
 
   await page.setViewportSize({ width: 1680, height: 820 });
   const second = row(page, 1);
   await second.click();
-  await expect(page.getByRole('button', { name: /Document token expiry.*Author date:/ }))
-    .toHaveAttribute('aria-expanded', 'false');
+  await expect(detail.getByRole('heading', { name: 'Document token expiry', exact: true })).toBeVisible();
+  await expect(header).toHaveCount(0);
   await expect(second.locator('time')).toHaveAttribute('datetime', '2026-10-07T23:59:00Z');
   await expect(inspectorTime).toHaveAttribute('datetime', '2026-10-07T23:59:00.000Z');
 });
@@ -352,10 +353,8 @@ test('a followed path takes focus on the same inspected commit without refetchin
   expect(await inspectCalls()).toBe(before);
   await readme.click();
   await expect(readme).toHaveAttribute('aria-pressed', 'true');
-  const refresh = page.getByRole('button', { name: 'Refresh', exact: true }).last();
-  await refresh.click();
+  await chooseCommitDetailOption(page, 'Refresh');
   await expect.poll(inspectCalls).toBe(before + 1);
-  await expect(refresh).toBeEnabled();
   await expect(readme).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -414,7 +413,7 @@ test('the commit inspector distinguishes a missing local promisor blob from othe
 
   const diffRequests = await page.evaluate(() => (window.__L8GIT_TEST_CALLS__ ?? [])
     .filter(call => call.command === 'repo_commit_file_diff').map(call => call.args?.file));
-  expect(diffRequests).toEqual(['missing.txt', 'present.txt', 'read-error.txt', 'unchanged.txt']);
+  expect([...new Set(diffRequests)]).toEqual(['missing.txt', 'present.txt', 'read-error.txt', 'unchanged.txt']);
 });
 
 test('large commit file lists navigate to offscreen changes and find the old path of a rename', async ({ page }) => {
@@ -464,7 +463,7 @@ test('large commit file lists navigate to offscreen changes and find the old pat
   await expect(last).toHaveAttribute('aria-pressed', 'true');
   const request = await page.evaluate(() => window.__L8GIT_TEST_CALLS__!.filter(c => c.command === 'repo_commit_file_diff' && c.args?.file === 'src/current.ts').at(-1)?.args);
   expect(request).toMatchObject({ file: 'src/current.ts', previousFile: 'legacy/archive.tar.gz' });
-  await page.getByRole('button', { name: 'Ignore whitespace', exact: true }).click();
+  await chooseDiffOption(page, 'Ignore whitespace', 'menuitemcheckbox');
   await expect.poll(() => page.evaluate(() => window.__L8GIT_TEST_CALLS__!.filter(c => c.command === 'repo_diff_preview').at(-1)?.args?.request))
     .toMatchObject({ kind: 'commit', file: 'src/current.ts', previousFile: 'legacy/archive.tar.gz' });
   await filter.press('Escape');

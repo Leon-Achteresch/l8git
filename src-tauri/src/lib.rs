@@ -40,6 +40,7 @@ pub mod server;
 mod shell;
 pub mod sink;
 mod stack;
+mod startup;
 mod undo;
 #[doc(hidden)]
 pub mod watcher;
@@ -96,19 +97,11 @@ fn tune_webkit_without_gpu() {
         ("JSC_useGenerationalGC", "false"),
         ("JSC_sweepSynchronously", "true"),
         ("JSC_useUnlinkedCodeBlockJettisoning", "true"),
-        // GTK (GLX) and WebKit (EGL) would load Mesa's llvmpipe (LLVM) only to probe: -12 MB private in this
-        // process. WebGL is off too, so the terminal uses xterm's DOM renderer instead of WebGL on llvmpipe.
         ("GDK_GL", "disable"),
-        ("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"),
     ];
     let set = memory_env
         .into_iter()
         .filter(|(key, _)| std::env::var_os(key).is_none())
-        // A user-chosen EGL vendor directory would be overridden by the FILENAMES list.
-        .filter(|(key, _)| {
-            *key != "__EGL_VENDOR_LIBRARY_FILENAMES"
-                || std::env::var_os("__EGL_VENDOR_LIBRARY_DIRS").is_none()
-        })
         .map(|(key, value)| {
             std::env::set_var(key, value);
             key
@@ -147,30 +140,25 @@ fn workspace_fetch_desktop_available() -> bool {
 pub fn run() {
     #[cfg(target_os = "linux")]
     tune_webkit_without_gpu();
-    let builder = tauri::Builder::default();
+    let context = tauri::generate_context!();
+    let boot = startup::begin(context.config());
+    let builder = tauri::Builder::default().manage(startup::OpenRequests::from_args());
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder.manage(git::DesktopWorkspaceFetch::default())
         .on_window_event(|window, event| {
             use tauri::Manager;
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+            let closes = match event {
+                tauri::WindowEvent::CloseRequested { .. } => cfg!(target_os = "linux"),
+                tauri::WindowEvent::Destroyed => true,
+                _ => false,
+            };
+            if closes {
                 window.state::<git::DesktopWorkspaceFetch>().close(window.label());
             }
         });
     builder
-        .setup(|app| {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            {
-                use tauri::Manager;
-                if let Some(window) = app.get_webview_window("main") {
-                    let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
-                    let color = if dark {
-                        tauri::webview::Color(14, 14, 18, 255)
-                    } else {
-                        tauri::webview::Color(245, 243, 238, 255)
-                    };
-                    let _ = window.set_background_color(Some(color));
-                }
-            }
+        .setup(move |app| {
+            startup::open_window(app, boot)?;
             // WebKit's network and web process have started with the memory knobs; keep them away from the
             // terminals, git and agents we spawn. Only processes started before setup get them (a web process
             // relaunched after a crash runs with WebKit's defaults). Other threads may getenv meanwhile; glibc
@@ -195,6 +183,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
+            startup::startup_remember,
+            startup::startup_repository,
+            startup::startup_painted,
+            startup::take_open_requests,
             exports::save_user_export,
             exports::save_user_export_bytes,
             exports::runtime_diagnostics,
@@ -492,6 +484,8 @@ pub fn run() {
             rebase::rebase_interactive,
             rebase::commit_fixup,
             git::git_remote_cancel,
+            git::repo_time_travel,
+            git::repo_time_travel_cancel,
             cmdlog::git_command_log,
             cmdlog::git_command_log_clear,
             cmdlog::git_command_log_live,
@@ -524,6 +518,7 @@ pub fn run() {
             git::repo_range_commits,
             pr::pr_default_branch,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(startup::on_run_event);
 }

@@ -198,7 +198,7 @@ function RepoGroup({
                 {...attributes}
                 {...listeners}
                 className={cn(
-                  "relative flex shrink-0 cursor-pointer items-center transition-colors duration-150 hover:bg-foreground/[0.06]",
+                  "relative flex shrink-0 items-center transition-colors duration-150 hover:bg-foreground/[0.06]",
                   rail
                     ? "size-10 justify-center rounded-xl"
                     : "h-7 w-full gap-1.5 rounded-lg px-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground",
@@ -323,11 +323,12 @@ function RepoGroup({
               {...attributes}
               {...listeners}
               className={cn(
-                "group/header relative inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-left text-xs font-medium transition-colors duration-150 hover:bg-foreground/[0.06]",
+                "group/header relative inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-xs font-medium transition-colors duration-150 hover:bg-foreground/[0.06]",
               )}
             >
               <m.span
                 className="flex shrink-0 items-center justify-center"
+                initial={false}
                 animate={{ rotate: collapsed ? 0 : 90 }}
                 transition={{ type: "spring", stiffness: 600, damping: 32 }}
               >

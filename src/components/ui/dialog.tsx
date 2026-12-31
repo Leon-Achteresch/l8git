@@ -8,7 +8,7 @@ import { AnimatePresence, m } from "motion/react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
-import { ModalShield } from "@/components/ui/modal-shield"
+import { ModalShield, useCloseTooltips, useReturnFocus } from "@/components/ui/modal-shield"
 import {
   createOpenContext,
   overlayTransition,
@@ -28,7 +28,8 @@ const SHIELDED_CONTENT: ContentProps = {
   onFocusOutside: (event) => event.preventDefault(),
   onPointerDownOutside: (event) => {
     const { button, ctrlKey } = event.detail.originalEvent
-    if (button === 2 || (button === 0 && ctrlKey)) event.preventDefault()
+    const onToast = event.target instanceof Element && event.target.closest("[data-sonner-toaster]")
+    if (onToast || button === 2 || (button === 0 && ctrlKey)) event.preventDefault()
   },
 }
 
@@ -85,18 +86,16 @@ function DialogClose({
 
 function DialogOverlay({
   className,
+  instant = false,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+}: React.ComponentProps<typeof DialogPrimitive.Overlay> & { instant?: boolean }) {
   const shielded = React.useContext(ShieldedContext)
   const overlay = (
     <m.div
       data-slot="dialog-overlay"
-      className={cn(
-        "pointer-events-auto fixed inset-0 isolate z-50 bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
-        className
-      )}
+      className={cn("pointer-events-auto fixed inset-0 isolate z-50", className)}
       variants={overlayVariants}
-      initial="hidden"
+      initial={instant ? false : "hidden"}
       animate="visible"
       exit="hidden"
       transition={overlayTransition}
@@ -119,33 +118,40 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  overlayClassName = "bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
+  instant = false,
   ...props
 }: ContentProps & {
   showCloseButton?: boolean
+  overlayClassName?: string
+  instant?: boolean
 }) {
   const open = useDialogOpen()
   const shielded = React.useContext(ShieldedContext)
+  const returnFocus = useReturnFocus(props)
+  useCloseTooltips(open)
   const { t } = useTranslation()
   return (
     <AnimatePresence>
       {open ? (
         <DialogPortal key="dialog-portal" forceMount>
-          <DialogOverlay />
+          <DialogOverlay className={overlayClassName} instant={instant} />
           <DialogPrimitive.Content
             data-slot="dialog-content"
             forceMount
             asChild
-            {...(shielded ? SHIELDED_CONTENT : undefined)}
+            {...(shielded ? SHIELDED_CONTENT : { onPointerDownOutside: SHIELDED_CONTENT.onPointerDownOutside })}
             {...props}
+            {...(shielded ? undefined : returnFocus)}
           >
             <m.div
               className={cn(
                 "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-xl border border-border/60 bg-popover p-4 text-sm text-popover-foreground shadow-2xl outline-none sm:max-w-sm",
                 className
               )}
-              style={{ x: "-50%", y: "-50%" }}
+              style={instant ? undefined : { x: "-50%", y: "-50%" }}
               variants={popVariants}
-              initial="hidden"
+              initial={instant ? false : "hidden"}
               animate="visible"
               exit="hidden"
               transition={springFast}

@@ -336,7 +336,7 @@ const CommitActions = memo(function CommitActions({
                 : `${commitLabel} (${shortcut})`
           }
           className={cn(
-            "relative flex h-8 max-w-[220px] cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-l-xl px-3 text-[0.78125rem] font-medium transition-all duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-1 disabled:cursor-not-allowed",
+            "relative flex h-8 max-w-[220px] items-center justify-center gap-1.5 overflow-hidden rounded-l-xl px-3 text-[0.78125rem] font-medium transition-all duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-1 disabled:cursor-not-allowed",
             amendMode
               ? "bg-git-modified text-white hover:bg-git-modified disabled:bg-git-modified/50"
               : canCommit
