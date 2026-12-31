@@ -93,7 +93,7 @@ function DialogOverlay({
     <m.div
       data-slot="dialog-overlay"
       className={cn(
-        "pointer-events-auto fixed inset-0 isolate z-50 bg-black/20 dark:bg-black/45",
+        "pointer-events-auto fixed inset-0 isolate z-50 bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
         className
       )}
       variants={overlayVariants}
@@ -120,14 +120,11 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
-  position = "center",
   ...props
 }: ContentProps & {
   showCloseButton?: boolean
-  position?: "center" | "top"
 }) {
   const open = useDialogOpen()
-  const top = position === "top"
   const shielded = React.useContext(ShieldedContext)
   const returnFocus = useReturnFocus(props)
   const { t } = useTranslation()
@@ -135,7 +132,7 @@ function DialogContent({
     <AnimatePresence>
       {open ? (
         <DialogPortal key="dialog-portal" forceMount>
-          <DialogOverlay className={top ? "bg-transparent dark:bg-transparent" : undefined} />
+          <DialogOverlay />
           <DialogPrimitive.Content
             data-slot="dialog-content"
             forceMount
@@ -146,11 +143,10 @@ function DialogContent({
           >
             <m.div
               className={cn(
-                top ? "top-12" : "top-1/2",
-                "fixed left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-xl border border-border/60 bg-popover p-4 text-sm text-popover-foreground shadow-2xl outline-none sm:max-w-sm",
+                "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-xl border border-border/60 bg-popover p-4 text-sm text-popover-foreground shadow-2xl outline-none sm:max-w-sm",
                 className
               )}
-              style={{ x: "-50%", y: top ? 0 : "-50%" }}
+              style={{ x: "-50%", y: "-50%" }}
               variants={popVariants}
               initial="hidden"
               animate="visible"
