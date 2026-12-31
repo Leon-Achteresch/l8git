@@ -26,7 +26,6 @@ import {
   ShellDivider,
   ShellTopBar,
 } from "./shell-chrome";
-import { FocusShell } from "./focus-shell";
 import { MainNav, UtilityNav } from "./shell-nav";
 import {
   ActiveRepoTitle,
@@ -45,12 +44,11 @@ export function AppShell({ children }: ShellProps) {
   useRepoWorkspaceSync();
   useTrackRecentRepos();
   const layout = useWorkspacePrefs((s) => s.shellLayout);
-  const Layout = LAYOUTS[layout] ?? FocusShell;
+  const Layout = LAYOUTS[layout] ?? RailShell;
   return <Layout>{children}</Layout>;
 }
 
 const LAYOUTS: Record<ShellLayout, (props: ShellProps) => ReactNode> = {
-  focus: FocusShell,
   classic: ClassicShell,
   twoRow: TwoRowShell,
   rail: RailShell,
@@ -101,7 +99,7 @@ function TwoRowShell({ children }: ShellProps) {
   );
 }
 
-/** B · Discord/Slack-style repo rail on the left. */
+/** B · Discord/Slack-style repo rail on the left (default). */
 function RailShell({ children }: ShellProps) {
   return (
     <div className="flex min-h-0 flex-1">

@@ -10,8 +10,6 @@ const LOCALE_FILE_RE = /\/src\/locales\/(de|en|es|fr|pt|zh|ja)\.json$/;
 const PANEL_MODULES = {
   commit: "/src/components/repo/commit/commit-panel.tsx",
   history: "/src/components/repo/layout/repo-details.tsx",
-  workspace: "/src/components/repo/workspace/repo-workspace.tsx",
-  inspect: "/src/components/repo/commit/commit-inspect-detail.tsx",
 } as const;
 
 /**
@@ -75,7 +73,7 @@ function startupModulePreloadPlugin(): Plugin {
           return html;
         }
 
-        const script = `(function(){try{var L=${JSON.stringify(locales)},P=${JSON.stringify(panels)},u=[];var lr=localStorage.getItem("l8git-locale"),lng="de";if(lr){var lp=JSON.parse(lr);if(lp&&lp.state&&typeof lp.state.locale==="string"&&L[lp.state.locale])lng=lp.state.locale;}if(L[lng])u.push(L[lng]);var rr=localStorage.getItem("l8git-repo");if(rr){var rp=JSON.parse(rr);if(rp&&rp.state&&rp.state.activePath){var ur=localStorage.getItem("l8git-ui"),tab="history";if(ur){var up=JSON.parse(ur);if(up&&up.state&&typeof up.state.sidebarTab==="string")tab=up.state.sidebarTab;}var wr=localStorage.getItem("l8git-workspace-prefs"),wp=wr?JSON.parse(wr):null,layout=wp&&wp.state&&wp.state.shellLayout||"focus",keys=[tab];if((layout==="focus"||layout==="rail"&&!(wp.version>0))&&(tab==="commit"||tab==="history"))keys=["workspace",tab==="commit"?"commit":"inspect"];for(var k=0;k<keys.length;k++){var files=P[keys[k]]||[];for(var i=0;i<files.length;i++)if(u.indexOf(files[i])<0)u.push(files[i]);}}}if(!u.length)return;var f=document.createDocumentFragment();for(var j=0;j<u.length;j++){var l=document.createElement("link");l.rel="modulepreload";l.crossOrigin="";l.href=u[j];f.appendChild(l);}document.head.appendChild(f);}catch(_){}})();`;
+        const script = `(function(){try{var L=${JSON.stringify(locales)},P=${JSON.stringify(panels)},u=[];var lr=localStorage.getItem("l8git-locale"),lng="de";if(lr){var lp=JSON.parse(lr);if(lp&&lp.state&&typeof lp.state.locale==="string"&&L[lp.state.locale])lng=lp.state.locale;}if(L[lng])u.push(L[lng]);var rr=localStorage.getItem("l8git-repo");if(rr){var rp=JSON.parse(rr);if(rp&&rp.state&&rp.state.activePath){var ur=localStorage.getItem("l8git-ui"),tab="history";if(ur){var up=JSON.parse(ur);if(up&&up.state&&typeof up.state.sidebarTab==="string")tab=up.state.sidebarTab;}if(P[tab])for(var i=0;i<P[tab].length;i++)u.push(P[tab][i]);}}if(!u.length)return;var f=document.createDocumentFragment();for(var j=0;j<u.length;j++){var l=document.createElement("link");l.rel="modulepreload";l.crossOrigin="";l.href=u[j];f.appendChild(l);}document.head.appendChild(f);}catch(_){}})();`;
 
         return html.replace("</head>", `    <script>${script}</script>\n  </head>`);
       },

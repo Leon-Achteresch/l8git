@@ -11,15 +11,11 @@ import { RepoTabLayout } from "@/components/repo/layout/repo-tab-layout";
 import { EmptyState } from "@/components/repo/layout/empty-state";
 import { useOnboardingPrefs } from "@/lib/onboarding-prefs";
 import { RepoSidebar } from "@/components/repo/layout/repo-sidebar";
-import { LocationsSidebar } from "@/components/repo/workspace/locations-sidebar";
-import { commitPanel, inspectPanel, workspacePanel } from "@/components/repo/workspace/panels";
-import { isWorkspaceTab } from "@/components/repo/workspace/workspace-selection";
 import { useRepoStore } from "@/lib/repo-store";
 import { useStackRestackWatcher } from "@/lib/stack-store";
 import { useUiStore } from "@/lib/ui-store";
 import { useRepoRehydrate } from "@/lib/use-repo-rehydrate";
 import { useRepoStatusPoll } from "@/lib/use-repo-status-poll";
-import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 // Heavy, conditionally shown panels (Monaco, xyflow, …) load on demand so the
 // initial route chunk stays small and the app paints fast on slow machines.
@@ -74,20 +70,17 @@ const ToolsPanel = lazy(() =>
   })),
 );
 
+const commitPanel = loadablePanel(() => import("@/components/repo/commit/commit-panel").then(m => m.CommitPanel), <PanelLoading />, scheduleStartupServices);
 const historyPanel = loadablePanel(() => import("@/components/repo/layout/repo-details").then(m => m.RepoDetails), <PanelLoading />, scheduleStartupServices);
 const CommitPanel = commitPanel.Component;
 const RepoDetails = historyPanel.Component;
-const RepoWorkspace = workspacePanel.Component;
 
 // Hydration is synchronous on desktop. Fetch the saved panel in parallel with
 // the first render and open_repo, not after the repository read completes.
 if (useRepoStore.getState().activePath) {
   const tab = useUiStore.getState().sidebarTab;
-  const focusLayout = useWorkspacePrefs.getState().shellLayout === "focus";
-  const panels = !isWorkspaceTab(tab) ? []
-    : focusLayout ? [workspacePanel, tab === "commit" ? commitPanel : inspectPanel]
-    : [tab === "commit" ? commitPanel : historyPanel];
-  for (const panel of panels) void panel.preload().catch(() => {});
+  if (tab === "commit") void commitPanel.preload().catch(() => {});
+  else if (tab === "history") void historyPanel.preload().catch(() => {});
 }
 
 export const Route = createFileRoute("/")({
@@ -124,8 +117,6 @@ function Home() {
   // Opening the first repo: the deferred path is still empty, so the panel takes the live one.
   const shownPath = deferredPath || repoPath || "";
   const sidebarTab = shownTab as typeof tabNow;
-  const focusLayout = useWorkspacePrefs((s) => s.shellLayout === "focus");
-  const workspaceShown = focusLayout && isWorkspaceTab(sidebarTab);
   const mergeEditorPath = useUiStore((s) => s.mergeEditorPath);
   const closeMergeEditor = useUiStore((s) => s.closeMergeEditor);
   const blameEditorPath = useUiStore((s) => s.blameEditorPath);
@@ -156,20 +147,18 @@ function Home() {
         </Suspense>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {activePath && (focusLayout ? (
-          <LocationsSidebar path={activePath} />
-        ) : (
+        {activePath && (
           <MountLater steps={steps}>
             <RepoSidebar />
           </MountLater>
-        ))}
+        )}
         <div
-          className={`min-w-0 flex-1 ${workspaceShown ? "" : "pb-3"} ${activePath ? "flex min-h-0 flex-col overflow-hidden" : "overflow-y-auto"}`}
+          className={`min-w-0 flex-1  pb-3 ${activePath ? "flex min-h-0 flex-col overflow-hidden" : "overflow-y-auto"}`}
         >
           {activePath && repoPath ? (
-            <MountLater steps={focusLayout ? 0 : steps * 2}>
+            <MountLater steps={steps * 2}>
               <RepoTabLayout path={repoPath}>
-                {isBare && !workspaceShown && (
+                {isBare && (
                   <div className="mx-4 mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2">
                     <p role="status" className="text-xs text-muted-foreground">
                       {t("repoDetails.bareNotice")}
@@ -185,12 +174,10 @@ function Home() {
                   // The commit and history panels read the live repo themselves, so they remount with it right away.
                   // Keyed on the deferred path, they'd show the new repo with the old repo's selection and dialogs;
                   // a repo and tab switch together costs one throwaway mount instead.
-                  key={workspaceShown ? `${repoPath}\0workspace` : isWorkspaceTab(sidebarTab) ? `${repoPath}\0${sidebarTab}` : `${shownPath}\0${sidebarTab}`}
+                  key={sidebarTab === "commit" || sidebarTab === "history" ? `${repoPath}\0${sidebarTab}` : `${shownPath}\0${sidebarTab}`}
                   className="flex min-h-0 flex-1 flex-col overflow-hidden"
                 >
-                  {workspaceShown ? (
-                    <RepoWorkspace path={repoPath} />
-                  ) : sidebarTab === "commit" ? (
+                  {sidebarTab === "commit" ? (
                     isBare ? null : <CommitPanel />
                   ) : (
                     <Suspense fallback={<PanelLoading />}>

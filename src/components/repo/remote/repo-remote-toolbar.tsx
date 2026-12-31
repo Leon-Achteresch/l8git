@@ -1,11 +1,12 @@
 import { BranchMultiSelect } from '@/components/repo/commit/branch-multi-select';
-import { CommitSearchField } from '@/components/repo/commit/commit-search-field';
 import {
+  defaultPushRemote,
   openRepoInIde,
   openRepoInTerminal,
   revealRepoFolder,
   runRemoteAction,
   useRepoActions,
+  type GitRemote,
 } from '@/lib/repo-actions';
 import {
   AlertDialog,
@@ -20,6 +21,7 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -28,15 +30,30 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { PopIn } from '@/components/motion/pop-in';
 import { useRepoToolsStore, type RepoTool, type ToolAction } from '@/lib/repo-tools-store';
 import { useTerminalStore } from '@/lib/terminal-store';
-import { useRepoStore, type Branch } from '@/lib/repo-store';
+import { Input } from '@/components/ui/input';
+import {
+  COMMIT_SEARCH_DEBOUNCE_MS,
+  COMMIT_SEARCH_MIN_CHARS,
+  useRepoStore,
+  type Branch,
+} from '@/lib/repo-store';
 import { useUiStore } from '@/lib/ui-store';
-import { useWorkspacePrefs } from '@/lib/workspace-prefs';
+import { cn } from '@/lib/utils';
+import {
+  useWorkspacePrefs,
+  type PullStrategy,
+  type PushForceMode,
+  type PushTagsMode,
+} from '@/lib/workspace-prefs';
+import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowDownToLine,
   ArrowUpToLine,
   ChevronDown,
+  ChevronUp,
   CloudDownload,
   Code2,
   FileClock,
@@ -46,26 +63,20 @@ import {
   Loader2,
   Play,
   ScanSearch,
+  Search,
   SquareTerminal,
   Undo2,
   Wrench,
+  X,
   Telescope,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  FetchOptions,
-  PullOptions,
-  PushOptions,
-  usePushRemotes,
-  usePushTitle,
-  usePushWarning,
-  useSpinnerDelay,
-} from './remote-options';
 import { ToolbarButton } from './toolbar-button';
 import { ToolbarGroup } from './toolbar-group';
 import { SpinIcon } from "@/components/motion/kit";
 
+const SPINNER_DELAY_MS = 200;
 const EMPTY_BRANCH_FILTER: ReadonlySet<string> = new Set();
 const EMPTY_BRANCHES: readonly Branch[] = [];
 const EMPTY_TOOLS: readonly RepoTool[] = [];
@@ -75,7 +86,16 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
   const reloadStatus = useRepoStore(s => s.reloadStatus);
   const pullCount = useRepoStore(s => s.upstreamSync[path]?.behind ?? 0);
   const pushCount = useRepoStore(s => s.upstreamSync[path]?.ahead ?? 0);
+  const lackUpstream = useRepoStore(s => s.hasUpstream[path] === false);
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
+  const searchCommits = useRepoStore(s => s.searchCommits);
+  const clearCommitSearch = useRepoStore(s => s.clearCommitSearch);
+  const searchSlice = useRepoStore(s => s.commitSearchByPath[path]);
+  const activePath = useRepoStore(s => s.activePath);
+  const sidebarTab = useUiStore(s => s.sidebarTab);
+  const requestCommitSearchMatchStep = useUiStore(
+    s => s.requestCommitSearchMatchStep
+  );
   const branchFilter =
     useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_FILTER;
   const setBranchFilter = useUiStore(s => s.setBranchFilter);
@@ -99,12 +119,77 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
     label: string;
     run: string;
   } | null>(null);
+  const fetchPruneBranches = useWorkspacePrefs(s => s.fetchPruneBranches);
+  const setFetchPruneBranches = useWorkspacePrefs(s => s.setFetchPruneBranches);
+  const fetchPruneTags = useWorkspacePrefs(s => s.fetchPruneTags);
+  const setFetchPruneTags = useWorkspacePrefs(s => s.setFetchPruneTags);
+  const pushForceMode = useWorkspacePrefs(s => s.pushForceMode);
+  const setPushForceMode = useWorkspacePrefs(s => s.setPushForceMode);
+  const pushTagsMode = useWorkspacePrefs(s => s.pushTagsMode);
+  const setPushTagsMode = useWorkspacePrefs(s => s.setPushTagsMode);
+  const pushAtomic = useWorkspacePrefs(s => s.pushAtomic);
+  const setPushAtomic = useWorkspacePrefs(s => s.setPushAtomic);
+  const pushNoVerify = useWorkspacePrefs(s => s.pushNoVerify);
+  const setPushNoVerify = useWorkspacePrefs(s => s.setPushNoVerify);
+  const pushDryRun = useWorkspacePrefs(s => s.pushDryRun);
+  const setPushDryRun = useWorkspacePrefs(s => s.setPushDryRun);
+  const pullStrategy = useWorkspacePrefs(s => s.pullStrategy);
+  const setPullStrategy = useWorkspacePrefs(s => s.setPullStrategy);
   const busy = useRepoActions(s => s.busy[path]);
   const openDialog = useRepoActions(s => s.openDialog);
-  const showSpinner = useSpinnerDelay(!!busy);
-  const { remotes, remote: pushRemote } = usePushRemotes(path);
-  const pushTitle = usePushTitle(pushCount, remotes.length > 1 ? pushRemote : null);
-  const pushWarning = usePushWarning();
+  const chosenRemote = useRepoActions(s => s.pushRemote[path]);
+  const setPushRemote = useRepoActions(s => s.setPushRemote);
+  const [showSpinner, setShowSpinner] = useState(false);
+  const [draftQuery, setDraftQuery] = useState('');
+  const [remotes, setRemotes] = useState<GitRemote[]>([]);
+  const [defaultRemote, setDefaultRemote] = useState<string | null>(null);
+  const pushRemote = remotes.some(r => r.name === chosenRemote) ? chosenRemote : defaultRemote;
+
+  useEffect(() => {
+    setDraftQuery('');
+    clearCommitSearch(path);
+  }, [path, clearCommitSearch]);
+
+  useEffect(() => {
+    let alive = true;
+    setRemotes(current => (current.length ? [] : current));
+    setDefaultRemote(null);
+    void (async () => {
+      try {
+        const list = await invoke<GitRemote[]>('list_git_remotes', { path });
+        const preferred = list.length > 1 ? await defaultPushRemote(path, list) : null;
+        if (!alive) return;
+        setRemotes(list);
+        setDefaultRemote(preferred);
+      } catch {
+        if (alive) setRemotes([]);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [path, lackUpstream]);
+
+  useEffect(() => {
+    const q = draftQuery.trim();
+    if (q.length > 0 && q.length < COMMIT_SEARCH_MIN_CHARS) {
+      clearCommitSearch(path);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void searchCommits(path, q);
+    }, COMMIT_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [draftQuery, path, searchCommits, clearCommitSearch]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const id = window.setTimeout(() => setShowSpinner(true), SPINNER_DELAY_MS);
+    return () => {
+      window.clearTimeout(id);
+      setShowSpinner(false);
+    };
+  }, [busy]);
 
   useEffect(() => {
     void reloadStatus(path);
@@ -112,6 +197,169 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
 
   const remoteDisabled = !!busy;
   const ideConfigured = ideLaunchCommand.trim().length > 0;
+
+  const fetchMenu = useMemo(
+    () => (
+      <>
+        <DropdownMenuLabel>{t("toolbar.fetchPruneSection")}</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={fetchPruneBranches}
+          onCheckedChange={(v) => setFetchPruneBranches(!!v)}
+          onSelect={(e) => e.preventDefault()}
+        >
+          {t("toolbar.fetchPruneBranches")}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={fetchPruneTags}
+          onCheckedChange={(v) => setFetchPruneTags(!!v)}
+          onSelect={(e) => e.preventDefault()}
+        >
+          {t("toolbar.fetchPruneTags")}
+        </DropdownMenuCheckboxItem>
+      </>
+    ),
+    [fetchPruneBranches, fetchPruneTags, setFetchPruneBranches, setFetchPruneTags, t],
+  );
+
+  const pullMenu = useMemo(
+    () => (
+      <>
+        <DropdownMenuLabel>{t("toolbar.pullStrategySection")}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={pullStrategy}
+          onValueChange={(v) => setPullStrategy(v as PullStrategy)}
+        >
+          <DropdownMenuRadioItem value="merge" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.pullStrategyMerge")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="rebase" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.pullStrategyRebase")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="ff-only" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.pullStrategyFfOnly")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="autostash" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.pullStrategyAutostash")}
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </>
+    ),
+    [pullStrategy, setPullStrategy, t],
+  );
+
+  const pushMenu = useMemo(
+    () => (
+      <>
+        {remotes.length > 1 && (
+          <>
+            <DropdownMenuLabel>{t("pushRemote.menuLabel")}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={pushRemote ?? ''}
+              onValueChange={(v) => setPushRemote(path, v)}
+            >
+              {remotes.map((r) => (
+                <DropdownMenuRadioItem
+                  key={r.name}
+                  value={r.name}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  {r.name}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        <DropdownMenuLabel>{t("toolbar.pushForceSection")}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={pushForceMode} onValueChange={(v) => setPushForceMode(v as PushForceMode)}>
+          <DropdownMenuRadioItem value="none" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.noForcePush")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="lease" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.forceLeaseOption")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="force" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.forceHardOption")}
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{t("toolbar.pushTagsSection")}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={pushTagsMode} onValueChange={(v) => setPushTagsMode(v as PushTagsMode)}>
+          <DropdownMenuRadioItem value="none" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.noTagsPush")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="follow" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.pushTagsReachable")}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="all" onSelect={(e) => e.preventDefault()}>
+            {t("toolbar.pushTagsAllOption")}
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{t("toolbar.pushOptionsSection")}</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={pushAtomic}
+          onCheckedChange={(v) => setPushAtomic(!!v)}
+          onSelect={(e) => e.preventDefault()}
+        >
+          {t("toolbar.atomicOption")}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={pushNoVerify}
+          onCheckedChange={(v) => setPushNoVerify(!!v)}
+          onSelect={(e) => e.preventDefault()}
+        >
+          {t("toolbar.skipPrePushHooks")}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={pushDryRun}
+          onCheckedChange={(v) => setPushDryRun(!!v)}
+          onSelect={(e) => e.preventDefault()}
+        >
+          {t("toolbar.dryRunOption")}
+        </DropdownMenuCheckboxItem>
+      </>
+    ),
+    [
+      pushAtomic,
+      pushDryRun,
+      pushForceMode,
+      pushNoVerify,
+      pushRemote,
+      pushTagsMode,
+      path,
+      remotes,
+      setPushAtomic,
+      setPushDryRun,
+      setPushForceMode,
+      setPushNoVerify,
+      setPushRemote,
+      setPushTagsMode,
+      t,
+    ],
+  );
+
+  const pushTitle = useMemo(() => {
+    const parts: string[] = [];
+    if (remotes.length > 1 && pushRemote) {
+      parts.push(t("pushRemote.pushTo", { remote: pushRemote }));
+    }
+    if (pushCount > 0) parts.push(t("toolbar.pendingSuffix", { count: pushCount }));
+    if (pushForceMode === "lease") parts.push(t("toolbar.forceWithLease"));
+    else if (pushForceMode === "force") parts.push(t("toolbar.force"));
+    if (pushTagsMode === "follow") parts.push(t("toolbar.followTags"));
+    else if (pushTagsMode === "all") parts.push(t("toolbar.allTags"));
+    if (pushDryRun) parts.push(t("toolbar.dryRun"));
+    return parts.length > 0 ? t("toolbar.pushWithOptions", { parts: parts.join(", ") }) : t("toolbar.pushNormal");
+  }, [
+    pushCount,
+    pushDryRun,
+    pushForceMode,
+    pushRemote,
+    pushTagsMode,
+    remotes,
+    t,
+  ]);
 
   const bisectToolbarTitle = useMemo(() => {
     if (!bisectActive) return t("toolbar.bisectToggleTitle");
@@ -168,6 +416,18 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
     else runTool(action);
   };
 
+  const trimmedQuery = draftQuery.trim();
+  const queryTooShort =
+    trimmedQuery.length > 0 && trimmedQuery.length < COMMIT_SEARCH_MIN_CHARS;
+  const hitCount = searchSlice?.hits?.length ?? 0;
+  const searchLoading =
+    !queryTooShort && !!searchSlice?.loading && !!searchSlice.query.trim();
+  const canStepSearchMatches =
+    !!trimmedQuery &&
+    hitCount > 0 &&
+    sidebarTab === 'history' &&
+    activePath === path;
+
   return (
     <>
       <div className='@container flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pb-1.5 pt-1'>
@@ -186,7 +446,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
                   <CloudDownload className='h-3.5 w-3.5' />
                 )
               }
-              menuContent={<FetchOptions />}
+              menuContent={fetchMenu}
               menuAriaLabel={t("toolbar.optionsAria")}
             />
             <ToolbarButton
@@ -205,14 +465,14 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
                   <ArrowDownToLine className='h-3.5 w-3.5' />
                 )
               }
-              menuContent={<PullOptions />}
+              menuContent={pullMenu}
               menuAriaLabel={t("toolbar.optionsAria")}
             />
             <ToolbarButton
               title={pushTitle}
               label={t("toolbar.pushLabel")}
               badge={pushCount}
-              warnDot={pushWarning}
+              warnDot={pushForceMode !== 'none' || pushNoVerify || pushDryRun}
               disabled={remoteDisabled}
               isActive={busy === 'push'}
               onClick={() => void runRemoteAction(path, 'push', { withPushOptions: true })}
@@ -223,7 +483,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
                   <ArrowUpToLine className='h-3.5 w-3.5' />
                 )
               }
-              menuContent={<PushOptions path={path} remotes={remotes} remote={pushRemote} />}
+              menuContent={pushMenu}
               menuAriaLabel={t("toolbar.optionsAria")}
             />
           </ToolbarGroup>
@@ -329,7 +589,100 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               onSelectionChange={names => setBranchFilter(path, names)}
             />
           )}
-          <CommitSearchField path={path} />
+          <div
+            className={cn(
+              'group relative min-w-0 flex-1 transition-[width] duration-300 ease-out sm:flex-none',
+              trimmedQuery ? 'sm:w-72' : 'sm:w-44 sm:focus-within:w-72',
+            )}
+          >
+            <Search
+              aria-hidden
+              className='pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70 transition-colors duration-200 group-focus-within:text-foreground'
+            />
+            <Input
+              value={draftQuery}
+              onChange={(e) => setDraftQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && canStepSearchMatches) {
+                  e.preventDefault();
+                  requestCommitSearchMatchStep(path, e.shiftKey ? 'prev' : 'next');
+                } else if (e.key === 'Escape' && draftQuery) {
+                  setDraftQuery('');
+                }
+              }}
+              placeholder={t("toolbar.commitSearchPlaceholder")}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={t("toolbar.commitSearchAria")}
+              className={cn('h-8 pl-7', trimmedQuery ? 'pr-[5.75rem]' : 'pr-2')}
+            />
+            {trimmedQuery && (
+              <div className='absolute inset-y-0 right-1 flex items-center gap-0.5'>
+                <PopIn>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon-xs'
+                    className='h-6 w-5 rounded-md text-muted-foreground hover:text-destructive'
+                    title={t("toolbar.searchClearAria")}
+                    aria-label={t("toolbar.searchClearAria")}
+                    onClick={() => setDraftQuery('')}
+                  >
+                    <X className='size-3' />
+                  </Button>
+                </PopIn>
+                {queryTooShort ? (
+                  <span
+                    title={t("toolbar.searchMinCharsTitle", {
+                      count: COMMIT_SEARCH_MIN_CHARS,
+                    })}
+                    className='flex h-[18px] min-w-[18px] items-center justify-center rounded-md bg-muted/70 px-1 text-[0.625rem] font-semibold tabular-nums text-muted-foreground'
+                  >
+                    {`${COMMIT_SEARCH_MIN_CHARS}+`}
+                  </span>
+                ) : searchLoading ? (
+                  <SpinIcon icon={Loader2} className='mx-1 h-3 w-3 shrink-0 text-muted-foreground' />
+                ) : (
+                  <PopIn key={hitCount} title={t("toolbar.searchHitsTitle", { count: hitCount })}>
+                    <span
+                      className={cn(
+                        'flex h-[18px] min-w-[18px] items-center justify-center rounded-md px-1 text-[0.625rem] font-semibold tabular-nums',
+                        hitCount === 0
+                          ? 'bg-destructive/10 text-destructive'
+                          : 'bg-muted/70 text-muted-foreground',
+                      )}
+                    >
+                      {hitCount > 99 ? '99+' : hitCount}
+                    </span>
+                  </PopIn>
+                )}
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon-xs'
+                  className='h-6 w-5 rounded-md text-muted-foreground hover:text-foreground'
+                  disabled={!canStepSearchMatches}
+                  title={t("toolbar.searchPrevTitle")}
+                  aria-label={t("toolbar.searchPrevAria")}
+                  onClick={() => requestCommitSearchMatchStep(path, 'prev')}
+                >
+                  <ChevronUp className='size-3' strokeWidth={2.25} />
+                </Button>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon-xs'
+                  className='h-6 w-5 rounded-md text-muted-foreground hover:text-foreground'
+                  disabled={!canStepSearchMatches}
+                  title={t("toolbar.searchNextTitle")}
+                  aria-label={t("toolbar.searchNextAria")}
+                  onClick={() => requestCommitSearchMatchStep(path, 'next')}
+                >
+                  <ChevronDown className='size-3' strokeWidth={2.25} />
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <AlertDialog

@@ -690,7 +690,7 @@ export function Settings() {
                       <div className="space-y-1">
                         <Label
                           htmlFor="conventional-commit-icons"
-                          className="cursor-pointer text-sm font-medium text-foreground"
+                          className="text-sm font-medium text-foreground"
                         >
                           {t("settings.conventionalIconsLabel")}
                         </Label>
@@ -709,7 +709,7 @@ export function Settings() {
                       <div className="space-y-1">
                         <Label
                           htmlFor="commit-file-tree-view"
-                          className="cursor-pointer text-sm font-medium text-foreground"
+                          className="text-sm font-medium text-foreground"
                         >
                           {t("settings.fileTreeViewLabel")}
                         </Label>
@@ -728,7 +728,7 @@ export function Settings() {
                       <div className="space-y-1">
                         <Label
                           htmlFor="commit-date-groups"
-                          className="cursor-pointer text-sm font-medium text-foreground"
+                          className="text-sm font-medium text-foreground"
                         >
                           {t("settings.dateGroupsLabel")}
                         </Label>
@@ -758,7 +758,7 @@ export function Settings() {
                       <div className="space-y-1">
                         <Label
                           htmlFor="hide-t3-checkpoints"
-                          className="cursor-pointer text-sm font-medium text-foreground"
+                          className="text-sm font-medium text-foreground"
                         >
                           {t("settings.hideT3Label")}
                         </Label>

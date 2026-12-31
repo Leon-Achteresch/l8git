@@ -25,16 +25,14 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
-  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { CommitSelectMode } from "./use-commit-history";
-import { CommitRow, CommitRowActions, CompactCommitRow } from "./commit-row";
+import type { CommitSelectMode } from "./commit-history-panel";
+import { CommitRow, CommitRowActions } from "./commit-row";
 import {
   estimateHistoryHeaderHeight,
   estimateHistoryRowHeight,
@@ -48,18 +46,6 @@ import { toast } from "sonner";
 const EMPTY_HASHES: ReadonlySet<string> = new Set();
 const EMPTY_BRANCHES: Branch[] = [];
 const historyViewport = rememberedViewport();
-const COMPACT_GRAPH_MIN_PX = 28;
-const COMPACT_GRAPH_MAX_PX = 96;
-
-export type CommitListControls = {
-  reveal: (hash: string, jump?: boolean) => void;
-  openMenu: (hash: string) => void;
-  pageSize: () => number;
-};
-
-export const commitOptionId = (hash: string) => `commit-option-${hash}`;
-
-const HEADER_ROW = { role: "presentation", tabIndex: undefined } as const;
 
 type FlatItem =
   | { kind: "header"; key: string; label: string }
@@ -120,15 +106,9 @@ export function CommitList({
   onCherryPick,
   onCheckout,
   onLoadMore,
-  compact = false,
-  optionOffset = 0,
-  controlsRef,
 }: {
   path: string;
   viewContext: string;
-  compact?: boolean;
-  optionOffset?: number;
-  controlsRef?: Ref<CommitListControls>;
   onLoadMore?: () => unknown;
   commits: Commit[];
   hashIndex: ReadonlyMap<string, number>;
@@ -149,7 +129,7 @@ export function CommitList({
   const bisect = useRepoStore((s) => s.bisect[path]);
   const bisectPending = useUiStore((s) => s.bisectPending[path]);
   const bisectVisible = useUiStore((s) => s.bisectVisible);
-  const showCommitDateGroups = useCommitPrefs((s) => s.showCommitDateGroups) && !compact;
+  const showCommitDateGroups = useCommitPrefs((s) => s.showCommitDateGroups);
   const graphLanePxMin = useCommitPrefs((s) => s.graphLanePxMin);
   const graphLanePxMax = useCommitPrefs((s) => s.graphLanePxMax);
   const showConventionalIcons = useCommitPrefs(
@@ -165,9 +145,7 @@ export function CommitList({
     () => historyGraph(commits, branches),
     [commits, branches],
   );
-  const colW = compact
-    ? graphColWidth(maxLanes, COMPACT_GRAPH_MIN_PX, Math.min(graphLanePxMax, COMPACT_GRAPH_MAX_PX))
-    : graphColWidth(maxLanes, graphLanePxMin, graphLanePxMax);
+  const colW = graphColWidth(maxLanes, graphLanePxMin, graphLanePxMax);
 
   const branchesByTipOid = useMemo(() => {
     const m = new Map<string, Branch[]>();
@@ -269,8 +247,6 @@ export function CommitList({
     event.preventDefault();
     const hash = contextReturnHashRef.current;
     if (!hash || contextOwnerPathRef.current !== livePathRef.current) return;
-    const listbox = scrollerRef.current?.closest<HTMLElement>('[role="listbox"]');
-    if (listbox) return listbox.focus({ preventScroll: true });
     let element = contextElementRef.current;
     // A connected pooled node can now represent another commit. Restore only
     // the captured OID, and never move focus to a row which reused its slot.
@@ -370,8 +346,8 @@ export function CommitList({
   );
 
   const scrollContext = useMemo(
-    () => JSON.stringify([viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale, compact]),
-    [viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale, compact],
+    () => JSON.stringify([viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale]),
+    [viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale],
   );
   const rangeExtractor = useSteadyRange();
   const virtualizer = useVirtualizer({
@@ -385,9 +361,9 @@ export function CommitList({
       if (!it || it.kind === "header")
         return estimateHistoryHeaderHeight(uiScale);
       const row = rows[it.rowIndex];
-      if (!row || matchPathsByHash.size === 0) return estimateHistoryRowHeight(uiScale, false, compact);
-      const matched = matchPathsByHash.get(normalizeGitOid(row.commit.hash));
-      return estimateHistoryRowHeight(uiScale, compact ? !!matched?.length : matched !== undefined, compact);
+      if (!row || matchPathsByHash.size === 0) return estimateHistoryRowHeight(uiScale);
+      const oid = normalizeGitOid(row.commit.hash);
+      return estimateHistoryRowHeight(uiScale, matchPathsByHash.has(oid));
     },
     overscan: 8,
     getItemKey,
@@ -491,7 +467,7 @@ export function CommitList({
 
   useEffect(() => {
     const req = commitFocusRequest;
-    if (compact || !req || req.path !== path) return;
+    if (!req || req.path !== path) return;
     const want = normalizeGitOid(req.hash);
     const index = rows.findIndex(
       (r) => normalizeGitOid(r.commit.hash) === want,
@@ -535,7 +511,6 @@ export function CommitList({
       if (pulseClearId) window.clearTimeout(pulseClearId);
     };
   }, [
-    compact,
     path,
     rows,
     flatItems,
@@ -544,64 +519,13 @@ export function CommitList({
     virtualizer,
   ]);
 
-  const openMenuAt = (target: HTMLElement) => {
-    const rect = target.getBoundingClientRect();
-    keyboardContextRef.current = true;
-    contextPointerIntentRef.current = null;
-    try {
-      target.dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          button: 2,
-          clientX: Math.min(rect.left + 16, window.innerWidth - 16),
-          clientY: Math.min(
-            rect.top + rect.height / 2,
-            window.innerHeight - 16,
-          ),
-        }),
-      );
-    } finally {
-      keyboardContextRef.current = false;
-    }
-  };
-
-  useImperativeHandle(controlsRef, () => ({
-    reveal: (hash, jump = false) => {
-      const rowIndex = hashIndex.get(hash);
-      if (rowIndex === undefined) return;
-      const index = flatItems.findIndex(
-        (item) => item.kind === "commit" && item.rowIndex === rowIndex,
-      );
-      const top = virtualizer.scrollOffset ?? 0;
-      const bottom = top + (virtualizer.scrollRect?.height ?? 0);
-      const item = virtualizer.measurementsCache[index];
-      const visible = !!item && item.start >= top && item.end <= bottom;
-      if (!visible) virtualizer.scrollToIndex(index, { align: jump ? "center" : "auto" });
-    },
-    openMenu: (hash) => {
-      const target = scrollerRef.current?.querySelector<HTMLElement>(
-        `[data-commit-hash="${CSS.escape(hash)}"]`,
-      );
-      if (target) openMenuAt(target);
-    },
-    pageSize: () =>
-      Math.max(
-        1,
-        Math.floor(
-          (virtualizer.scrollRect?.height ?? 0) /
-            estimateHistoryRowHeight(uiScale, false, compact),
-        ) - 1,
-      ),
-  }));
-
   useEffect(() => {
     const req = commitSearchMatchStepRequest;
     if (!req || req.path !== path) return;
     clearCommitSearchMatchStepRequest();
     const enabled =
       searchActive &&
-      (sidebarTab === "history" || (compact && sidebarTab === "commit")) &&
+      sidebarTab === "history" &&
       activePath === path &&
       matchIndices.length > 0;
     if (!enabled) return;
@@ -619,7 +543,6 @@ export function CommitList({
     requestCommitHistoryFocus(path, row.commit.hash);
   }, [
     commitSearchMatchStepRequest,
-    compact,
     path,
     searchActive,
     sidebarTab,
@@ -633,7 +556,6 @@ export function CommitList({
 
   useEffect(() => {
     const enabled =
-      !compact &&
       searchActive &&
       sidebarTab === "history" &&
       activePath === path &&
@@ -663,7 +585,6 @@ export function CommitList({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    compact,
     searchActive,
     sidebarTab,
     activePath,
@@ -679,8 +600,7 @@ export function CommitList({
   return (
     <div
       ref={scrollerRef}
-      tabIndex={compact ? -1 : undefined}
-      className={`relative isolate h-full min-h-0 overflow-y-auto overflow-x-hidden ${compact ? "bg-background outline-none" : "bg-card"}`}
+      className="relative isolate h-full min-h-0 overflow-y-auto overflow-x-hidden bg-card"
       style={{ contain: "strict", overflowAnchor: "none" }}
       onFocusCapture={(event) => {
         const element = event.target;
@@ -745,7 +665,26 @@ export function CommitList({
               const target = (event.target as Element).closest<HTMLElement>(
                 "[data-commit-hash]",
               );
-              if (target) openMenuAt(target);
+              if (!target) return;
+              const rect = target.getBoundingClientRect();
+              keyboardContextRef.current = true;
+              contextPointerIntentRef.current = null;
+              try {
+                target.dispatchEvent(
+                  new MouseEvent("contextmenu", {
+                    bubbles: true,
+                    cancelable: true,
+                    button: 2,
+                    clientX: Math.min(rect.left + 16, window.innerWidth - 16),
+                    clientY: Math.min(
+                      rect.top + rect.height / 2,
+                      window.innerHeight - 16,
+                    ),
+                  }),
+                );
+              } finally {
+                keyboardContextRef.current = false;
+              }
             }}
             onContextMenuCapture={(event) => {
               const intent = contextPointerIntentRef.current;
@@ -783,7 +722,6 @@ export function CommitList({
             onPointerCancelCapture={() => {
               contextPointerIntentRef.current = null;
             }}
-            role={compact ? "presentation" : undefined}
             className="@container"
             style={{
               height: virtualizer.getTotalSize(),
@@ -801,9 +739,8 @@ export function CommitList({
                     key={`${path}:${vi.key}`}
                     item={vi}
                     observer={rowObserver}
-                    {...(compact && HEADER_ROW)}
                   >
-                    <div className="px-3 pb-0.5 pt-2 text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground">
+                    <div className="bg-card px-3 pb-0.5 pt-2 text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground">
                       {item.label}
                     </div>
                   </HistoryVirtualRow>
@@ -821,43 +758,33 @@ export function CommitList({
               const multiSel = selectedHashes.has(row.commit.hash);
               const isSelected =
                 !!selectedHash && normalizeGitOid(selectedHash) === oid;
-              const rowProps = {
-                row,
-                colW,
-                branchesAtCommit: branchesByTipOid.get(oid) ?? EMPTY_BRANCHES,
-                stackLabels,
-                matchedPaths,
-                searchHit,
-                selected: isSelected,
-                multiSelected: multiSel,
-                onSelectHash: onToggleSelect,
-                bisectRole: bisectRoleMap.get(oid) ?? null,
-              };
               return (
                 <HistoryVirtualRow
                   key={`${path}:${slot}`}
                   item={vi}
                   hash={row.commit.hash}
                   observer={rowObserver}
-                  {...(compact && {
-                    id: commitOptionId(row.commit.hash),
-                    role: "option",
-                    tabIndex: undefined,
-                    "aria-selected": isSelected || multiSel,
-                    "aria-posinset": item.rowIndex + 1 + optionOffset,
-                    "aria-setsize": rows.length + optionOffset,
-                  })}
                 >
-                  {compact ? (
-                    <CompactCommitRow {...rowProps} />
-                  ) : (
-                    <CommitRow
-                      {...rowProps}
-                      path={path}
-                      showConventionalIcons={showConventionalIcons}
-                      focusPulseToken={focusPulseToken}
-                    />
-                  )}
+                  <CommitRow
+                    path={path}
+                    row={row}
+                    colW={colW}
+                    branchesAtCommit={
+                      branchesByTipOid.get(oid) ?? EMPTY_BRANCHES
+                    }
+                    stackLabels={stackLabels}
+                    showConventionalIcons={showConventionalIcons}
+                    matchedPaths={matchedPaths}
+                    searchHit={searchHit}
+                    focusPulseToken={focusPulseToken}
+                    selected={isSelected}
+                    multiSelected={multiSel}
+                    onSelectHash={onToggleSelect}
+                    bisectRole={
+                      bisectRoleMap.get(normalizeGitOid(row.commit.hash)) ??
+                      null
+                    }
+                  />
                 </HistoryVirtualRow>
               );
             })}
@@ -897,8 +824,8 @@ export function CommitList({
               isBranchTip={branchesByTipOid.has(normalizeGitOid(row.commit.hash))}
               originColors={originColors}
               colWidth={colW}
-              top={compact ? vi.start : vi.start + 1}
-              rowHeight={compact ? vi.size : vi.size - 2}
+              top={vi.start + 1}
+              rowHeight={vi.size - 2}
             />
           );
         })}

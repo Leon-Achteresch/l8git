@@ -54,21 +54,17 @@ const ROW_BASE_CLASS =
   "group/row relative flex min-w-0 max-w-full items-center gap-2 rounded-xl py-1.5 pl-2 pr-1.5 text-[0.8125rem] outline-none transition-[background-color,box-shadow,color,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:ring-1 focus-visible:ring-ring";
 const ROW_CURRENT_CLASS = `${ROW_BASE_CLASS} bg-background font-medium text-foreground shadow-[0_1px_2px_rgb(54_44_24/0.08),0_0_0_1px_rgb(54_44_24/0.05)] dark:bg-white/10 dark:shadow-none`;
 const ROW_INACTIVE_CLASS = `${ROW_BASE_CLASS} text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground`;
-const COMPACT_ROW_CLASS =
-  "group/row relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-[0.8125rem] text-foreground outline-none hover:bg-foreground/[0.04] focus-visible:ring-1 focus-visible:ring-ring";
 
 function BranchRowInner({
   path,
   branch,
   laneColor,
   hideGroupPrefix,
-  compact = false,
 }: {
   path: string;
   branch: Branch;
   laneColor: string;
   hideGroupPrefix: boolean;
-  compact?: boolean;
 }) {
   const t = useRowT();
   const upstreamGone = !branch.is_remote && branch.upstream_status === "gone";
@@ -102,7 +98,7 @@ function BranchRowInner({
     // Explicit role: in long lists the row sits inside a presentational chunk.
     <li
       role="listitem"
-      tabIndex={compact ? -1 : 0}
+      tabIndex={0}
       data-branch-name={branch.name}
       onFocus={() => useBranchFocusStore.getState().focusBranch(path, branch.name)}
       onBlur={() => useBranchFocusStore.getState().blurBranch(path, branch.name)}
@@ -115,15 +111,15 @@ function BranchRowInner({
         performCheckout();
       }}
       title={branch.name}
-      className={compact ? COMPACT_ROW_CLASS : branch.is_current ? ROW_CURRENT_CLASS : ROW_INACTIVE_CLASS}
+      className={branch.is_current ? ROW_CURRENT_CLASS : ROW_INACTIVE_CLASS}
     >
-      <span className={compact ? "flex size-3.5 shrink-0 items-center justify-center" : "relative z-0 flex size-4 shrink-0 items-center justify-center"}>
+      <span className="relative z-0 flex size-4 shrink-0 items-center justify-center">
         {branch.is_current ? (
           <Check
             className="h-3.5 w-3.5 text-foreground"
             aria-label={t("branch.currentBranchAria")}
           />
-        ) : compact ? null : (
+        ) : (
           <span
             aria-hidden
             className="size-1.5 rounded-full opacity-80"
@@ -132,7 +128,7 @@ function BranchRowInner({
         )}
       </span>
 
-      {!compact && branch.behind != null && branch.behind > 0 && (
+      {branch.behind != null && branch.behind > 0 && (
         <span className="flex shrink-0 items-center gap-px rounded bg-git-removed/10 px-1 py-0.5 text-[0.625rem] font-semibold text-git-removed dark:bg-git-removed/10 dark:text-git-removed">
           <ArrowDown className="size-3" aria-hidden />
           {branch.behind}
@@ -141,17 +137,13 @@ function BranchRowInner({
 
       <span className="flex min-w-0 flex-1 items-baseline gap-1">
         {branch.is_remote && remotePrefix && (
-          <span className={compact ? "shrink-0 text-[0.6875rem] text-muted-foreground" : "shrink-0 text-[0.625rem] font-medium text-muted-foreground/55"}>
+          <span className="shrink-0 text-[0.625rem] font-medium text-muted-foreground/55">
             {remotePrefix}
           </span>
         )}
         <span
           className={
-            compact
-              ? branch.is_current
-                ? "min-w-0 flex-1 truncate font-semibold"
-                : "min-w-0 flex-1 truncate"
-              : branch.is_current
+            branch.is_current
               ? "min-w-0 flex-1 truncate font-mono text-[0.75rem] text-foreground"
               : "min-w-0 flex-1 truncate font-mono text-[0.75rem] text-foreground/90"
           }
@@ -159,12 +151,6 @@ function BranchRowInner({
           {displayName}
         </span>
       </span>
-      {compact && branch.behind != null && branch.behind > 0 && (
-        <span className="flex shrink-0 items-center text-[0.6875rem] tabular-nums text-muted-foreground" title={t("toolbar.behindCount", { count: branch.behind })}>
-          <ArrowDown className="size-3" aria-hidden />
-          {branch.behind}
-        </span>
-      )}
       {upstreamGone && (
         <span className="max-w-[55%] shrink-0 break-words text-right text-[0.625rem] leading-tight text-git-modified">
           {t("branch.upstreamMissingLocally")}
@@ -300,7 +286,7 @@ export function BranchRowMenuContent({
 export const BranchRow = memo(BranchRowInner, (a, b) => {
   if (a.path !== b.path) return false;
   if (a.laneColor !== b.laneColor) return false;
-  if (a.hideGroupPrefix !== b.hideGroupPrefix || a.compact !== b.compact) return false;
+  if (a.hideGroupPrefix !== b.hideGroupPrefix) return false;
   const ab = a.branch;
   const bb = b.branch;
   return (

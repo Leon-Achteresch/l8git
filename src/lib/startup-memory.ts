@@ -10,7 +10,7 @@ import { useUiStore } from "@/lib/ui-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 const SAVES_MARKUP = !/Mac/i.test(navigator.platform);
-const LAYOUT_KEYS = ["sidebarTab", "sidebarWidth", "sidebarCollapsed", "commitsColumnWidth"] as const;
+const LAYOUT_KEYS = ["sidebarTab", "sidebarWidth", "gridSidebarWidth"] as const;
 
 function isDark() {
   return document.documentElement.classList.contains("dark");

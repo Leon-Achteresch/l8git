@@ -240,7 +240,7 @@ export const APP_MENU: readonly AppMenuGroup[] = [
         label: "appMenu.findInHistory",
         hotkey: "commitFilter",
         enabled: (s) => hasCommits(s) && s.route === "/",
-        run: ({ path }) => actions.findInHistory(path),
+        run: () => actions.findInHistory(),
       },
     ],
   },
@@ -277,14 +277,6 @@ export const APP_MENU: readonly AppMenuGroup[] = [
         run: ({ path }) => actions.openReflog(path),
       },
       "separator",
-      {
-        id: "view.sidebar",
-        label: "settings.navSidebar",
-        hotkey: "sidebarToggle",
-        enabled: (s) => hasRepo(s) && s.sidebar !== null,
-        checked: (s) => s.sidebar === true,
-        run: () => actions.toggleSidebar(),
-      },
       {
         id: "view.terminal",
         label: "toolbar.terminalLabel",

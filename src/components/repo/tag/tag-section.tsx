@@ -15,14 +15,12 @@ export function TagSection({
   tags,
   emptyLabel,
   hideHeader,
-  compact = false,
 }: {
   path: string;
   title: string;
   tags: TagRef[];
   emptyLabel?: string;
   hideHeader?: boolean;
-  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const isEmpty = tags.length === 0;
@@ -46,16 +44,16 @@ export function TagSection({
   const tagKey = useCallback((tag: TagRef) => tag.name, []);
   const renderTag = useCallback(
     (tag: TagRef) => (
-      <TagRow key={tag.name} path={path} tag={tag} laneColor={laneColor(tag.name)} compact={compact} />
+      <TagRow key={tag.name} path={path} tag={tag} laneColor={laneColor(tag.name)} />
     ),
-    [path, compact],
+    [path],
   );
 
   const liveMenuTag = menuTagName && tagNames.has(menuTagName) ? menuTagName : null;
 
   return (
     <section
-      className="flex w-full min-w-0 max-w-full flex-col overflow-x-clip"
+      className="flex w-full min-w-0 max-w-full flex-col overflow-x-hidden"
       onContextMenu={(event) => {
         if (!path || event.defaultPrevented) return;
         const row = (event.target as Element | null)?.closest<HTMLElement>("[data-tag-name]");
@@ -93,9 +91,9 @@ export function TagSection({
       ) : (
         <ChunkedList
           className="mb-0.5 min-w-0"
-          rowsClassName={compact ? "" : "space-y-px"}
-          gap={compact ? "0px" : "1px"}
-          rowRem={compact ? 1.75 : 1.625}
+          rowsClassName="space-y-px"
+          gap="1px"
+          rowRem={1.625}
           items={tags}
           getKey={tagKey}
           renderItem={renderTag}

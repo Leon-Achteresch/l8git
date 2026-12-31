@@ -4,9 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { create } from 'zustand';
 
-import { LETTER_KEY, letterKey } from './focus-actions';
 import { useHotkeyBindings } from './hotkey-prefs';
-import { layerOpen } from './open-layers';
+import { LETTER_KEY, layerOpen, letterKey } from './open-layers';
 import { type Commit } from './repo-store';
 import { pageOpen } from './ui-store';
 
@@ -16,7 +15,6 @@ export type HistorySelection = {
   shortHash: string;
   subject: string;
   parentHash: string | null;
-  picked: boolean;
 };
 
 type HistorySelectionState = {
@@ -41,14 +39,12 @@ export function useHistorySelection(): HistorySelection | null {
 export function useHistoryHotkeys({
   path,
   commit,
-  picked,
   enabled,
   onRebaseInteractive,
   onCheckoutChoice,
 }: {
   path: string;
   commit: Commit | null;
-  picked: boolean;
   enabled: boolean;
   onRebaseInteractive: (baseHash: string) => void;
   onCheckoutChoice: (commit: Commit) => void;
@@ -71,9 +67,8 @@ export function useHistoryHotkeys({
       shortHash: commit.short_hash,
       subject: commit.subject,
       parentHash: commit.parents[0] ?? null,
-      picked,
     });
-  }, [enabled, commit, picked, path, setSelection, clearSelectionForPath]);
+  }, [enabled, commit, path, setSelection, clearSelectionForPath]);
 
   useEffect(
     () => () => {

@@ -16,11 +16,10 @@ import { reviewAiContext } from '@/lib/ai/context-review';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { FIXTURE_PATH, PATCH, seedAuditFixture } from './audit-fixtures';
-import { seedFocusFixture } from './focus-fixture';
 import { seedHistoryFixture } from './history-fixture';
 import { seedPerfFixture } from './perf-fixtures';
 export default function AuditScenes({ scene }: { scene: string }) {
-  useState(() => { if (!scene.startsWith('ghfx') && !scene.startsWith('ghp1') && !scene.startsWith('ghtf') && scene !== 'pr-ranges' && scene !== 'agents' && scene !== 'performance-agents' && !seedFocusFixture(scene) && !seedHistoryFixture(scene) && !seedPerfFixture(scene)) seedAuditFixture(scene); return true; });
+  useState(() => { if (!scene.startsWith('ghfx') && !scene.startsWith('ghp1') && !scene.startsWith('ghtf') && scene !== 'pr-ranges' && scene !== 'agents' && scene !== 'performance-agents' && !seedHistoryFixture(scene) && !seedPerfFixture(scene)) seedAuditFixture(scene); return true; });
   const [reviewOpen, setReviewOpen] = useState(true);
   const [remoteOpen, setRemoteOpen] = useState(true);
   const [sent, setSent] = useState('');

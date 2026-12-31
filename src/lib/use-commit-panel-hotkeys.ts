@@ -1,7 +1,7 @@
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useTranslation } from "react-i18next";
-import { LETTER_KEY, letterKey, outsideOverlay } from "./focus-actions";
 import { useHotkeyBindings } from "./hotkey-prefs";
+import { LETTER_KEY, letterKey, outsideOverlay } from "./open-layers";
 import {
   buildHunkPatch,
   buildPatchesForSelection,

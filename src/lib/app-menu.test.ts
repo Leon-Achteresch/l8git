@@ -39,7 +39,6 @@ const READY: AppMenuState = {
   route: "/",
   tab: "commit",
   tabHotkeys: { commit: "sidebarSlot1", history: "sidebarSlot2" },
-  sidebar: true,
   terminal: false,
   sideBySide: false,
   uiScale: 1,

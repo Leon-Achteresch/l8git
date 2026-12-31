@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/context-menu";
 import { copyText } from "@/lib/copy-text";
 import { toastError } from "@/lib/error-toast";
+import { toastGitDone } from "@/lib/git-toast";
 import {
   laneColor,
   type GraphRow,
@@ -29,10 +30,8 @@ import { splitConventionalSubjectDisplay } from "@/lib/conventional-commit";
 import { AlertTriangle, CheckCircle2, CircleDot, Combine, Copy, FileDown, GitBranch, GitBranchPlus, GitCommitHorizontal, GitMerge, History, ListOrdered, Pencil, RotateCcw, SkipForward, Sparkles, Tag, Trash2, Undo2, XCircle } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { useSkipTransitionOnRecycle } from "@/lib/virtual-pool";
-import { formatDate, formatRelative } from "@/lib/format";
 import { useRowT } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
-import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import { CommitAuthorDate } from "./commit-author-date";
 import { CommitAuthorHover, parseCoAuthors } from "./commit-author-hover";
@@ -46,7 +45,7 @@ import {
 } from "@/components/repo/rebase/rebase-quick-actions";
 import type { RebaseTodoAction } from "@/lib/repo-store";
 import { CommitTags } from "./commit-tags";
-import type { CommitSelectMode } from "./use-commit-history";
+import type { CommitSelectMode } from "./commit-history-panel";
 import { PulseIcon } from "@/components/motion/kit";
 
 const ResetDialog = deferredDialog(() => import("@/components/repo/reset/reset-dialog").then(m => m.ResetDialog));
@@ -133,6 +132,7 @@ function CommitRowInner({
   bisectRole: BisectRole | null;
 }) {
   const { commit } = row;
+  const t = useRowT();
   const rowRef = useRef<HTMLDivElement>(null);
   useSkipTransitionOnRecycle(rowRef, commit.hash);
 
@@ -154,11 +154,17 @@ function CommitRowInner({
     [branchesAtCommit],
   );
 
+  const handlePress = (e: React.MouseEvent) => {
+    const mode: CommitSelectMode =
+      e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single";
+    onSelectHash(commit.hash, mode);
+  };
+
   return (
     <div
       key={focusPulseToken != null ? `pulse-${focusPulseToken}` : "row"}
       ref={rowRef}
-      {...onPress((e) => onSelectHash(commit.hash, selectMode(e)))}
+      {...onPress(handlePress)}
       className={commitRowClassName(
         selected,
         multiSelected,
@@ -176,7 +182,41 @@ function CommitRowInner({
               body={commit.body}
               enabled={showConventionalIcons}
             />
-            {branchesAtCommit.length > 0 && <BranchBadges branches={branchesAtCommit} stackLabels={stackLabels} />}
+            {branchesAtCommit.slice(0, MAX_VISIBLE_BRANCHES).map((b, i) => {
+              const local = b.name.replace(/^refs\/heads\//, "");
+              const tail = local.split("/").pop() ?? b.name;
+              const primary =
+                i === 0 &&
+                (b.is_current ||
+                  /^(main|master|develop|development)$/i.test(tail));
+              const tone = primary
+                ? "dark"
+                : i % 2 === 0
+                  ? "blue"
+                  : "rose";
+              const stack = b.is_remote ? undefined : stackLabels.get(local);
+              return (
+                <CommitBranchBadge
+                  key={b.name}
+                  name={b.name}
+                  accentColor={laneColor(b.name)}
+                  tone={tone}
+                  stackLevel={stack?.level}
+                  stackTitle={stack ? t("commitRow.stackBadgeTitle", { name: b.name, root: stack.root, level: stack.level }) : undefined}
+                />
+              );
+            })}
+            {branchesAtCommit.length > MAX_VISIBLE_BRANCHES ? (
+              <span
+                className="shrink-0 rounded-full border border-border bg-muted px-1.5 py-px text-[0.625rem] font-medium tabular-nums text-muted-foreground"
+                title={branchesAtCommit
+                  .slice(MAX_VISIBLE_BRANCHES)
+                  .map((b) => b.name)
+                  .join("\n")}
+              >
+                +{branchesAtCommit.length - MAX_VISIBLE_BRANCHES}
+              </span>
+            ) : null}
             <span
               className="min-w-0 flex-1 truncate text-[13px] leading-5 text-foreground"
               title={commit.subject}
@@ -193,10 +233,22 @@ function CommitRowInner({
               )}
             </span>
             <CommitTags tags={commit.tags} />
-            {commit.previous_path && <RenamedFrom path={commit.previous_path} />}
+            {commit.previous_path ? (
+              <span
+                className="min-w-0 max-w-[45%] shrink truncate rounded-full border border-border bg-muted px-1.5 py-px text-[0.625rem] font-medium text-muted-foreground"
+                title={t("historyFilters.renamedFrom", { path: commit.previous_path })}
+              >
+                {t("historyFilters.renamedFrom", { path: commit.previous_path })}
+              </span>
+            ) : null}
           </div>
           <div className="flex min-w-0 max-w-full items-center gap-1.5 @[40rem]:ml-auto">
-            <BisectMark role={bisectRole} />
+            {bisectRole === 'bad' && <XCircle className="h-3.5 w-3.5 shrink-0 text-git-removed" />}
+            {bisectRole === 'good' && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-git-added" />}
+            {bisectRole === 'current' && <PulseIcon icon={CircleDot} className="h-3.5 w-3.5 shrink-0 text-git-branch" />}
+            {bisectRole === 'result' && (
+              <FirstBadBadge />
+            )}
             {isMergeCommit ? (
               <GitMerge className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
             ) : null}
@@ -227,183 +279,14 @@ function CommitRowInner({
             className="truncate pl-7 text-[0.6875rem] text-muted-foreground"
             title={matchedPaths.join("\n")}
           >
-            {matchedPathsLabel(matchedPaths)}
+            {matchedPaths.length === 1
+              ? matchedPaths[0]
+              : `${matchedPaths[0]} · +${matchedPaths.length - 1}`}
           </span>
         ) : null}
       </div>
     </div>
   );
-}
-
-function BranchBadges({
-  branches,
-  stackLabels,
-  calm = false,
-}: {
-  branches: readonly Branch[];
-  stackLabels: ReadonlyMap<string, StackLabel>;
-  calm?: boolean;
-}) {
-  const t = useRowT();
-  const shown = calm ? withoutRemoteTwins(branches) : branches;
-  return (
-    <>
-      {shown.slice(0, MAX_VISIBLE_BRANCHES).map((b, i) => {
-        const local = b.name.replace(/^refs\/heads\//, "");
-        const tail = local.split("/").pop() ?? b.name;
-        const primary =
-          i === 0 &&
-          (b.is_current ||
-            /^(main|master|develop|development)$/i.test(tail));
-        const tone = calm
-          ? b.is_current
-            ? "dark"
-            : "soft"
-          : primary
-            ? "dark"
-            : i % 2 === 0
-              ? "blue"
-              : "rose";
-        const stack = b.is_remote ? undefined : stackLabels.get(local);
-        return (
-          <CommitBranchBadge
-            key={b.name}
-            name={b.name}
-            accentColor={laneColor(b.name)}
-            tone={tone}
-            stackLevel={stack?.level}
-            stackTitle={stack ? t("commitRow.stackBadgeTitle", { name: b.name, root: stack.root, level: stack.level }) : undefined}
-          />
-        );
-      })}
-      <MoreRefs names={shown.slice(MAX_VISIBLE_BRANCHES).map((b) => b.name)} />
-    </>
-  );
-}
-
-function withoutRemoteTwins(branches: readonly Branch[]): readonly Branch[] {
-  const local = new Set(branches.filter((b) => !b.is_remote).map((b) => b.name));
-  return branches.filter((b) => !b.is_remote || !local.has(b.name.slice(b.name.indexOf("/") + 1)));
-}
-
-function MoreRefs({ names }: { names: string[] }) {
-  if (names.length === 0) return null;
-  return (
-    <span
-      className="shrink-0 rounded-full border border-border bg-muted px-1.5 py-px text-[0.625rem] font-medium tabular-nums text-muted-foreground"
-      title={names.join("\n")}
-    >
-      +{names.length}
-    </span>
-  );
-}
-
-function RenamedFrom({ path }: { path: string }) {
-  const t = useRowT();
-  const label = t("historyFilters.renamedFrom", { path });
-  return (
-    <span
-      className="min-w-0 max-w-[45%] shrink truncate rounded-full border border-border bg-muted px-1.5 py-px text-[0.625rem] font-medium text-muted-foreground"
-      title={label}
-    >
-      {label}
-    </span>
-  );
-}
-
-function BisectMark({ role }: { role: BisectRole | null }) {
-  if (role === 'bad') return <XCircle className="h-3.5 w-3.5 shrink-0 text-git-removed" />;
-  if (role === 'good') return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-git-added" />;
-  if (role === 'current') return <PulseIcon icon={CircleDot} className="h-3.5 w-3.5 shrink-0 text-git-branch" />;
-  if (role === 'result') return <FirstBadBadge />;
-  return null;
-}
-
-const COMPACT_ROW_CLASS = "relative mx-1.5 my-px flex select-none items-stretch rounded-md";
-
-export function listRowTone(selected: boolean, multiSelected = false): string {
-  if (selected || multiSelected) {
-    return "bg-foreground/[0.09] group-focus/list:bg-primary/20 group-focus-visible/list:ring-1 group-focus-visible/list:ring-inset group-focus-visible/list:ring-primary/60";
-  }
-  return "hover:bg-foreground/[0.04]";
-}
-
-function CompactCommitRowInner({
-  row,
-  colW,
-  branchesAtCommit,
-  stackLabels,
-  matchedPaths,
-  searchHit,
-  selected,
-  multiSelected,
-  onSelectHash,
-  bisectRole,
-}: {
-  row: GraphRow;
-  colW: number;
-  branchesAtCommit: readonly Branch[];
-  stackLabels: ReadonlyMap<string, StackLabel>;
-  matchedPaths?: string[];
-  searchHit: boolean;
-  selected: boolean;
-  multiSelected: boolean;
-  onSelectHash: (hash: string, mode: CommitSelectMode) => void;
-  bisectRole: BisectRole | null;
-}) {
-  const { commit } = row;
-  const t = useRowT();
-  const active = selected || multiSelected;
-  return (
-    <div
-      {...onPress((e) => onSelectHash(commit.hash, selectMode(e)))}
-      className={`${COMPACT_ROW_CLASS} ${active ? "" : bisectRole ? BISECT_CLASSES[bisectRole] : searchHit ? "bg-git-branch/10" : ""} ${listRowTone(selected, multiSelected)}`}
-    >
-      <div className="shrink-0" style={{ width: colW }} />
-      <div className="min-w-0 flex-1 py-[0.1875rem] pl-1.5 pr-2.5">
-        <div className="flex h-5 min-w-0 items-center gap-1.5">
-          {branchesAtCommit.length > 0 && <BranchBadges branches={branchesAtCommit} stackLabels={stackLabels} calm />}
-          <span
-            className="min-w-[45%] flex-1 truncate text-[0.8125rem] leading-5 text-foreground"
-            title={commit.subject}
-          >
-            {commit.subject}
-          </span>
-          {commit.tags.length > 0 && (
-            <span className="flex max-w-[40%] shrink-0 items-center gap-1 [&_.truncate]:text-foreground">
-              <CommitTags tags={commit.tags.slice(0, 1)} />
-              <MoreRefs names={commit.tags.slice(1)} />
-            </span>
-          )}
-          <BisectMark role={bisectRole} />
-        </div>
-        <div className={`flex h-4 min-w-0 items-center gap-2 text-[0.71875rem] leading-4 ${active ? "text-foreground/80" : "text-muted-foreground"}`}>
-          <span className="min-w-0 truncate">{commit.author}</span>
-          {commit.previous_path && <RenamedFrom path={commit.previous_path} />}
-          <time
-            dateTime={commit.date}
-            title={`${t("commitHover.committerDate")}: ${formatDate(commit.date)}`}
-            className="ml-auto shrink-0 tabular-nums"
-          >
-            {formatRelative(commit.date)}
-          </time>
-        </div>
-        {matchedPaths?.length ? (
-          <div className="h-4 truncate text-[0.6875rem] leading-4 text-muted-foreground" title={matchedPaths.join("\n")}>
-            {matchedPathsLabel(matchedPaths)}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function matchedPathsLabel(paths: readonly string[]): string {
-  return paths.length === 1 ? paths[0] : `${paths[0]} · +${paths.length - 1}`;
-}
-
-function selectMode(e: React.MouseEvent): CommitSelectMode {
-  return e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single";
 }
 
 function FirstBadBadge() {
@@ -786,5 +669,4 @@ function CommitRowActionsInner({
   );
 }
 export const CommitRow = memo(CommitRowInner);
-export const CompactCommitRow = memo(CompactCommitRowInner);
 export const CommitRowActions = memo(CommitRowActionsInner);

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type ComponentPropsWithoutRef } from "react";
+import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { HistoryRowObserver } from "./history-row-measurement";
 
@@ -8,15 +8,12 @@ export function HistoryVirtualRow({
   hash,
   observer,
   children,
-  ...option
 }: {
   item: VirtualItem;
   hash?: string;
   observer: HistoryRowObserver;
-} & Pick<
-  ComponentPropsWithoutRef<"li">,
-  "children" | "id" | "role" | "tabIndex" | "aria-selected" | "aria-posinset" | "aria-setsize"
->) {
+  children: ReactNode;
+}) {
   const elementRef = useRef<HTMLLIElement | null>(null);
   const pointerKeyRef = useRef<VirtualItem["key"] | null>(null);
   const latestItemRef = useRef(item);
@@ -46,7 +43,6 @@ export function HistoryVirtualRow({
       data-index={item.index}
       data-commit-hash={hash}
       tabIndex={-1}
-      {...option}
       className="outline-none focus:outline-none"
       onPointerDownCapture={() => {
         pointerKeyRef.current = item.key;

@@ -3,13 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const store = <T extends object>(state: T) => Object.assign(() => state, { getState: () => state, subscribe: vi.fn() });
 const invoke = vi.fn(async (_command: string, _args: { state: object }) => {});
 const location = { pathname: "/" };
-const ui = { sidebarTab: "commit", sidebarWidth: 256, sidebarCollapsed: false, commitsColumnWidth: 400 };
+const ui = { sidebarTab: "commit", sidebarWidth: 256, gridSidebarWidth: 200 };
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/router", () => ({ router: { state: { location } } }));
 vi.mock("@/lib/repo-store", () => ({ useRepoStore: store({ activePath: "/repo", paths: ["/repo"] }) }));
 vi.mock("@/lib/ui-store", () => ({ useUiStore: store(ui) }));
 vi.mock("@/lib/workspace-prefs", () => ({
-  useWorkspacePrefs: store({ shellLayout: "focus", uiDensity: "comfortable", uiScale: 1, hideT3Checkpoints: true }),
+  useWorkspacePrefs: store({ shellLayout: "rail", uiDensity: "comfortable", uiScale: 1, hideT3Checkpoints: true }),
 }));
 vi.mock("@/lib/locale-prefs", () => ({ useLocalePrefs: store({ locale: "de" }) }));
 vi.mock("@/lib/theme", () => ({ getStoredTheme: () => "dark", THEME_EVENT: "theme" }));

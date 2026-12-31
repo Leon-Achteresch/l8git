@@ -68,7 +68,6 @@ const STATE: AppMenuState = {
   route: "/",
   tab: "commit",
   tabHotkeys: {},
-  sidebar: true,
   terminal: false,
   sideBySide: false,
   uiScale: 1,

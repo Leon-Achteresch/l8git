@@ -11,6 +11,8 @@ const MENU_HOTKEYS: ReadonlySet<unknown> = new Set<HotkeyActionId>([
   "remotePull",
   "remoteFetch",
   "stashChanges",
+  "commitFilter",
+  "focusCommitMessage",
 ]);
 
 function menuCommands(): AppMenuCommand[] {

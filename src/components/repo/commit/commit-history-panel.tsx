@@ -1,31 +1,59 @@
+import { deferredDialog } from "@/components/ui/deferred-dialog";
+import { useHistoryQuery, EMPTY_HISTORY_FILTER } from '@/lib/use-history-query';
+import { hasHistoryFilters, historyFilterKey } from '@/lib/history-filters';
+import { useHistoryPrefs } from '@/lib/history-prefs';
 import { HistoryFilters } from './history-filters';
-import { HistoryFilterStatus, HistoryNoResults, HistorySelectionToolbar } from './history-parts';
+import { comparisonRefsFromSelection, type CommitCompareRefs } from '@/lib/commit-compare';
+import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
-import type { Commit } from '@/lib/repo-store';
+import { toastError } from '@/lib/error-toast';
+import { toastGitDone } from '@/lib/git-toast';
+import { normalizeGitOid } from '@/lib/graph';
+import { onIdle } from '@/lib/idle';
+import type { Branch, Commit } from '@/lib/repo-store';
 import { useRepoStore } from '@/lib/repo-store';
-import { hasRepoViewState } from '@/lib/repo-view-state';
+import { hasRepoViewState, readRepoViewState, saveRepoViewState } from '@/lib/repo-view-state';
+import { useHistoryHotkeys } from '@/lib/use-history-hotkeys';
 import { pageOpen, useUiStore } from '@/lib/ui-store';
 import { writeLocalStorageDebounced } from '@/lib/utils';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
+import { Copy, GitCompareArrows, LoaderCircle, SearchX, X } from 'lucide-react';
 import { StackGraphLegend } from '../branch/stack-graph-legend';
 import { BisectStatusBanner } from '../bisect/bisect-status-banner';
 import { AmStatusBanner } from './am-status-banner';
 import { CherryPickStatusBanner } from './cherry-pick-status-banner';
-import { loadablePanel } from '@/components/ui/loadable-panel';
 import { MountLater } from '@/components/ui/mount-later';
-import { PanelLoading } from '@/components/ui/panel-loading';
+import { CommitDetailPane, preloadCommitDetail } from './commit-detail-pane';
 import { CommitList } from './commit-list';
 import { MergeStatusBanner } from '../merge/merge-status-banner';
 import { RebaseStatusBanner } from '../rebase/rebase-status-banner';
-import { useCommitHistory } from './use-commit-history';
 
-const CommitInspectDetail = loadablePanel(() => import("./commit-inspect-detail").then(m => m.CommitInspectDetail), <PanelLoading />).Component;
+const CommitCompareDialog = deferredDialog(() => import("../compare/commit-compare-dialog").then(m => m.CommitCompareDialog));
+const NewBranchDialog = deferredDialog(() => import("@/components/repo/branch/new-branch-dialog").then(m => m.NewBranchDialog));
+const RebaseInteractiveEditor = deferredDialog(() => import("../rebase/rebase-interactive-editor").then(m => m.RebaseInteractiveEditor));
 
 const layoutStorageKey = 'l8git.history-split.layout.v1';
+const EMPTY_HASH_SET: ReadonlySet<string> = new Set();
+const EMPTY_BRANCH_SET: ReadonlySet<string> = new Set();
+const EMPTY_BRANCHES: Branch[] = [];
+
+export type CommitSelectMode = 'single' | 'toggle' | 'range';
 
 function isInputFocused(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -41,27 +69,49 @@ export function CommitHistoryPanel({
   path: string;
   commits: Commit[];
 }) {
+  const { t } = useTranslation();
+  const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
+  const selectedBranchNames =
+    useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_SET;
   const [listSteps] = useState(() => (hasRepoViewState(path) ? 1 : 0));
-  const historyView = useCommitHistory({ path, commits });
-  const {
-    filtered,
-    isSearch,
-    selectedHash,
-    selectedCommit,
-    navStateRef,
-    selectOnly,
-    selectRange,
-    selectAll,
-    collapseSelection,
-    closeDetail,
-  } = historyView;
+  const [savedSelection] = useState(() => readRepoViewState(path).historySelection);
+  const [selectedHash, setSelectedHash] = useState<string | null>(savedSelection?.selectedHash ?? null);
+  const [selectedHashes, setSelectedHashes] =
+    useState<ReadonlySet<string>>(savedSelection?.selectedHashes ?? EMPTY_HASH_SET);
+  const [anchorHash, setAnchorHash] = useState<string | null>(savedSelection?.anchorHash ?? null);
+  const [cursorHash, setCursorHash] = useState<string | null>(savedSelection?.cursorHash ?? null);
+
+  useLayoutEffect(() => {
+    saveRepoViewState(path, { historySelection: { selectedHash, selectedHashes, anchorHash, cursorHash } });
+  }, [path, selectedHash, selectedHashes, anchorHash, cursorHash]);
 
   const sidebarTab = useUiStore(s => s.sidebarTab);
   const activePath = useRepoStore(s => s.activePath);
+
+  const bisectActive = useRepoStore(s => !!s.bisect[path]?.active);
+  const bisectStart = useRepoStore(s => s.bisectStart);
+  const reloadBisect = useRepoStore(s => s.reloadBisect);
+  const bisectPending = useUiStore(s => s.bisectPending[path]);
+  const clearBisectPending = useUiStore(s => s.clearBisectPending);
+
+  // Load bisect state when the panel mounts or path changes
+  useEffect(() => {
+    void reloadBisect(path);
+  }, [path, reloadBisect]);
+
+  // Auto-start bisect when both pending bad + good are set
+  useEffect(() => {
+    if (!bisectPending?.bad || !bisectPending?.good) return;
+    if (bisectActive) return;
+    const { bad, good } = bisectPending;
+    clearBisectPending(path);
+    void bisectStart(path, bad, good);
+  }, [bisectPending?.bad, bisectPending?.good, bisectActive, path, bisectStart, clearBisectPending]);
   const requestCommitHistoryFocus = useUiStore(
     s => s.requestCommitHistoryFocus,
   );
 
+  const searchSlice = useRepoStore(s => s.commitSearchByPath[path]);
   const [defaultLayout] = useState<Record<string, number> | undefined>(() => {
     const raw = localStorage.getItem(layoutStorageKey);
     if (!raw) return undefined;
@@ -71,6 +121,114 @@ export function CommitHistoryPanel({
       return undefined;
     }
   });
+
+  const historyFilter = useHistoryPrefs(state => state.repositories[path]?.filter ?? EMPTY_HISTORY_FILTER);
+  const setHistoryFilter = useHistoryPrefs(state => state.setFilter);
+  // Restore the repository's last branch selection only when no newer sidebar
+  // selection exists. Then keep selections made in the sidebar in the preset.
+  useEffect(() => {
+    const ui = useUiStore.getState();
+    const savedRefs = useHistoryPrefs.getState().repositories[path]?.filter.refs ?? [];
+    if (!(path in ui.branchFilterByPath) && savedRefs.length > 0) ui.setBranchFilter(path, new Set(savedRefs));
+  }, [path]);
+  useEffect(() => {
+    const saved = useHistoryPrefs.getState().repositories[path]?.filter ?? EMPTY_HISTORY_FILTER;
+    const refs = [...(useUiStore.getState().branchFilterByPath[path] ?? EMPTY_BRANCH_SET)];
+    if (historyFilterKey(saved) !== historyFilterKey({ ...saved, refs })) setHistoryFilter(path, { ...saved, refs });
+  }, [path, selectedBranchNames, setHistoryFilter]);
+  const branchRefs = useMemo(() => [...selectedBranchNames].map(name => branches.find(b => b.name === name)?.tip ?? name).sort(), [selectedBranchNames, branches]);
+  const queryFilter = useMemo(() => ({ ...historyFilter, refs: branchRefs }), [historyFilter, branchRefs]);
+  const filtered = hasHistoryFilters(queryFilter);
+  const history = useHistoryQuery(path, queryFilter, filtered, commits[0]?.hash ?? '');
+  const filteredCommits = filtered ? history.commits : commits;
+  const visibleSelection = useMemo(() => selectedHashes.size > 1 ? filteredCommits.filter(commit => selectedHashes.has(commit.hash)) : [], [filteredCommits, selectedHashes]);
+
+  const isSearch = !!searchSlice?.query?.trim();
+  const matchPathsByHash = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const h of searchSlice?.hits ?? []) {
+      m.set(normalizeGitOid(h.commit.hash), h.matched_paths);
+    }
+    return m;
+  }, [searchSlice?.hits]);
+
+  const hashList = useMemo(
+    () => filteredCommits.map(c => c.hash),
+    [filteredCommits],
+  );
+  const hashIndex = useMemo(() => {
+    const m = new Map<string, number>();
+    for (let i = 0; i < hashList.length; i++) m.set(hashList[i], i);
+    return m;
+  }, [hashList]);
+
+  useEffect(() => {
+    if (filtered && history.loading) return;
+    setSelectedHash(hash => hash && !hashIndex.has(hash) ? null : hash);
+    setSelectedHashes(previous => {
+      const visible = new Set([...previous].filter(hash => hashIndex.has(hash)));
+      return visible.size === previous.size ? previous : visible;
+    });
+    setAnchorHash(hash => hash && !hashIndex.has(hash) ? null : hash);
+    setCursorHash(hash => hash && !hashIndex.has(hash) ? null : hash);
+  }, [hashIndex, filtered, history.loading]);
+
+  const navStateRef = useRef({
+    hashList,
+    hashIndex,
+    selectedHash,
+    selectedHashes,
+    anchorHash,
+    cursorHash,
+  });
+  navStateRef.current = {
+    hashList,
+    hashIndex,
+    selectedHash,
+    selectedHashes,
+    anchorHash,
+    cursorHash,
+  };
+
+  const onToggleSelect = useCallback(
+    (hash: string, mode: CommitSelectMode) => {
+      const { hashList, hashIndex, anchorHash } = navStateRef.current;
+      if (mode === 'single') {
+        setSelectedHash(h => (h === hash ? null : hash));
+        setSelectedHashes(new Set([hash]));
+        setAnchorHash(hash);
+        setCursorHash(hash);
+        return;
+      }
+
+      if (mode === 'toggle') {
+        setSelectedHashes(prev => {
+          const next = new Set(prev);
+          if (next.has(hash)) next.delete(hash);
+          else next.add(hash);
+          return next;
+        });
+        setAnchorHash(hash);
+        setCursorHash(hash);
+        return;
+      }
+
+      const anchor = anchorHash ?? hash;
+      const a = hashIndex.get(anchor) ?? -1;
+      const b = hashIndex.get(hash) ?? -1;
+      if (a < 0 || b < 0) {
+        setSelectedHashes(new Set([hash]));
+        setCursorHash(hash);
+        return;
+      }
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      const next = new Set<string>();
+      for (let i = lo; i <= hi; i++) next.add(hashList[i]);
+      setSelectedHashes(next);
+      setCursorHash(hash);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (sidebarTab !== 'history' || activePath !== path) return;
@@ -88,13 +246,20 @@ export function CommitHistoryPanel({
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'a') {
         e.preventDefault();
-        selectAll();
+        if (hashList.length === 0) return;
+        setSelectedHashes(new Set(hashList));
+        setAnchorHash(hashList[0]);
+        setCursorHash(hashList[hashList.length - 1]);
         return;
       }
 
       if (e.key === 'Escape' && selectedHashes.size > 1) {
         e.preventDefault();
-        collapseSelection();
+        const keep = selectedHash ?? [...selectedHashes][0] ?? null;
+        setSelectedHash(keep);
+        setSelectedHashes(keep ? new Set([keep]) : EMPTY_HASH_SET);
+        setAnchorHash(keep);
+        setCursorHash(keep);
         return;
       }
 
@@ -119,7 +284,13 @@ export function CommitHistoryPanel({
         const nextHash = hashList[nextIdx];
         if (!nextHash) return;
 
-        selectRange(anchor, nextHash);
+        const a = hashIndex.get(anchor) ?? 0;
+        const b = nextIdx;
+        const [lo, hi] = a <= b ? [a, b] : [b, a];
+        const next = new Set<string>();
+        for (let i = lo; i <= hi; i++) next.add(hashList[i]);
+        setSelectedHashes(next);
+        setCursorHash(nextHash);
         requestCommitHistoryFocus(path, nextHash);
       } else {
         const cur = cursorHash ?? selectedHash ?? anchorHash;
@@ -131,15 +302,19 @@ export function CommitHistoryPanel({
         const nextHash = hashList[nextIdx];
         if (!nextHash) return;
 
-        selectOnly(nextHash);
+        setSelectedHash(nextHash);
+        setSelectedHashes(new Set([nextHash]));
+        setAnchorHash(nextHash);
+        setCursorHash(nextHash);
         requestCommitHistoryFocus(path, nextHash);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sidebarTab, activePath, path, requestCommitHistoryFocus, isSearch, filtered, navStateRef, selectOnly, selectRange, selectAll, collapseSelection]);
+  }, [sidebarTab, activePath, path, requestCommitHistoryFocus, isSearch, filtered]);
 
+  const [rebaseBase, setRebaseBase] = useState<string | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const [stackInspect, setStackInspect] = useState(false);
 
@@ -154,21 +329,111 @@ export function CommitHistoryPanel({
     return () => ro.disconnect();
   }, []);
 
-  const list = historyView.noResults ? (
-    <HistoryNoResults onClear={historyView.clearFilters} />
+  const selectedCommit = selectedHash ? (filteredCommits[hashIndex.get(selectedHash) ?? -1] ?? null) : null;
+  const closeDetail = useCallback(() => setSelectedHash(null), []);
+  useEffect(() => onIdle(preloadCommitDetail), []);
+
+  const [checkoutChoice, setCheckoutChoice] = useState<Commit | null>(null);
+  const [branchFromCommit, setBranchFromCommit] = useState<Commit | null>(null);
+  const [compareSelection, setCompareSelection] = useState<CommitCompareRefs | null>(null);
+  useEffect(() => { setCompareSelection(null); }, [path]);
+
+  useHistoryHotkeys({
+    path,
+    commit: selectedCommit,
+    enabled: sidebarTab === 'history' && activePath === path,
+    onRebaseInteractive: setRebaseBase,
+    onCheckoutChoice: setCheckoutChoice,
+  });
+
+  const checkoutDetached = useCallback(
+    (commit: Commit) => {
+      setCheckoutChoice(null);
+      void useRepoStore
+        .getState()
+        .checkoutBranch(path, commit.hash)
+        .then(() =>
+          toast.success(
+            t('hotkeys.historyCheckoutToast', { hash: commit.short_hash }),
+          ),
+        )
+        .catch(e => toastError(String(e)));
+    },
+    [path, t],
+  );
+
+  const onCherryPick = useCallback(
+    async (hashes: string[], opts?: { mainline?: number }) => {
+      if (hashes.length === 0) return;
+      const ordered = [...hashes].sort(
+        (a, b) => (hashIndex.get(b) ?? 0) - (hashIndex.get(a) ?? 0),
+      );
+      try {
+        const out = await useRepoStore
+          .getState()
+          .cherryPick(path, ordered, opts);
+        toastGitDone(t('remoteProgress.doneToast', { action: 'Cherry-Pick' }), out);
+        setSelectedHashes(EMPTY_HASH_SET);
+      } catch (err) {
+        const state = useRepoStore.getState().cherryPickState[path];
+        if (!state?.in_progress) {
+          toastError(String(err));
+        }
+      }
+    },
+    [hashIndex, path, t],
+  );
+
+  const list = filtered && !history.loading && !history.error && filteredCommits.length === 0 ? (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+      <SearchX aria-hidden="true" className="size-9 text-muted-foreground/60" />
+      <div>
+        <p className="text-sm font-medium">{t('historyFilters.noResultsTitle')}</p>
+        <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">{t('historyFilters.noResultsHint')}</p>
+      </div>
+      <Button size="sm" variant="outline" onClick={() => { setHistoryFilter(path, EMPTY_HISTORY_FILTER); useUiStore.getState().setBranchFilter(path, EMPTY_BRANCH_SET); }}>{t('historyFilters.clearAll')}</Button>
+    </div>
   ) : (
-    <CommitList {...historyView.listProps} />
+    <CommitList
+      path={path}
+      viewContext={historyFilterKey({ ...historyFilter, refs: [...selectedBranchNames] })}
+      commits={filteredCommits}
+      hashIndex={hashIndex}
+      matchPathsByHash={matchPathsByHash}
+      onLoadMore={filtered ? history.loadMore : undefined}
+      searchActive={isSearch && !filtered}
+      searchHitsExhausted={searchSlice?.exhausted ?? true}
+      searchEpoch={searchSlice?.epoch ?? 0}
+      selectedHash={selectedHash}
+      selectedHashes={selectedHashes}
+      onToggleSelect={onToggleSelect}
+      onCherryPick={onCherryPick}
+      onCheckout={setCheckoutChoice}
+    />
   );
 
   return (
     <div ref={shellRef} className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-white shadow-sm dark:bg-zinc-950">
-      <HistoryFilters path={path} commits={commits} value={historyView.filterValue} onChange={historyView.changeFilter} />
-      {filtered && <HistoryFilterStatus history={historyView.history} />}
-      <HistorySelectionToolbar
-        commits={historyView.visibleSelection}
-        onCompare={historyView.compareVisibleSelection}
-        onClear={() => selectOnly(null)}
-      />
+      <HistoryFilters path={path} commits={commits} value={{ ...historyFilter, refs: [...selectedBranchNames] }} onChange={value => { setHistoryFilter(path, value); useUiStore.getState().setBranchFilter(path, new Set(value.refs)); }} />
+      {filtered && <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 text-xs text-muted-foreground" role="status" aria-live="polite">
+        {history.loading && <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />}
+        {history.loading ? t('common.loading') : history.error || (history.commits.length === 0 ? t('audit.noResults') : t('audit.filteredHistory', { count: history.commits.length }))}
+        {!history.loading && history.exhausted && !history.error && history.commits.length > 0 && <span className="text-muted-foreground/70">· {t('historyFilters.allLoaded')}</span>}
+        {history.error && <Button size="sm" variant="outline" onClick={history.retry}>{t('common.retry')}</Button>}
+        {!history.loading && !history.exhausted && !history.error && <Button size="sm" variant="ghost" onClick={history.loadMore}>{t('audit.loadMore')}</Button>}
+      </div>}
+      {visibleSelection.length > 1 && (
+        <div role="toolbar" aria-label={t('historyFilters.selectionCount', { count: visibleSelection.length })} className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-primary/5 px-3 py-1.5 text-xs">
+          <span className="mr-auto font-medium">{t('historyFilters.selectionCount', { count: visibleSelection.length })}</span>
+          {visibleSelection.length === 2 && <Button size="xs" variant="outline" onClick={() => setCompareSelection(comparisonRefsFromSelection(visibleSelection))}><GitCompareArrows aria-hidden="true" />{t('compare.compareSelected')}</Button>}
+          <Button size="xs" variant="ghost" onClick={() => {
+            void Promise.resolve().then(() => navigator.clipboard.writeText(visibleSelection.map(commit => commit.hash).join('\n')))
+              .then(() => toast.success(t('historyFilters.hashesCopied', { count: visibleSelection.length })))
+              .catch(error => toastError(String(error)));
+          }}><Copy aria-hidden="true" />{t('historyFilters.copyHashes')}</Button>
+          <Button size="xs" variant="ghost" onClick={() => { setSelectedHash(null); setSelectedHashes(EMPTY_HASH_SET); setAnchorHash(null); setCursorHash(null); }}><X aria-hidden="true" />{t('historyFilters.clearSelection')}</Button>
+        </div>
+      )}
       <BisectStatusBanner path={path} />
       <CherryPickStatusBanner path={path} />
       <AmStatusBanner path={path} />
@@ -208,7 +473,7 @@ export function CommitHistoryPanel({
               minSize='22%'
               className='flex min-h-0 flex-col'
             >
-              <CommitInspectDetail
+              <CommitDetailPane
                 path={path}
                 commitHash={selectedHash}
                 focusFile={selectedCommit?.path}
@@ -219,7 +484,63 @@ export function CommitHistoryPanel({
         )}
       </ResizablePanelGroup>
       </div>
-      {historyView.dialogs}
+      {rebaseBase ? (
+        <RebaseInteractiveEditor
+          open
+          onClose={() => setRebaseBase(null)}
+          path={path}
+          base={rebaseBase}
+        />
+      ) : null}
+      <AlertDialog
+        open={!!checkoutChoice}
+        onOpenChange={open => {
+          if (!open) setCheckoutChoice(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('commitHistory.checkoutChoiceTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('commitHistory.checkoutChoiceDesc', {
+                hash: checkoutChoice?.short_hash ?? '',
+                subject: checkoutChoice?.subject ?? '',
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              size='sm'
+              variant='outline'
+              onClick={() => {
+                const commit = checkoutChoice;
+                setCheckoutChoice(null);
+                if (commit) setBranchFromCommit(commit);
+              }}
+            >
+              {t('commitHistory.checkoutChoiceBranch')}
+            </AlertDialogAction>
+            <AlertDialogAction
+              size='sm'
+              onClick={() => {
+                if (checkoutChoice) checkoutDetached(checkoutChoice);
+              }}
+            >
+              {t('commitHistory.checkoutChoiceDetached')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <NewBranchDialog
+        open={!!branchFromCommit}
+        onClose={() => setBranchFromCommit(null)}
+        path={path}
+        branches={branches}
+        commitRef={branchFromCommit?.short_hash}
+        commitLabel={branchFromCommit?.subject}
+      />
+      {compareSelection && <CommitCompareDialog open onClose={() => setCompareSelection(null)} path={path} initialBase={compareSelection.base} initialHead={compareSelection.head} />}
     </div>
   );
 }

@@ -4,11 +4,9 @@ import { Toaster as Sonner, type ToasterProps } from "sonner";
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react";
 import { SpinIcon } from "@/components/motion/kit";
 import { markToasterMounted } from "@/lib/toast";
-import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 export function SonnerToaster({ ...props }: ToasterProps) {
   const { theme = "system" } = useTheme();
-  const focusLayout = useWorkspacePrefs((s) => s.shellLayout === "focus");
   useEffect(() => {
     markToasterMounted();
   }, []);
@@ -16,8 +14,8 @@ export function SonnerToaster({ ...props }: ToasterProps) {
   return (
     <Sonner
       theme={theme as ToasterProps["theme"]}
-      className="toaster group pointer-events-auto"
-      position={focusLayout ? "bottom-left" : "bottom-right"}
+      className="toaster group"
+      position="bottom-right"
       gap={8}
       closeButton
       richColors={false}

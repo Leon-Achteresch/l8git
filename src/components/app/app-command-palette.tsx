@@ -986,7 +986,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
     remotes,
     currentBranch,
     headHash: headCommit && headCommit.hash !== "HEAD" ? headCommit.hash : null,
-    selectedCommit: selectedCommit?.picked ? { hash: selectedCommit.hash, shortHash: selectedCommit.shortHash } : null,
+    selectedCommit: selectedCommit ? { hash: selectedCommit.hash, shortHash: selectedCommit.shortHash } : null,
     stagedCount,
     statusKnown: statusEntries !== undefined,
     mergeState,
@@ -1667,8 +1667,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
       <Dialog shielded open={open} onOpenChange={setOpenTracked}>
         <DialogContent
           data-palette
-          position="top"
-          className="flex max-h-[min(32rem,calc(100vh-6rem))] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-2xl"
+          className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-3xl"
           showCloseButton={false}
           onEscapeKeyDown={(event) => escapeRef.current?.(event)}
           onKeyDownCapture={ignoreKeyWhenClosed}

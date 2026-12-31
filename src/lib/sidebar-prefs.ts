@@ -34,7 +34,6 @@ const DEFAULTS = {
   showTagsSection: true,
   hideBranchGroupPrefix: false,
   openSections: null as string[] | null,
-  locationSections: ['local', 'stacks'] as string[],
   closedBranchGroups: [] as string[],
 };
 
@@ -52,7 +51,6 @@ type SidebarPrefsState = {
   showTagsSection: boolean;
   hideBranchGroupPrefix: boolean;
   openSections: string[] | null;
-  locationSections: string[];
   closedBranchGroups: string[];
 
   setTabOrder: (order: SidebarTab[]) => void;
@@ -68,7 +66,6 @@ type SidebarPrefsState = {
   setShowTagsSection: (v: boolean) => void;
   setHideBranchGroupPrefix: (v: boolean) => void;
   setOpenSections: (sections: string[]) => void;
-  setLocationSections: (sections: string[]) => void;
   setBranchGroupsOpen: (groups: Record<string, boolean>) => void;
   resetToDefaults: () => void;
 };
@@ -95,7 +92,6 @@ export const useSidebarPrefs = create<SidebarPrefsState>()(
       setShowTagsSection: v => set({ showTagsSection: v }),
       setHideBranchGroupPrefix: v => set({ hideBranchGroupPrefix: v }),
       setOpenSections: sections => set({ openSections: sections }),
-      setLocationSections: sections => set({ locationSections: sections }),
       setBranchGroupsOpen: groups =>
         set(s => {
           const closed = s.closedBranchGroups.filter(id => !groups[id]);
@@ -135,7 +131,6 @@ export const useSidebarPrefs = create<SidebarPrefsState>()(
           showTagsSection: p.showTagsSection ?? DEFAULTS.showTagsSection,
           hideBranchGroupPrefix: p.hideBranchGroupPrefix ?? DEFAULTS.hideBranchGroupPrefix,
           openSections: p.openSections ?? DEFAULTS.openSections,
-          locationSections: p.locationSections ?? DEFAULTS.locationSections,
           closedBranchGroups: p.closedBranchGroups ?? DEFAULTS.closedBranchGroups,
         };
       },

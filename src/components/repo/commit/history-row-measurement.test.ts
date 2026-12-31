@@ -242,10 +242,4 @@ describe("pooled history row observations", () => {
     expect(estimateHistoryRowHeight(1.5, true)).toBe(71.75);
     expect(estimateHistoryHeaderHeight(1.5)).toBe(37.5);
   });
-
-  it("reserves two lines for compact rows and a third one for matched paths", () => {
-    expect(estimateHistoryRowHeight(1, false, true)).toBe(44);
-    expect(estimateHistoryRowHeight(1, true, true)).toBe(60);
-    expect(estimateHistoryRowHeight(1.5, false, true)).toBe(65);
-  });
 });

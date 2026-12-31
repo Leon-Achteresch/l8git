@@ -122,7 +122,7 @@ function needsAllRows(event: KeyboardEvent<HTMLElement>) {
   return event.key.length === 1 && event.key !== " ";
 }
 
-export function AppHeaderBranchSelect({ className, still = false }: { className?: string; still?: boolean } = {}) {
+export function AppHeaderBranchSelect({ className }: { className?: string } = {}) {
   const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [allRows, setAllRows] = useState(false);
@@ -181,15 +181,13 @@ export function AppHeaderBranchSelect({ className, still = false }: { className?
           title={unbornLabel ?? t("branchMenu.switchTitle")}
           aria-label={unbornLabel ?? t("branchMenu.pickAria")}
           style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
-          whileHover={disabled || still ? undefined : { scale: 1.02 }}
+          whileHover={disabled ? undefined : { scale: 1.02 }}
           transition={{ type: "spring", stiffness: 520, damping: 32, mass: 0.35 }}
           className={cn(
             "mr-0.5 inline-flex h-7 max-w-[min(10rem,calc(100vw-300px))] shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background/95 px-1.5 text-xs font-medium text-foreground shadow-none",
             disabled
               ? !unborn && "opacity-50"
-              : still
-                ? "transition-colors"
-                : "transition-[scale] duration-100 hover:bg-muted/50 active:scale-95",
+              : "transition-[scale] duration-100 hover:bg-muted/50 active:scale-95",
             className,
           )}
         >

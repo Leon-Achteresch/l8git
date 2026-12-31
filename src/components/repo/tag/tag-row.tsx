@@ -22,12 +22,10 @@ function TagRowInner({
   path,
   tag,
   laneColor,
-  compact = false,
 }: {
   path: string;
   tag: TagRef;
   laneColor: string;
-  compact?: boolean;
 }) {
   const t = useRowT();
   const kind = tag.kind ?? "lightweight";
@@ -40,23 +38,6 @@ function TagRowInner({
   ]
     .filter(Boolean)
     .join("\n");
-
-  if (compact) {
-    return (
-      <li
-        role="listitem"
-        tabIndex={-1}
-        data-tag-name={tag.name}
-        onClick={(e) => {
-          if (e.button === 0) useUiStore.getState().focusCommitFromBranchTip(path, tag.commit);
-        }}
-        title={rowTitle}
-        className="flex h-7 min-w-0 max-w-full items-center rounded-md pl-7 pr-2 text-[0.8125rem] text-foreground outline-none hover:bg-foreground/[0.04] focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-      </li>
-    );
-  }
 
   return (
     // Explicit role: in long lists the row sits inside a presentational chunk.
@@ -141,7 +122,7 @@ export function TagRowMenuContent({
 
 export const TagRow = memo(TagRowInner, (a, b) => {
   if (a.path !== b.path) return false;
-  if (a.laneColor !== b.laneColor || a.compact !== b.compact) return false;
+  if (a.laneColor !== b.laneColor) return false;
   return (
     a.tag === b.tag ||
     (a.tag.name === b.tag.name &&

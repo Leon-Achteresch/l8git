@@ -37,7 +37,7 @@
           if (p.uiDensity) document.documentElement.dataset.density = p.uiDensity;
           if (p.uiScale && p.uiScale !== 1) document.documentElement.style.fontSize = p.uiScale * 100 + "%";
           var a = JSON.parse(localStorage.getItem("l8git-animation-prefs") || "{}").state || {};
-          if (!a.animationsEnabled) document.documentElement.dataset.animations = "off";
+          if (a.animationsEnabled === false) document.documentElement.dataset.animations = "off";
         } catch (_) {}
       })();
     </script>

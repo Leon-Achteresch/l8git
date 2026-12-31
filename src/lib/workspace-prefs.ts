@@ -7,7 +7,6 @@ export type PushForceMode = "none" | "lease" | "force";
 export type PushTagsMode = "none" | "follow" | "all";
 export type PullStrategy = "merge" | "rebase" | "ff-only" | "autostash";
 export const SHELL_LAYOUTS = [
-  "focus",
   "rail",
   "classic",
   "twoRow",
@@ -18,7 +17,6 @@ export const SHELL_LAYOUTS = [
   "statusBar",
 ] as const;
 export type ShellLayout = (typeof SHELL_LAYOUTS)[number];
-export const DEFAULT_SHELL_LAYOUT: ShellLayout = "focus";
 
 type WorkspacePrefs = {
   ideLaunchCommand: string;
@@ -84,7 +82,7 @@ export const useWorkspacePrefs = create<WorkspacePrefs>()(
       setPullStrategy: (pullStrategy) => set({ pullStrategy }),
       previewAiContext: true,
       setPreviewAiContext: (previewAiContext) => set({ previewAiContext }),
-      shellLayout: DEFAULT_SHELL_LAYOUT,
+      shellLayout: "rail" as ShellLayout,
       setShellLayout: (shellLayout) => set({ shellLayout }),
       navLabels: true,
       setNavLabels: (navLabels) => set({ navLabels }),
@@ -103,13 +101,6 @@ export const useWorkspacePrefs = create<WorkspacePrefs>()(
     {
       name: "l8git-workspace-prefs",
       storage: createJSONStorage(() => localStorage),
-      version: 1,
-      migrate: (persisted, version) => {
-        const prefs = persisted as Partial<WorkspacePrefs>;
-        return (version < 1 && prefs?.shellLayout === "rail"
-          ? { ...prefs, shellLayout: DEFAULT_SHELL_LAYOUT }
-          : prefs) as WorkspacePrefs;
-      },
     },
   ),
 );

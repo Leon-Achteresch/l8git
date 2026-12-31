@@ -30,7 +30,6 @@ export type AppMenuState = {
   route: string;
   tab: SidebarTab;
   tabHotkeys: Partial<Record<SidebarTab, HotkeyActionId>>;
-  sidebar: boolean | null;
   terminal: boolean;
   sideBySide: boolean;
   uiScale: number;
@@ -88,7 +87,6 @@ export function readAppMenuState(): AppMenuState {
     route: router.state.location.pathname,
     tab: useUiStore.getState().sidebarTab,
     tabHotkeys: tabHotkeys(),
-    sidebar: prefs.shellLayout === "focus" ? !useUiStore.getState().sidebarCollapsed : null,
     terminal: !!path && !!useTerminalStore.getState().visibleByPath[path],
     sideBySide: useCommitPrefs.getState().diffLayoutMode === "sideBySide",
     uiScale: prefs.uiScale,

@@ -14,7 +14,7 @@ import { useRepoActions, type RepoDialogKind } from "@/lib/repo-actions";
 import { useRepoStore, type StatusEntry } from "@/lib/repo-store";
 import { router } from "@/lib/router";
 import { useTerminalStore } from "@/lib/terminal-store";
-import { useUiStore, type SidebarTab } from "@/lib/ui-store";
+import { pageOpen, useUiStore, type SidebarTab } from "@/lib/ui-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 export { openRepoInIde, openRepoInTerminal, revealRepoFolder, runRemoteAction } from "@/lib/repo-actions";
@@ -84,25 +84,20 @@ function focusHistorySearch(attempts = FOCUS_ATTEMPTS) {
   }
 }
 
-export function findInHistory(path: string) {
-  if (useWorkspacePrefs.getState().shellLayout === "focus") {
-    const { sidebarTab, requestHistoryFind } = useUiStore.getState();
-    showTab(sidebarTab === "commit" ? "commit" : "history");
-    requestHistoryFind(path);
+export function findInHistory() {
+  const pageSearch = document.querySelector<HTMLInputElement>("[data-page-search]");
+  if (pageSearch) {
+    pageSearch.focus();
+    pageSearch.select();
     return;
   }
   showTab("history");
-  focusHistorySearch();
+  if (!pageOpen()) focusHistorySearch();
 }
 
 export function writeCommitMessage() {
   showTab("commit");
   setTimeout(focusCommitMessage, 60);
-}
-
-export function toggleSidebar() {
-  const { sidebarCollapsed, setSidebarCollapsed } = useUiStore.getState();
-  setSidebarCollapsed(!sidebarCollapsed);
 }
 
 export function openInbox() {
