@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useRouter, useRouterState } from '@tanstack/react-router';
-import { ArrowRight, BookOpen, Check, ChevronRight, ExternalLink, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Check, ChevronRight, Compass, ExternalLink, Search, ShieldCheck, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useRepoStore, repoLabel } from '@/lib/repo-store';
 import { useUiStore } from '@/lib/ui-store';
+import { startOnboardingTour } from '@/lib/onboarding-prefs';
 import { getWorkflowGuides, isConflictedStatus, recommendWorkflow, searchWorkflowGuides, type WorkflowCategory, type WorkflowTarget } from '@/lib/workflow-help';
 import { cn } from '@/lib/utils';
 import { getGitGlossary } from '@/lib/git-glossary';
@@ -52,6 +53,7 @@ export function WorkflowHelpCenter() {
 
   async function openTarget(target: WorkflowTarget) {
     if (target === 'settings') { await router.navigate({ to: '/settings' }); return; }
+    if (target === 'tour') { await router.navigate({ to: '/' }); startOnboardingTour(); return; }
     if (!activePath) return;
     await router.navigate({ to: '/' });
     const ui = useUiStore.getState();
@@ -121,10 +123,10 @@ export function WorkflowHelpCenter() {
         {progress.length === selected.steps.length && <p className="mt-4 flex items-center gap-2 text-xs text-muted-foreground" role="status"><Check className="size-4" />{t('helpCenter.checklistComplete')}</p>}
         <aside className="mt-6 rounded-lg bg-muted/40 p-4 text-sm leading-relaxed"><h3 className="mb-1 font-medium">{t('helpCenter.keepInMind')}</h3><p className="text-muted-foreground">{selected.caution}</p></aside>
         <div className="mt-5 flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={!activePath && selected.target !== 'settings'} onClick={() => void openTarget(selected.target)}>{t(`helpCenter.target.${selected.target}`)}<ArrowRight className="size-3.5" /></Button>
+          <Button size="sm" disabled={!activePath && selected.target !== 'settings' && selected.target !== 'tour'} onClick={() => void openTarget(selected.target)}>{t(`helpCenter.target.${selected.target}`)}<ArrowRight className="size-3.5" /></Button>
           <Button asChild variant="ghost" size="sm"><a href={selected.reference} target="_blank" rel="noopener noreferrer">{t('helpCenter.gitReference')}<ExternalLink className="size-3.5" /></a></Button>
         </div>
-        {!activePath && selected.target !== 'settings' && <p className="mt-2 text-xs text-muted-foreground">{t('helpCenter.openRepoFirst')}</p>}
+        {!activePath && selected.target !== 'settings' && selected.target !== 'tour' && <p className="mt-2 text-xs text-muted-foreground">{t('helpCenter.openRepoFirst')}</p>}
       </article>}
     </div>}
 
@@ -132,6 +134,9 @@ export function WorkflowHelpCenter() {
       <summary className="px-5 py-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('helpCenter.glossary', { count: terms.length })}</summary>
       <dl className="grid gap-5 px-5 pb-5 sm:grid-cols-2">{terms.map(term => <div key={term.id} className="min-w-0 border-t pt-4"><dt className="text-sm font-semibold">{term.name}</dt><dd className="mt-1 text-sm leading-relaxed text-muted-foreground">{term.definition}<p className="mt-2 text-xs leading-relaxed">{term.example}</p><a className="mt-2 inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline" href={term.reference} target="_blank" rel="noopener noreferrer">{t('helpCenter.gitReference')}<ExternalLink className="size-3" /></a></dd></div>)}</dl>
     </details>}
-    <p className="border-t pt-4 text-xs text-muted-foreground">{t('helpCenter.localHint')}</p>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+      <p className="text-xs text-muted-foreground">{t('helpCenter.localHint')}</p>
+      <Button size="sm" variant="ghost" onClick={() => void openTarget('tour')}><Compass className="size-4" />{t('appSearch.actionRestartTour')}</Button>
+    </div>
   </div>;
 }

@@ -124,7 +124,7 @@ const DIFF_EDITOR_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   // ── Visual tweaks ──────────────────────────────────────────────────
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  fontFamily: "ui-monospace, monospace",
+  fontFamily: "\"Geist Mono\", ui-monospace, monospace",
   fontSize: 12,
   lineHeight: 21,
   padding: { top: 12, bottom: 12 },

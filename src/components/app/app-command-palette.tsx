@@ -22,6 +22,7 @@ import {
   ClipboardCopy,
   CloudDownload,
   Code2,
+  Compass,
   Columns2,
   Download,
   FileClock,
@@ -81,6 +82,7 @@ import { canStageWholeFile } from "@/lib/commit-actions";
 import { useRecentRepos } from "@/lib/recent-repos";
 import { useRepoToolsStore } from "@/lib/repo-tools-store";
 import { useHistorySelection } from "@/lib/use-history-hotkeys";
+import { startOnboardingTour } from "@/lib/onboarding-prefs";
 import { useUiStore, type SidebarTab } from "@/lib/ui-store";
 import { useTerminalStore } from "@/lib/terminal-store";
 import { usePickRepo } from "@/lib/use-pick-repo";
@@ -916,6 +918,17 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
         onSelect: () => {
           setOpen(false);
           void router.navigate({ to: "/settings" });
+        },
+      },
+      {
+        id: "action:onboarding-tour",
+        group: "views",
+        label: t("appSearch.actionRestartTour"),
+        icon: <Compass className="size-3.5" />,
+        keywords: "tour onboarding einfuehrung einführung guide hilfe help",
+        onSelect: () => {
+          setOpen(false);
+          startOnboardingTour();
         },
       },
     ];

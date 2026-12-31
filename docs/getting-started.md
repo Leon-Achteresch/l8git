@@ -29,6 +29,8 @@ Four ways to add a repository:
 
 There is also **Create empty repository** if you want to start from scratch.
 
+A short interactive tour points out the commit panel, the history graph, the command palette, undo and the panel bar. You can end it at any time and restart it later from the command palette ("Restart tour").
+
 ## The workspace
 
 l8git keeps every repository you added open at the same time and restores the exact layout on the next launch. The window opens with the last view right away; fresh data follows in the background.
@@ -118,7 +120,7 @@ The sidebar is also where you create, check out and delete branches — see [Bra
 - toggle the terminal, toggle the diff layout
 - undo the last operation, open the reflog, open the git command log
 - compare two branches, tags or commits; open a workflow guide
-- open a repository, open settings
+- open a repository, open settings, restart the tour
 
 `Mod+Enter` on a branch result checks it out instead of jumping to its history. For a full history search (by hash, author, email, subject, body or changed path) press `Mod+F`.
 

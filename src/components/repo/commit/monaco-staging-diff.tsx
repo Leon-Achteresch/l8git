@@ -53,7 +53,7 @@ const BASE_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
   padding: { bottom: 44 },
-  fontFamily: 'ui-monospace, monospace',
+  fontFamily: '"Geist Mono", ui-monospace, monospace',
   fontSize: 12,
   lineHeight: 18,
   renderLineHighlight: "line",

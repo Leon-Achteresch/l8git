@@ -9,6 +9,7 @@ import { loadablePanel } from "@/components/ui/loadable-panel";
 import { MountLater } from "@/components/ui/mount-later";
 import { RepoTabLayout } from "@/components/repo/layout/repo-tab-layout";
 import { EmptyState } from "@/components/repo/layout/empty-state";
+import { useOnboardingPrefs } from "@/lib/onboarding-prefs";
 import { RepoSidebar } from "@/components/repo/layout/repo-sidebar";
 import { LocationsSidebar } from "@/components/repo/workspace/locations-sidebar";
 import { commitPanel, inspectPanel, workspacePanel } from "@/components/repo/workspace/panels";
@@ -22,6 +23,11 @@ import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 
 // Heavy, conditionally shown panels (Monaco, xyflow, …) load on demand so the
 // initial route chunk stays small and the app paints fast on slow machines.
+const OnboardingTour = lazy(() =>
+  import("@/components/onboarding/onboarding-tour").then((m) => ({
+    default: m.OnboardingTour,
+  })),
+);
 const RepoCiPanel = lazy(() =>
   import("@/components/repo/ci/repo-ci-panel").then((m) => ({
     default: m.RepoCiPanel,
@@ -99,6 +105,7 @@ function Home() {
   useRepoRehydrate();
   useRepoStatusPoll();
   const activePath = useRepoStore((s) => s.activePath);
+  const showTour = useOnboardingPrefs((s) => s.tourActive || !s.tourDone);
   const repoPath = useRepoStore((s) =>
     s.activePath ? s.repos[s.activePath]?.path : null,
   );
@@ -236,6 +243,11 @@ function Home() {
           {!activePath && <EmptyState />}
         </div>
       </div>
+      {showTour && (
+        <Suspense fallback={null}>
+          <OnboardingTour />
+        </Suspense>
+      )}
     </main>
   );
 }

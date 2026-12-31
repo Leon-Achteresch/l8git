@@ -1,4 +1,5 @@
 import { useIdentityProfiles } from "@/lib/github-expansion/identity";
+import { useOnboardingPrefs } from '@/lib/onboarding-prefs';
 import { useRepoStore, type StatusEntry, type Commit, type SubmoduleEntry } from '@/lib/repo-store';
 import { useUiStore } from '@/lib/ui-store';
 import { useWorkspaceStore } from '@/lib/workspace-store';
@@ -20,6 +21,7 @@ type SplitFixtureControl = { indexRevision: number; worktreeRevision: number; fa
   releaseGroup: (() => void) | null; externalStage: boolean; changeOwner: (path: string) => void };
 declare global { interface Window { __L8GIT_TEST_INVOKE__?: TestInvoke; __L8GIT_TEST_CALLS__?: { command: string; args?: Record<string, unknown> }[]; __L8GIT_HUNK_FIXTURE__?: { changeBeforeApply: boolean; revision: number }; __L8GIT_SPLIT_FIXTURE__?: SplitFixtureControl } }
 export function seedAuditFixture(scene: string) {
+  useOnboardingPrefs.setState({ tourDone: true, tourActive: false, welcomeDismissed: true });
   if (scene === 'split' || scene === 'split-worktree') { seedCommitSplitFixture(scene === 'split-worktree' ? '/tmp/base-fixture' : FIXTURE_PATH); return; }
   if (scene === 'remote-dialog') {
     localStorage.setItem('l8git.git-accounts.v2', JSON.stringify([{ id: 'github', name: 'GitHub', host: 'github.com', username: 'fixture', builtin: true }]));

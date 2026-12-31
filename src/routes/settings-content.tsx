@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bell,
-  ChevronRight,
   Bot,
   Brain,
   FolderOpen,
@@ -96,6 +95,11 @@ interface NavItemDef {
   icon: React.ElementType;
 }
 
+interface NavGroupDef {
+  label: string;
+  items: NavItemDef[];
+}
+
 function SettingsSearch({ onQuery }: { onQuery: (query: string) => void }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -155,27 +159,47 @@ export function Settings() {
     [t],
   );
 
-  const navItems = useMemo<NavItemDef[]>(
+  const navGroups = useMemo<NavGroupDef[]>(
     () => [
-      { id: "appearance", label: t("settings.navAppearance"), icon: Palette },
-      { id: "commits", label: t("settings.navCommits"), icon: GitCommitHorizontal },
-      { id: "accounts", label: t("settings.navAccounts"), icon: Users },
-      { id: "workspace", label: t("settings.navWorkspace"), icon: Terminal },
-      { id: "hotkeys", label: t("settings.navHotkeys"), icon: Keyboard },
-      { id: "updates", label: t("settings.navUpdates"), icon: Package },
-    ],
-    [t],
-  );
-  const advancedItems = useMemo<NavItemDef[]>(
-    () => [
-      { id: "sidebar", label: t("settings.navSidebar"), icon: PanelLeft },
-      { id: "animations", label: t("settings.navAnimations"), icon: Zap },
-      { id: "notifications", label: t("settings.navNotifications"), icon: Bell },
-      { id: "signing", label: t("settings.navSigning"), icon: ShieldCheck },
-      { id: "ai", label: t("settings.navAi"), icon: Sparkles },
-      { id: "jira", label: t("settings.navJira"), icon: Ticket },
-      { id: "info", label: t("header.info"), icon: Info },
-      { id: "about", label: t("header.about"), icon: User },
+      {
+        label: t("settings.navGroupInterface"),
+        items: [
+          { id: "sidebar", label: t("settings.navSidebar"), icon: PanelLeft },
+          { id: "appearance", label: t("settings.navAppearance"), icon: Palette },
+          { id: "animations", label: t("settings.navAnimations"), icon: Zap },
+          { id: "notifications", label: t("settings.navNotifications"), icon: Bell },
+          { id: "hotkeys", label: t("settings.navHotkeys"), icon: Keyboard },
+        ],
+      },
+      {
+        label: t("settings.navGroupCommits"),
+        items: [
+          { id: "commits", label: t("settings.navCommits"), icon: GitCommitHorizontal },
+          { id: "signing", label: t("settings.navSigning"), icon: ShieldCheck },
+          { id: "ai", label: t("settings.navAi"), icon: Sparkles },
+        ],
+      },
+      {
+        label: t("settings.navGroupIntegrations"),
+        items: [
+          { id: "jira", label: t("settings.navJira"), icon: Ticket },
+        ],
+      },
+      {
+        label: t("settings.navGroupWorkspace"),
+        items: [
+          { id: "workspace", label: t("settings.navWorkspace"), icon: Terminal },
+        ],
+      },
+      {
+        label: t("settings.navGroupAccount"),
+        items: [
+          { id: "accounts", label: t("settings.navAccounts"), icon: Users },
+          { id: "updates", label: t("settings.navUpdates"), icon: Package },
+          { id: "info", label: t("header.info"), icon: Info },
+          { id: "about", label: t("header.about"), icon: User },
+        ],
+      },
     ],
     [t],
   );
@@ -264,8 +288,7 @@ export function Settings() {
   const sectionsMountedRef = useRef(false);
   const [isSearching, setIsSearching] = useState(false);
   const locationHash = useRouterState({ select: (s) => s.location.hash });
-  const [activeSection, setActiveSection] = useState(locationHash ? locationHash.replace(/^#/, "") : "appearance");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState(locationHash ? locationHash.replace(/^#/, "") : "sidebar");
 
   useEffect(() => {
     const id = locationHash.replace(/^#/, "");
@@ -400,31 +423,6 @@ export function Settings() {
     return cn("space-y-4", extra, hidden && "hidden");
   }
 
-  const advancedShown = isSearching || advancedOpen || advancedItems.some(({ id }) => id === activeSection);
-
-  function renderNavItems(items: NavItemDef[]) {
-    const visible = isSearching && matchedSectionIds
-      ? items.filter(({ id }) => matchedSectionIds.includes(id))
-      : items;
-    return visible.map(({ id, label, icon: ItemIcon }) => {
-      const active = activeSection === id;
-      return (
-        <ListRow
-          key={id}
-          active={active}
-          onClick={() => handleSelectSection(id)}
-          className={cn(
-            "flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-sm",
-            active ? "bg-accent font-medium text-accent-foreground" : "text-foreground hover:bg-muted/70",
-          )}
-        >
-          <ItemIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{label}</span>
-        </ListRow>
-      );
-    });
-  }
-
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-background">
       <aside className="flex min-h-0 w-60 shrink-0 flex-col border-r border-border/50 bg-sidebar">
@@ -450,17 +448,49 @@ export function Settings() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2 pb-6">
-          {renderNavItems(navItems)}
-          <button
-            type="button"
-            aria-expanded={advancedShown}
-            onClick={() => setAdvancedOpen(!advancedShown)}
-            className="mt-3 flex w-full items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ChevronRight className={cn("size-3.5", advancedShown && "rotate-90")} />
-            {t("settings.navAdvanced")}
-          </button>
-          {advancedShown && renderNavItems(advancedItems)}
+          <div className="space-y-4">
+            {navGroups.map((group) => {
+              const visibleItems = isSearching && matchedSectionIds
+                ? group.items.filter((item) => matchedSectionIds.includes(item.id))
+                : group.items;
+
+              if (visibleItems.length === 0) return null;
+
+              return (
+                <div key={group.label}>
+                  <p className="mb-1 px-3 text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground/60">
+                    {group.label}
+                  </p>
+                  <div className="space-y-0.5">
+                    {visibleItems.map(({ id, label, icon: ItemIcon }) => {
+                      const active = isSearching ? activeSection === id : activeSection === id;
+                      return (
+                        <ListRow
+                          key={id}
+                          active={active}
+                          onClick={() => handleSelectSection(id)}
+                          className={cn(
+                            "group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors select-none",
+                            active
+                              ? "bg-accent font-medium text-accent-foreground"
+                              : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                          )}
+                        >
+                          <ItemIcon
+                            className={cn(
+                              "size-4 shrink-0 transition-colors",
+                              active ? "text-foreground" : "text-muted-foreground/70",
+                            )}
+                          />
+                          <span className="truncate">{label}</span>
+                        </ListRow>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </nav>
       </aside>
 

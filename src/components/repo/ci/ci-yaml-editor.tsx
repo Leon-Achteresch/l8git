@@ -36,7 +36,7 @@ function useMonacoTheme() {
 const EDITOR_OPTIONS: Monaco.editor.IStandaloneEditorConstructionOptions = {
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  fontFamily: 'ui-monospace, monospace',
+  fontFamily: '"Geist Mono", ui-monospace, monospace',
   fontSize: 12,
   lineHeight: 18,
   renderLineHighlight: "line",

@@ -5,6 +5,7 @@ import cleanTree from "@/assets/illustrations/clean-tree.webp";
 import inboxZero from "@/assets/illustrations/inbox-zero.webp";
 import noPullRequests from "@/assets/illustrations/no-pull-requests.webp";
 import noStash from "@/assets/illustrations/no-stash.webp";
+import welcome from "@/assets/illustrations/welcome.webp";
 import { cn } from "@/lib/utils";
 
 const ILLUSTRATIONS = {
@@ -13,6 +14,7 @@ const ILLUSTRATIONS = {
   "inbox-zero": inboxZero,
   "no-pull-requests": noPullRequests,
   "no-stash": noStash,
+  welcome,
 } as const;
 
 export type IllustrationName = keyof typeof ILLUSTRATIONS;
