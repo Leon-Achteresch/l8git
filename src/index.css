@@ -3,6 +3,7 @@
 @source "../src";
 /* Exclude unreferenced UI primitives and dither-kit so Tailwind does not emit unused startup CSS. */
 @source not "../src/components/dither-kit";
+@source not "../src/components/app/app-update-toast.tsx";
 @source not "../src/components/motion/action-swap-roll.tsx";
 @source not "../src/components/motion/animated-number.tsx";
 @source not "../src/components/motion/file-tree.tsx";
@@ -11,6 +12,7 @@
 @source not "../src/components/motion/segmented.tsx";
 @source not "../src/components/motion/tape-reveal.tsx";
 @source not "../src/components/motion/text-shimmer.tsx";
+@source not "../src/components/onboarding/welcome-panel.tsx";
 @source not "../src/components/repo/layout/feature-card.tsx";
 @source not "../src/components/repo/layout/repo-summary-card.tsx";
 @source not "../src/components/repo/pr/pull-request-overview-tab.tsx";

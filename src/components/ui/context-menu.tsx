@@ -1,8 +1,16 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { ContextMenu as ContextMenuPrimitive, Slot } from "radix-ui"
-import { ChevronRightIcon, CheckIcon } from "lucide-react"
 
+import { AnimatePresence, m } from "motion/react"
+
+import {
+  createOpenContext,
+  popperVariants,
+  springFast,
+  useControllableOpen,
+} from "@/components/motion/kit"
+import { ChevronRightIcon, CheckIcon } from "lucide-react"
 import {
   menuParts,
   nativeMenusEnabled,
@@ -10,6 +18,9 @@ import {
   type MenuPartProps,
 } from "@/lib/native-menu-mode"
 import { cn } from "@/lib/utils"
+
+const [ContextMenuOpenProvider, useContextMenuOpen] =
+  createOpenContext("ContextMenu")
 
 // `focus`: where focus was inside the trigger (child indices, tag), so it survives the remount.
 type Replay = { x: number; y: number; focus: { path: number[]; tag: string } | null }
@@ -38,6 +49,7 @@ function ContextMenu({
    */
   deferMount?: boolean
 }) {
+  const [value, change] = useControllableOpen({ onOpenChange })
   const [mounted, setMounted] = React.useState(() => !deferMount && !nativeMenusEnabled())
   const [request, setRequest] = React.useState<Replay | null>(null)
   const replay = React.useRef<Replay | null>(null)
@@ -71,11 +83,13 @@ function ContextMenu({
   return (
     <DeferredMountContext.Provider value={null}>
       <ReplayContext.Provider value={replay}>
-        <ContextMenuPrimitive.Root
-          data-slot="context-menu"
-          onOpenChange={onOpenChange}
-          {...props}
-        />
+        <ContextMenuOpenProvider value={value}>
+          <ContextMenuPrimitive.Root
+            data-slot="context-menu"
+            onOpenChange={change}
+            {...props}
+          />
+        </ContextMenuOpenProvider>
       </ReplayContext.Provider>
     </DeferredMountContext.Provider>
   )
@@ -287,10 +301,12 @@ function ContextMenuRadioGroup({
 
 function ContextMenuContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
 }) {
+  const isOpen = useContextMenuOpen()
   const deferred = React.useContext(DeferredMountContext)
   if (deferred) {
     return deferred.request ? (
@@ -299,21 +315,41 @@ function ContextMenuContent({
         request={deferred.request}
         onCloseAutoFocus={props.onCloseAutoFocus}
       >
-        {props.children}
+        {children}
       </NativeContextMenu>
     ) : null
   }
   return (
-    <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content
-        data-slot="context-menu-content"
-        className={cn(
-          "z-[80] max-h-(--radix-context-menu-content-available-height) max-w-(--radix-context-menu-content-available-width) min-w-44 overflow-x-hidden overflow-y-auto rounded-[6px] border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none",
-          className
-        )}
-        {...props}
-      />
-    </ContextMenuPrimitive.Portal>
+    <AnimatePresence>
+      {isOpen ? (
+        <ContextMenuPrimitive.Portal key="context-menu-portal" forceMount>
+          <ContextMenuPrimitive.Content
+            data-slot="context-menu-content"
+            forceMount
+            asChild
+            {...props}
+          >
+            <m.div
+              className={cn(
+                "z-[80] max-h-(--radix-context-menu-content-available-height) max-w-(--radix-context-menu-content-available-width) min-w-36 overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border",
+                className
+              )}
+              style={{
+                transformOrigin:
+                  "var(--radix-context-menu-content-transform-origin)",
+              }}
+              variants={popperVariants("bottom")}
+              initial="hidden"
+              animate="visible"
+              exit="hidden"
+              transition={springFast}
+            >
+              {children}
+            </m.div>
+          </ContextMenuPrimitive.Content>
+        </ContextMenuPrimitive.Portal>
+      ) : null}
+    </AnimatePresence>
   )
 }
 
@@ -333,7 +369,7 @@ function ContextMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "group/context-menu-item relative flex min-w-0 cursor-default items-center gap-2 rounded-[4px] px-2 py-[0.3125rem] text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/context-menu-item relative flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
       {...props}
@@ -357,32 +393,46 @@ function ContextMenuSubTrigger({
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-2 rounded-[4px] px-2 py-[0.3125rem] text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
     >
       {children}
-      <ChevronRightIcon className="-mr-1 ml-auto size-3.5" />
+      <ChevronRightIcon className="ml-auto" />
     </ContextMenuPrimitive.SubTrigger>
   )
 }
 
 function ContextMenuSubContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
-  if (React.useContext(CollectContext)) return <CollectedPart kind="subContent">{props.children}</CollectedPart>
+  if (React.useContext(CollectContext)) return <CollectedPart kind="subContent">{children}</CollectedPart>
   return (
     <ContextMenuPortal>
       <ContextMenuPrimitive.SubContent
         data-slot="context-menu-sub-content"
-        className={cn(
-          "z-[80] max-h-(--radix-context-menu-content-available-height) max-w-(--radix-context-menu-content-available-width) min-w-36 overflow-x-hidden overflow-y-auto rounded-[6px] border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none",
-          className
-        )}
+        asChild
         {...props}
-      />
+      >
+        <m.div
+          className={cn(
+            "z-[80] max-h-(--radix-context-menu-content-available-height) max-w-(--radix-context-menu-content-available-width) min-w-32 overflow-x-hidden overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg",
+            className
+          )}
+          style={{
+            transformOrigin: "var(--radix-context-menu-content-transform-origin)",
+          }}
+          variants={popperVariants("right")}
+          initial="hidden"
+          animate="visible"
+          transition={springFast}
+        >
+          {children}
+        </m.div>
+      </ContextMenuPrimitive.SubContent>
     </ContextMenuPortal>
   )
 }
@@ -404,7 +454,7 @@ function ContextMenuCheckboxItem({
       data-slot="context-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "relative flex min-w-0 cursor-default items-center gap-2 rounded-[4px] py-[0.3125rem] pr-8 pl-2 text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -437,7 +487,7 @@ function ContextMenuRadioItem({
       data-slot="context-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "relative flex min-w-0 cursor-default items-center gap-2 rounded-[4px] py-[0.3125rem] pr-8 pl-2 text-[0.8125rem] leading-[1.0625rem] outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -466,7 +516,7 @@ function ContextMenuLabel({
       data-slot="context-menu-label"
       data-inset={inset}
       className={cn(
-        "px-2 py-1 text-[0.6875rem] font-medium text-muted-foreground data-inset:pl-7",
+        "px-1.5 py-1 text-xs font-medium text-muted-foreground data-inset:pl-7",
         className
       )}
       {...props}
@@ -497,7 +547,7 @@ function ContextMenuShortcut({
     <span
       data-slot="context-menu-shortcut"
       className={cn(
-        "ml-auto pl-6 text-xs text-muted-foreground group-focus/context-menu-item:text-accent-foreground",
+        "ml-auto text-xs tracking-widest text-muted-foreground group-focus/context-menu-item:text-accent-foreground",
         className
       )}
       {...props}

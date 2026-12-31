@@ -230,7 +230,7 @@ export const RepoTab = memo(function RepoTab({
               {conflictCount}
             </span>
           ) : (
-            <span data-repo-sync="" className="inline-flex items-center gap-1">
+            <>
               {showAhead && (
                 <span className="inline-flex items-center gap-px font-semibold text-git-branch">
                   <ArrowUp className="size-3" aria-hidden />
@@ -243,7 +243,7 @@ export const RepoTab = memo(function RepoTab({
                   {behind}
                 </span>
               )}
-            </span>
+            </>
           )}
         </span>
       )}

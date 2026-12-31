@@ -69,6 +69,7 @@ function buildItems(entries: BlameEntry[]): BlameItem[] {
 }
 
 const LINE_HEIGHT = 24;
+const META_WIDTH = 220;
 
 function CommitInfoCard({
   info,
@@ -195,7 +196,8 @@ const BlameRow = memo(function BlameRow({
       </span>
 
       <div
-        className="flex w-36 shrink-0 items-center @2xl:w-56"
+        className="flex shrink-0 items-center"
+        style={{ width: META_WIDTH }}
       >
         {isFirstInGroup ? (
           <ListRow
@@ -215,7 +217,7 @@ const BlameRow = memo(function BlameRow({
             <span className="min-w-0 flex-1 truncate text-left text-[0.6875rem] font-semibold text-foreground/80">
               {entry.author}
             </span>
-            <span className="hidden shrink-0 text-[0.625rem] text-muted-foreground/60 @2xl:inline">
+            <span className="shrink-0 text-[0.625rem] text-muted-foreground/60">
               {formatRelative(entry.timestamp, language)}
             </span>
           </ListRow>
@@ -268,7 +270,7 @@ const BlameLines = memo(function BlameLines({
   const lineNoWidth = Math.max(String(maxLineNo).length, 3);
 
   return (
-    <div ref={scrollerRef} tabIndex={0} className="@container h-full overflow-auto outline-none">
+    <div ref={scrollerRef} tabIndex={0} className="h-full overflow-auto outline-none">
       <div
         style={{ height: virtualizer.getTotalSize(), position: "relative" }}
       >
@@ -367,7 +369,7 @@ export function GitBlameSheet({
       <div className="flex shrink-0 items-center gap-2.5 border-b border-border/60 px-3 py-2.5">
         <GitCommitHorizontal className="h-4 w-4 shrink-0 text-primary/70" />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="shrink-[2] truncate text-sm font-semibold text-foreground">
+          <span className="text-sm font-semibold text-foreground">
             {fileName}
           </span>
           {dir && (
