@@ -37,7 +37,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { codeTokenClass, useAgentCodeTokens } from "@/components/agents/ui/agent-code";
+import { codeTokenClass, MAX_HIGHLIGHT_CHARS, useAgentCodeTokens } from "@/components/agents/ui/agent-code";
 import type { AgentCodeToken } from "@/lib/agents/agent-code-types";
 import { languageFromPath } from "@/lib/agents/agent-code-types";
 import { cn } from "@/lib/utils";
@@ -62,10 +62,10 @@ type SyntaxLookup = (index: number) => AgentCodeToken[] | undefined;
 // Shiki tokenizes the diff's content lines as one document, so a multi-line
 // string or comment still ends up in the right state. Structural lines are
 // blanked out to keep the token line indices aligned with the diff rows.
-function useSyntaxLookup(
+export function useSyntaxLookup(
   lines: readonly { kind: string; text: string }[],
   filePath: string | null | undefined,
-): SyntaxLookup {
+): { syntaxAt: SyntaxLookup; coloring: boolean } {
   const language = useMemo(() => languageFromPath(filePath), [filePath]);
   const code = useMemo(
     () =>
@@ -77,10 +77,11 @@ function useSyntaxLookup(
     [language, lines],
   );
   const tokens = useAgentCodeTokens(code, language, language !== "text");
-  return useCallback((index: number) => tokens?.[index], [tokens]);
+  const syntaxAt = useCallback((index: number) => tokens?.[index], [tokens]);
+  return { syntaxAt, coloring: !tokens && code !== "" && code.length <= MAX_HIGHLIGHT_CHARS };
 }
 
-function CodeText({
+export function CodeText({
   text,
   segments,
   kind,
@@ -120,7 +121,7 @@ function CodeText({
   );
 }
 
-function useWordDiffLookup(
+export function useWordDiffLookup(
   lines: readonly { kind: string; text: string }[],
 ): WordDiffLookup {
   const pairs = useMemo(
@@ -249,7 +250,7 @@ const DiffLineRow = memo(function DiffLineRow({
   );
 });
 
-type LineLookups = { wordDiffAt: WordDiffLookup; syntaxAt: SyntaxLookup };
+export type LineLookups = { wordDiffAt: WordDiffLookup; syntaxAt: SyntaxLookup; coloring: boolean };
 
 type VirtualDiffListProps = {
   lines: DiffLine[];
@@ -260,8 +261,8 @@ type VirtualDiffListProps = {
 
 const VirtualDiffList = memo(function VirtualDiffList({ filePath, ...props }: VirtualDiffListProps) {
   const wordDiffAt = useWordDiffLookup(props.lines);
-  const syntaxAt = useSyntaxLookup(props.lines, filePath);
-  return <VirtualDiffRows {...props} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
+  const syntax = useSyntaxLookup(props.lines, filePath);
+  return <VirtualDiffRows {...props} wordDiffAt={wordDiffAt} {...syntax} />;
 });
 
 function VirtualDiffRows({
@@ -270,6 +271,7 @@ function VirtualDiffRows({
   movedLines,
   wordDiffAt,
   syntaxAt,
+  coloring,
 }: Omit<VirtualDiffListProps, "filePath"> & LineLookups) {
   const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -286,7 +288,7 @@ function VirtualDiffRows({
   const slots = useDiffRowSlots(items.map((vi) => vi.index), scrollerRef);
 
   return (
-    <div ref={scrollerRef} className="h-full min-h-0 min-w-0 overflow-auto">
+    <div ref={scrollerRef} data-diff-scroller aria-busy={coloring || undefined} tabIndex={0} className="h-full min-h-0 min-w-0 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring">
       <div
         style={{ height: virtualizer.getTotalSize(), position: "relative" }}
         className="py-2"
@@ -341,8 +343,8 @@ type AnnotatedVirtualDiffListProps = {
 
 const AnnotatedVirtualDiffList = memo(function AnnotatedVirtualDiffList({ filePath, ...props }: AnnotatedVirtualDiffListProps) {
   const wordDiffAt = useWordDiffLookup(props.lines);
-  const syntaxAt = useSyntaxLookup(props.lines, filePath);
-  return <AnnotatedVirtualDiffRows {...props} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />;
+  const syntax = useSyntaxLookup(props.lines, filePath);
+  return <AnnotatedVirtualDiffRows {...props} wordDiffAt={wordDiffAt} {...syntax} />;
 });
 
 const AnnotatedDiffRow = memo(function AnnotatedDiffRow({
@@ -427,6 +429,7 @@ function AnnotatedVirtualDiffRows({
   range,
   wordDiffAt,
   syntaxAt,
+  coloring,
 }: Omit<AnnotatedVirtualDiffListProps, "filePath"> & LineLookups) {
   const lineHeight = LINE_HEIGHT_PX * workspaceScale(useWorkspacePrefs((state) => state.uiScale));
   const rangeEnabled = !!range;
@@ -444,7 +447,7 @@ function AnnotatedVirtualDiffRows({
   const items = virtualizer.getVirtualItems();
 
   return (
-    <div ref={scrollerRef} className="h-full min-h-0 min-w-0 overflow-auto">
+    <div ref={scrollerRef} data-diff-scroller aria-busy={coloring || undefined} tabIndex={0} className="h-full min-h-0 min-w-0 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring">
       <div
         style={{ height: virtualizer.getTotalSize(), position: "relative" }}
         className="py-2"
@@ -522,7 +525,7 @@ function LineCheckbox({
       type="button"
       title={checked ? t("diff.lineDeselectTitle") : t("diff.lineSelectTitle")}
       onClick={onToggle}
-      className="flex h-full w-5 shrink-0 cursor-pointer items-center justify-center"
+      className="flex h-full w-5 shrink-0 items-center justify-center"
     >
       <span
         className={`block h-2.5 w-2.5 rounded-sm border ${color} transition-colors ${checked ? bg : "bg-transparent"}`}
@@ -638,9 +641,9 @@ const InteractiveVirtualDiffList = memo(function InteractiveVirtualDiffList({
 }: InteractiveVirtualDiffListProps) {
   const flatLines = useMemo(() => flattenParsedDiff(props.parsed), [props.parsed]);
   const wordDiffAt = useWordDiffLookup(flatLines);
-  const syntaxAt = useSyntaxLookup(flatLines, filePath);
+  const syntax = useSyntaxLookup(flatLines, filePath);
   return (
-    <InteractiveVirtualDiffRows {...props} flatLines={flatLines} wordDiffAt={wordDiffAt} syntaxAt={syntaxAt} />
+    <InteractiveVirtualDiffRows {...props} flatLines={flatLines} wordDiffAt={wordDiffAt} {...syntax} />
   );
 });
 
@@ -649,6 +652,7 @@ function InteractiveVirtualDiffRows({
   flatLines,
   wordDiffAt,
   syntaxAt,
+  coloring,
   sector,
   focusedHunkIdx,
   selectedLines,
@@ -825,7 +829,9 @@ function InteractiveVirtualDiffRows({
 
       <div
         ref={scrollerRef}
-        className="min-h-0 flex-1 overflow-auto outline-none"
+        data-diff-scroller
+        aria-busy={coloring || undefined}
+        className="min-h-0 flex-1 overflow-auto -outline-offset-1 focus-visible:outline-1 focus-visible:outline-ring"
         tabIndex={0}
         onKeyDown={handleKeyDown}
       >
@@ -978,7 +984,7 @@ export function UnifiedDiffBody({
     return (
       <div
         role="status"
-        aria-live="polite"
+        aria-busy="true"
         aria-label={t("diff.loading", { defaultValue: "Loading diff" })}
         className="flex h-full flex-col gap-2 p-4"
       >

@@ -20,6 +20,7 @@ CommitDate: Wed Sep 9 13:00:00 2026 +0200
     expect(parsed).toEqual({
       hash: "abcdef1234567890",
       author: "Léon Example",
+      email: "leon@example.com",
       date: "Wed Sep 9 12:00:00 2026 +0200",
       subject: "Refine commit details",
       body: "Keep the message readable.\n    Preserve indentation.",

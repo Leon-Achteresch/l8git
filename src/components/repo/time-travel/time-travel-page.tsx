@@ -103,7 +103,7 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
   }
 
   return (
-    <section ref={page} tabIndex={-1} aria-label={t("timeTravel.title")} data-time-travel className="fixed inset-0 z-50 flex flex-col bg-background outline-none">
+    <section ref={page} tabIndex={-1} aria-label={t("timeTravel.title")} data-time-travel data-transient className="fixed inset-0 z-50 flex flex-col bg-background outline-none">
       <AppHeader />
       <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5">
         <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">

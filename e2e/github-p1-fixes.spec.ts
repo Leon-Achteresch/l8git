@@ -142,7 +142,7 @@ test("P1-3 remote A→B→A: no stale target while re-reading, stale in-flight A
 
   // A background re-read starts while origin is still A and is held.
   await setData(page, { gateRemotes: true });
-  await page.getByRole("button", { name: "Reload repo" }).dispatchEvent("click"); // behind the modal overlay
+  await page.getByRole("button", { name: "Reload repo", includeHidden: true }).dispatchEvent("click"); // behind the modal overlay
   await expect.poll(() => page.evaluate(() => window.__ghp1.gates.length)).toBeGreaterThan(0);
   await expect(target).toHaveText("leon:o/a");
 

@@ -40,7 +40,7 @@ test('commands palette: fuzzy "mb" finds Merge Branch, picks a branch in a secon
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect.poll(async () => (await calls(page, 'git_merge')).at(-1)?.args?.branch).toBe('feature/login');
-  await expect(page.getByText('Merged feature/login')).toBeVisible();
+  await expect(page.getByText('Merge completed.')).toBeVisible();
 
   await openCommands(page);
   await expect(page.getByRole('group', { name: 'Recently used' })).toBeVisible();

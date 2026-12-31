@@ -341,7 +341,7 @@ export function PrMergeBanner({
         </div>
 
         {canDeleteSource && (
-          <label className="flex cursor-pointer items-center gap-2 text-[0.6875rem] text-muted-foreground hover:text-foreground transition-colors">
+          <label className="flex items-center gap-2 text-[0.6875rem] text-muted-foreground hover:text-foreground transition-colors">
             <Checkbox
               checked={deleteSourceBranch}
               onCheckedChange={(v) => onDeleteSourceBranchChange(v === true)}

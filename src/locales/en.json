@@ -90,7 +90,8 @@
     "refresh": "Refresh",
     "retry": "Retry",
     "clear": "Clear",
-    "reset": "Reset"
+    "reset": "Reset",
+    "skipToContent": "Skip to content"
   },
   "crash": {
     "title": "This view crashed",
@@ -862,7 +863,10 @@
     "commandPaletteCommandsAlt": "Open command palette (commands only, alternative)",
     "paletteCheckout": "Checkout branch…",
     "paletteCreateBranch": "Create branch…",
-    "paletteSwitchRepo": "Switch repository…"
+    "paletteSwitchRepo": "Switch repository…",
+    "commitFilterFiles": "Filter changed files",
+    "commitFilter": "Search commits",
+    "focusCommitMessage": "Write the commit message"
   },
   "settings": {
     "back": "Back",
@@ -2274,7 +2278,7 @@
       "empty": "This Git note is empty."
     },
     "authorDate": "Author date",
-    "metadata": "Show metadata",
+    "metadata": "Metadata",
     "explainCommit": "Explain",
     "changedFiles": "Changed files",
     "loadingDetails": "Loading details…",
@@ -2287,15 +2291,14 @@
     "noTextChanges": "No text changes",
     "noChangesInPanel": "No changes",
     "emptyDiffHint": "No text changes",
-    "selectAll": "Select all",
-    "partialSelected": "{{count}} selected",
     "newTagTitle": "Add tag",
     "fileResetMenu": "Reset file to this commit state",
     "binaryBadge": "Binary",
     "detailLoadFailed": "Could not load details.",
     "pickFileForDiff": "Click a file on the left to view the diff.",
     "panelTitle": "Commit details",
-    "discardVerb": "Discard"
+    "actions": "Commit actions",
+    "pickCommit": "Select a commit to see its changes."
   },
   "commitTagDialog": {
     "dialogAria": "Set tag on commit",
@@ -2645,7 +2648,12 @@
     "loading": "Loading diff…",
     "loadFailedTitle": "Could not load diff",
     "binaryHint": "Binary file — no text preview available.",
-    "noChangesTitle": "No changes"
+    "noChangesTitle": "No changes",
+    "renamedFrom": "Renamed from {{path}}",
+    "copiedFrom": "Copied from {{path}}",
+    "newFile": "New file",
+    "deletedFile": "Deleted file",
+    "fileModeChangedFrom": "File mode changed: {{before}} → {{after}}"
   },
   "media": {
     "modeSideBySide": "Side by side",
@@ -3635,7 +3643,8 @@
     "starting": "Starting …",
     "cancel": "Cancel",
     "canceling": "Cancelling …",
-    "canceledToast": "Operation cancelled"
+    "canceledToast": "Operation cancelled",
+    "doneToast": "{{action}} finished"
   },
   "explain": {
     "commitTitle": "Explain commit",
@@ -5038,7 +5047,8 @@
     "movedInlineOnly": "Moved-code highlighting is shown in the inline layout only",
     "whitespaceOnly": "No changes when whitespace is ignored",
     "stagingDisabled": "Display options active – read-only view. Staging and discarding use the original diff; switch the options off to stage hunks or lines.",
-    "options": "Diff display options"
+    "options": "Diff display options",
+    "context": "Context: {{lines}} lines"
   },
   "prMemory": {
     "summary": "{{reviewed}}/{{total}} reviewed",
@@ -6379,5 +6389,70 @@
     "videoTooLarge": "The video is larger than 60 MB and was not saved. Try a smaller repository.",
     "videoFailed": "The video could not be created: {{error}}",
     "videoUnsupported": "This system's web view cannot record video. Everything else works."
+  },
+  "appMenu": {
+    "app": "l8git",
+    "settings": "Settings…",
+    "services": "Services",
+    "hide": "Hide l8git",
+    "hideOthers": "Hide Others",
+    "showAll": "Show All",
+    "quit": "Quit l8git",
+    "file": "File",
+    "cloneRepo": "Clone Repository…",
+    "newRepo": "New Repository…",
+    "openRecent": "Open Recent",
+    "closeRepo": "Close Repository",
+    "closeWindow": "Close Window",
+    "edit": "Edit",
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All",
+    "undoGit": "Undo Last Git Operation…",
+    "findInHistory": "Find in History",
+    "view": "View",
+    "pullRequests": "Pull Requests",
+    "commandLog": "Command Log",
+    "timeTravel": "Time Travel",
+    "sideBySide": "Side-by-Side Diff",
+    "zoomIn": "Zoom In",
+    "zoomOut": "Zoom Out",
+    "actualSize": "Actual Size",
+    "repository": "Repository",
+    "fetchOptions": "Fetch Options",
+    "pullOptions": "Pull Options",
+    "pushOptions": "Push Options",
+    "stageAll": "Stage All",
+    "unstageAll": "Unstage All",
+    "editRemotes": "Edit Remotes…",
+    "revealInFinder": "Reveal in Finder",
+    "revealInExplorer": "Show in Explorer",
+    "revealInFileManager": "Show in File Manager",
+    "openInTerminal": "Open in Terminal",
+    "openInEditor": "Open in Editor",
+    "branch": "Branch",
+    "switchBranch": "Switch…",
+    "newBranch": "New…",
+    "renameBranch": "Rename…",
+    "mergeBranch": "Merge…",
+    "rebaseBranch": "Rebase…",
+    "interactiveRebase": "Interactive Rebase…",
+    "compare": "Compare…",
+    "deleteBranch": "Delete…",
+    "createPullRequest": "Create Pull Request…",
+    "commit": "Commit",
+    "writeMessage": "Write Commit Message",
+    "window": "Window",
+    "minimize": "Minimize",
+    "zoomWindow": "Zoom",
+    "fullscreen": "Enter Full Screen",
+    "bringAllToFront": "Bring All to Front",
+    "help": "Help",
+    "helpCenter": "l8git Help",
+    "whatsNew": "What's New",
+    "reportProblem": "Report a Problem…"
   }
 }

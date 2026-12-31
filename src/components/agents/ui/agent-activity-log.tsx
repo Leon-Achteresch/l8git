@@ -22,7 +22,7 @@ export function AgentActivityLog({ groups, className }: { groups: AgentActivityG
     <div className={cn("flex w-full flex-col gap-3 text-sm", className)}>
       {groups.map(group => (
         <details key={group.id} open={group.defaultOpen ?? true} className="group">
-          <summary className="flex cursor-pointer list-none items-center gap-2 text-muted-foreground marker:hidden">
+          <summary className="flex list-none items-center gap-2 text-muted-foreground marker:hidden">
             {group.icon ? <span className="shrink-0 [&_svg]:size-3.5">{group.icon}</span> : null}
             <span className="min-w-0 truncate text-foreground">{group.title}</span>
             <ChevronDown

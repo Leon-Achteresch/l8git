@@ -41,7 +41,7 @@ export function GitHooksCard({
         active={selected}
         onClick={onSelect}
         className={cn(
-          "group block cursor-pointer overflow-hidden rounded-xl border px-3 py-2.5",
+          "group block overflow-hidden rounded-xl border px-3 py-2.5",
           selected
             ? "border-primary/30 ring-1 ring-primary/20"
             : "border-border/60 bg-card shadow-xs hover:border-border hover:shadow-sm",

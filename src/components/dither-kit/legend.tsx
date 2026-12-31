@@ -51,7 +51,7 @@ export function Legend({
             className={cn(
               "flex items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground transition-opacity",
               isClickable &&
-                "pointer-events-auto cursor-pointer hover:text-foreground",
+                "pointer-events-auto hover:text-foreground",
               dimmed && "opacity-40"
             )}
           >

@@ -32,7 +32,7 @@ export function AnimationsCard() {
           <div className="space-y-1">
             <Label
               htmlFor="animations-enabled"
-              className="cursor-pointer text-sm font-medium text-foreground"
+              className="text-sm font-medium text-foreground"
             >
               {t("animations.enableLabel")}
             </Label>

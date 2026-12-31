@@ -61,7 +61,7 @@ function AnnotationRow({ ann }: { ann: CheckAnnotation }) {
           </div>
           {ann.raw_details && (
             <details className="mt-1">
-              <summary className="cursor-pointer text-[0.625rem] text-muted-foreground hover:text-foreground">
+              <summary className="text-[0.625rem] text-muted-foreground hover:text-foreground">
                 Details
               </summary>
               <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-words text-[0.625rem] text-foreground/70">

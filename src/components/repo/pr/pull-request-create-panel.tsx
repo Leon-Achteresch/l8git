@@ -605,7 +605,7 @@ export function PullRequestCreatePanel({
 
         <div className="flex items-center justify-between gap-2 pt-1">
           {canDraft ? (
-            <Label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+            <Label className="flex items-center gap-2 text-xs text-muted-foreground">
               <Checkbox
                 checked={draft}
                 onCheckedChange={(value) => setDraft(value === true)}

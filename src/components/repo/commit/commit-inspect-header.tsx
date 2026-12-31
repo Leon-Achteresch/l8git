@@ -48,6 +48,7 @@ export function CommitInspectHeader({
           size="icon"
           className="h-8 w-8 rounded-lg transition-colors hover:bg-muted hover:text-foreground"
           onClick={onClose}
+          data-inspect-close=""
           aria-label={t("dialogs.closeAria")}
         >
           <X className="h-4 w-4" />

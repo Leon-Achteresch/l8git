@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
@@ -78,100 +79,89 @@ export function ResetDialog({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("reset.dialogAriaLabel")}
-      className="fixed inset-0 z-[100] grid place-items-center bg-black/40 p-4"
-      onClick={dismiss}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-heading text-base font-medium">{t("reset.title")}</h2>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("dialogs.closeAria")}>
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
+    <Modal label={t("reset.dialogAriaLabel")} onClose={dismiss}>
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <ModalTitle>{t("reset.title")}</ModalTitle>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("dialogs.closeAria")}>
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
 
-        <form onSubmit={(e) => void submit(e)} className="grid gap-3">
-          <div className="grid gap-1">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="reset-target">
-              {t("reset.targetLabel")}
-            </label>
-            <Input
-              id="reset-target"
-              className="font-mono"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-              placeholder={t("reset.targetPlaceholder")}
-            />
-            <p className="text-[0.6875rem] text-muted-foreground">{t("reset.targetHint")}</p>
-          </div>
+      <form onSubmit={(e) => void submit(e)} className="grid gap-3">
+        <div className="grid gap-1">
+          <label className="text-xs font-medium text-muted-foreground" htmlFor="reset-target">
+            {t("reset.targetLabel")}
+          </label>
+          <Input
+            id="reset-target"
+            className="font-mono"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={t("reset.targetPlaceholder")}
+          />
+          <p className="text-[0.6875rem] text-muted-foreground">{t("reset.targetHint")}</p>
+        </div>
 
-          <RadioGroup value={mode} onValueChange={(value) => setMode(value as ResetMode)} className="grid gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">{t("reset.modeLabel")}</span>
-            {modes.map((m) => (
-              <label
-                key={m.value}
-                className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                  mode === m.value
-                    ? m.danger
-                      ? "border-destructive/60 bg-destructive/5"
-                      : "border-primary/60 bg-primary/5"
-                    : "border-border hover:bg-muted/40",
-                )}
-              >
-                <RadioGroupItem value={m.value} className={cn("mt-0.5", m.danger && mode === m.value && "border-destructive bg-destructive")} />
-                <span className="flex-1 min-w-0">
-                  <span
-                    className={cn(
-                      "block text-sm font-semibold",
-                      m.danger && mode === m.value && "text-destructive",
-                    )}
-                  >
-                    {m.label}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">{m.description}</span>
-                </span>
-                {m.danger && (
-                  <AlertTriangle
-                    className={cn(
-                      "mt-0.5 h-4 w-4 shrink-0",
-                      mode === m.value ? "text-destructive" : "text-muted-foreground/40",
-                    )}
-                  />
-                )}
-              </label>
-            ))}
-          </RadioGroup>
-
-          {mode === "hard" && (
-            <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-              <strong>{t("reset.hardWarnStrong")}</strong> {t("reset.hardWarnRest")}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              size="sm"
-              variant={mode === "hard" ? "destructive" : "default"}
-              disabled={busy || !target.trim()}
+        <RadioGroup value={mode} onValueChange={(value) => setMode(value as ResetMode)} className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">{t("reset.modeLabel")}</span>
+          {modes.map((m) => (
+            <label
+              key={m.value}
+              className={cn(
+                "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                mode === m.value
+                  ? m.danger
+                    ? "border-destructive/60 bg-destructive/5"
+                    : "border-primary/60 bg-primary/5"
+                  : "border-border hover:bg-muted/40",
+              )}
             >
-              {busy ? t("reset.submitBusy") : t("reset.submitIdle", { mode })}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+              <RadioGroupItem value={m.value} className={cn("mt-0.5", m.danger && mode === m.value && "border-destructive bg-destructive")} />
+              <span className="flex-1 min-w-0">
+                <span
+                  className={cn(
+                    "block text-sm font-semibold",
+                    m.danger && mode === m.value && "text-destructive",
+                  )}
+                >
+                  {m.label}
+                </span>
+                <span className="block text-xs text-muted-foreground">{m.description}</span>
+              </span>
+              {m.danger && (
+                <AlertTriangle
+                  className={cn(
+                    "mt-0.5 h-4 w-4 shrink-0",
+                    mode === m.value ? "text-destructive" : "text-muted-foreground/40",
+                  )}
+                />
+              )}
+            </label>
+          ))}
+        </RadioGroup>
+
+        {mode === "hard" && (
+          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            <strong>{t("reset.hardWarnStrong")}</strong> {t("reset.hardWarnRest")}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            size="sm"
+            variant={mode === "hard" ? "destructive" : "default"}
+            disabled={busy || !target.trim()}
+          >
+            {busy ? t("reset.submitBusy") : t("reset.submitIdle", { mode })}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

@@ -57,6 +57,7 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useRouter } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 
 import {
@@ -70,13 +71,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { isRemoteCanceled, runRemoteOp } from "@/lib/remote-ops";
+import { runRemoteAction } from "@/lib/repo-actions";
 import { RepoSourceDialogs } from "@/components/repo/tabs/repo-source-dialogs";
 import { toastError } from "@/lib/error-toast";
 import { useEverTrue } from "@/lib/use-ever-true";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { focusCommitMessage } from "@/lib/commit-focus";
-import i18n from "@/lib/i18n";
 import { useRepoStore, type Branch, type Commit, type StatusEntry, type TagRef } from "@/lib/repo-store";
 import { canStageWholeFile } from "@/lib/commit-actions";
 import { useRecentRepos } from "@/lib/recent-repos";
@@ -169,14 +169,6 @@ type FlowState = {
   base: number;
   direct: boolean;
 };
-
-function reportRemoteError(error: unknown) {
-  if (isRemoteCanceled(error)) {
-    toast.info(i18n.t("remoteProgress.canceledToast"));
-    return;
-  }
-  toastError(String(error));
-}
 
 function inlineValue(match: InlineArgMatch): string {
   return `inline:${match.flow.id}:${match.option.id}`;
@@ -485,11 +477,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "push upload hochladen senden",
             onSelect: () => {
               setOpen(false);
-              void runRemoteOp("push", activePath, (opId) =>
-                invoke<string>("git_push", { path: activePath, setUpstream: false, forceMode: null, tagsMode: null, atomic: false, noVerify: false, dryRun: false, opId }),
-              )
-                .then(() => toast.success(t("toolbar.actionSuccess")))
-                .catch((e) => reportRemoteError(e));
+              void runRemoteAction(activePath, "push");
             },
           },
           {
@@ -501,11 +489,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "pull download sync holen aktualisieren",
             onSelect: () => {
               setOpen(false);
-              void runRemoteOp("pull", activePath, (opId) =>
-                invoke<string>("git_pull", { path: activePath, strategy: "merge", opId }),
-              )
-                .then(() => toast.success(t("toolbar.actionSuccess")))
-                .catch((e) => reportRemoteError(e));
+              void runRemoteAction(activePath, "pull");
             },
           },
           {
@@ -517,11 +501,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "fetch remote abrufen",
             onSelect: () => {
               setOpen(false);
-              void runRemoteOp("fetch", activePath, (opId) =>
-                invoke<string>("git_fetch", { path: activePath, pruneBranches: true, pruneTags: false, opId }),
-              )
-                .then(() => toast.success(t("toolbar.actionSuccess")))
-                .catch((e) => reportRemoteError(e));
+              void runRemoteAction(activePath, "fetch");
             },
           },
           {
@@ -578,7 +558,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
                       .getState()
                       .stashPop(activePath, 0)
                       .then((out) =>
-                        toast.success(out.trim() || t("toolbar.actionSuccess")),
+                        toastGitDone(t("stash.toastPopFallback"), out),
                       )
                       .catch((e) => toastError(String(e)));
                   },
@@ -614,7 +594,7 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
                       .getState()
                       .cherryPick(activePath, [selectedCommit.hash])
                       .then((out) =>
-                        toast.success(out.trim() || t("toolbar.actionSuccess")),
+                        toastGitDone(t("remoteProgress.doneToast", { action: "Cherry-Pick" }), out),
                       )
                       .catch((e) => toastError(String(e)));
                   },
@@ -707,8 +687,8 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             keywords: "blame annotate schuld zeilen autor line author",
             onSelect: () => {
               setOpen(false);
-              openBlameEditor(activePath);
               void router.navigate({ to: "/" });
+              openBlameEditor(activePath);
             },
           },
           ...tabActions.map((ta) => ({
@@ -1526,8 +1506,8 @@ function PaletteBody({ setOpen, start, dialogs, escapeRef }: {
             {rowsLeft > 0 && findTrackedFiles && activePath && <PaletteGroup heading={t("blamePage.explorerLabel")}>
               <PaletteItem value="action:find-tracked-files" onSelect={() => {
                 setOpen(false);
-                openBlameEditor(activePath, undefined, queryTrimmed);
                 void router.navigate({ to: "/" });
+                openBlameEditor(activePath, undefined, queryTrimmed);
               }}>
                 <Search className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate text-xs">{t("appSearch.findTrackedFiles", { query: queryTrimmed })}</span>
@@ -1654,7 +1634,11 @@ export function AppCommandPalette({ open, setOpen, request }: {
   const undoUsed = useEverTrue(undoOpen);
   const newBranchUsed = useEverTrue(newBranchOpen);
   const stashCreateUsed = useEverTrue(stashCreateOpen);
-  const branches = useRepoStore((s) => newBranchUsed && s.activePath ? s.repos[s.activePath]?.branches : undefined) ?? EMPTY_BRANCHES_LIST;
+  const dialogOpen = compareOpen || rebaseOpen || undoOpen || rebaseEditorOpen || newBranchOpen || stashCreateOpen ||
+    mergeSource !== null || tagTarget !== null || resetTarget !== null;
+  const [dialogPath, setDialogPath] = useState(activePath);
+  if (!dialogOpen && dialogPath !== activePath) setDialogPath(activePath);
+  const branches = useRepoStore((s) => newBranchUsed && dialogPath ? s.repos[dialogPath]?.branches : undefined) ?? EMPTY_BRANCHES_LIST;
 
   const dialogs = useMemo((): PaletteDialogActions => ({
     merge: setMergeSource,
@@ -1682,6 +1666,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
     <>
       <Dialog shielded open={open} onOpenChange={setOpenTracked}>
         <DialogContent
+          data-palette
           className="flex max-h-[80vh] flex-col overflow-hidden rounded-xl! p-0 sm:max-w-3xl"
           showCloseButton={false}
           onEscapeKeyDown={(event) => escapeRef.current?.(event)}
@@ -1696,21 +1681,21 @@ export function AppCommandPalette({ open, setOpen, request }: {
           still plays its exit animation. `fallback={null}` matches what a
           closed dialog renders anyway. */}
       <Suspense fallback={null}>
-        {activePath ? (
+        {dialogPath ? (
           <>
-            {compareUsed && <CommitCompareDialog open={compareOpen} onClose={() => setCompareOpen(false)} path={activePath} />}
+            {compareUsed && <CommitCompareDialog open={compareOpen} onClose={() => setCompareOpen(false)} path={dialogPath} />}
             {rebaseUsed ? (
               <RebaseDialog
                 open={rebaseOpen}
                 onClose={() => setRebaseOpen(false)}
-                path={activePath}
+                path={dialogPath}
                 upstream={rebaseUpstream}
               />
             ) : null}
             {undoUsed ? (
               <UndoConfirmDialog
                 open={undoOpen}
-                path={activePath}
+                path={dialogPath}
                 onClose={() => setUndoOpen(false)}
               />
             ) : null}
@@ -1718,7 +1703,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <NewBranchDialog
                 open={newBranchOpen}
                 onClose={() => setNewBranchOpen(false)}
-                path={activePath}
+                path={dialogPath}
                 branches={branches}
               />
             ) : null}
@@ -1726,14 +1711,14 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <StashCreateDialog
                 open={stashCreateOpen}
                 onClose={() => setStashCreateOpen(false)}
-                path={activePath}
+                path={dialogPath}
               />
             ) : null}
             {mergeSource ? (
               <MergeDialog
                 open
                 onClose={() => setMergeSource(null)}
-                path={activePath}
+                path={dialogPath}
                 sourceBranch={mergeSource}
               />
             ) : null}
@@ -1741,7 +1726,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <CommitTagDialog
                 open
                 onClose={() => setTagTarget(null)}
-                path={activePath}
+                path={dialogPath}
                 commitHash={tagTarget.hash}
                 shortHash={tagTarget.shortHash}
               />
@@ -1750,7 +1735,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <ResetDialog
                 open
                 onClose={() => setResetTarget(null)}
-                path={activePath}
+                path={dialogPath}
                 commitHash={resetTarget}
               />
             ) : null}
@@ -1758,7 +1743,7 @@ export function AppCommandPalette({ open, setOpen, request }: {
               <RebaseInteractiveEditor
                 open
                 onClose={() => setRebaseEditorOpen(false)}
-                path={activePath}
+                path={dialogPath}
               />
             ) : null}
           </>

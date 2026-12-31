@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useStackStore } from "@/lib/stack-store";
 import { X } from "lucide-react";
@@ -69,56 +70,45 @@ export function StackCreateBranchDialog({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("stack.createDialogAria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onClick={dismiss}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-heading text-base font-medium">{t("stack.createTitle")}</h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t("stack.closeAria")}
-          >
-            <X className="h-4 w-4" />
+    <Modal label={t("stack.createDialogAria")} onClose={dismiss}>
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <ModalTitle>{t("stack.createTitle")}</ModalTitle>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("stack.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+      <form onSubmit={(e) => void submit(e)} className="grid gap-3">
+        <p className="text-xs text-muted-foreground">
+          {t("stack.createDesc", { parent })}
+        </p>
+        <div className="grid gap-1">
+          <Label htmlFor="stack-branch-name">{t("stack.createNameLabel")}</Label>
+          <Input
+            id="stack-branch-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            autoFocus
+            required
+          />
+        </div>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+            {t("stack.cancel")}
           </Button>
-        </header>
-        <form onSubmit={(e) => void submit(e)} className="grid gap-3">
-          <p className="text-xs text-muted-foreground">
-            {t("stack.createDesc", { parent })}
-          </p>
-          <div className="grid gap-1">
-            <Label htmlFor="stack-branch-name">{t("stack.createNameLabel")}</Label>
-            <Input
-              id="stack-branch-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-              autoFocus
-              required
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-              {t("stack.cancel")}
-            </Button>
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? "…" : t("stack.createAction")}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <Button type="submit" size="sm" disabled={busy}>
+            {busy ? "…" : t("stack.createAction")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

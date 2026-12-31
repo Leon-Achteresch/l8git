@@ -59,7 +59,7 @@ export function BranchCleanupCard() {
           <div className="space-y-1">
             <Label
               htmlFor="branch-cleanup-hint"
-              className="cursor-pointer text-sm font-medium text-foreground"
+              className="text-sm font-medium text-foreground"
             >
               {t("branchCleanup.hintLabel")}
             </Label>

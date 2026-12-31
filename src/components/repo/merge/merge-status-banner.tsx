@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { AlertTriangle, GitMerge, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 
 export function MergeStatusBanner({ path }: { path: string }) {
   const { t } = useTranslation();
@@ -28,7 +28,7 @@ export function MergeStatusBanner({ path }: { path: string }) {
     setBusy(true);
     try {
       const out = await useRepoStore.getState().mergeAbort(path);
-      toast.success(out.trim() || t("mergeBanner.abortToast"));
+      toastGitDone(t("mergeBanner.abortToast"), out);
     } catch (err) {
       toastError(String(err));
     } finally {

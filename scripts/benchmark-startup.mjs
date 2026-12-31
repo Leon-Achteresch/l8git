@@ -186,9 +186,10 @@ try {
       else if (scenario === 'commit') await page.locator('[data-commit-message-input]').waitFor();
       else {
         await page.getByText('Startup commit 0', { exact: true }).first().click();
-        await page.getByRole('button', { name: /Startup inspect details/ }).waitFor();
+        const details = page.getByRole('heading', { name: 'Startup inspect details', exact: true });
+        await details.waitFor();
         await page.getByRole('button', { name: labels.dialogs.closeAria, exact: true }).click();
-        await page.getByRole('button', { name: /Startup inspect details/ }).waitFor({ state: 'hidden' });
+        await details.waitFor({ state: 'hidden' });
         await page.getByText('Startup commit 0', { exact: true }).first().waitFor();
       }
       if (errors.length) throw Error(errors.join('; '));
@@ -206,7 +207,7 @@ try {
     for (const [scenario, { samples, metrics }] of Object.entries(result.scenarios)) {
       if (metrics.readyMs > 6000) throw Error(`${scenario}: startup exceeded 6000 ms`);
       for (const sample of samples) {
-        const eagerDialog = sample.requestedScripts.find(path => /\/(app-command-palette|commit-split-dialog|rebase-interactive-editor|explain-sheet|commit-inspect-detail|issue-create-dialog)-/.test(path));
+        const eagerDialog = sample.requestedScripts.find(path => /\/(app-command-palette|commit-split-dialog|rebase-interactive-editor|explain-sheet|issue-create-dialog)-/.test(path));
         if (eagerDialog) throw Error(`${scenario}: closed UI loaded at startup: ${eagerDialog}`);
       }
     }

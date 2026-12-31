@@ -55,6 +55,8 @@ pub(super) fn repo_remote_mutex(common_dir: &Path) -> Result<Arc<Mutex<()>>, Str
 pub(super) struct RemoteProcessLock {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     directory: std::fs::File,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    inherited: std::sync::atomic::AtomicBool,
 }
 
 impl RemoteProcessLock {
@@ -83,7 +85,7 @@ impl RemoteProcessLock {
             }
             return Err(format!("Could not reserve Git common directory: {error}"));
         }
-        Ok(Self { directory })
+        Ok(Self { directory, inherited: Default::default() })
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -96,6 +98,7 @@ impl RemoteProcessLock {
         {
             use std::os::{fd::AsRawFd, unix::process::CommandExt};
 
+            self.inherited.store(true, std::sync::atomic::Ordering::Relaxed);
             let fd = self.directory.as_raw_fd();
             // The runner owns this FD until spawn returns. Clear CLOEXEC in
             // the forked Git process only, using an async-signal-safe syscall.
@@ -126,6 +129,17 @@ impl RemoteProcessLock {
                     std::io::Error::last_os_error()
                 );
             }
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Drop for RemoteProcessLock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        if !*self.inherited.get_mut() {
+            unsafe { libc::flock(self.directory.as_raw_fd(), libc::LOCK_UN) };
         }
     }
 }

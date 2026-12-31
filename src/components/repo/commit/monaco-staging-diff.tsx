@@ -3,7 +3,7 @@ import "@/lib/monaco-setup";
 import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import { CheckCircle2, Loader2, Save } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { findBackendError } from "@/lib/backend-error";
@@ -83,6 +83,8 @@ const BASE_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
   },
 };
 
+const unsavedEdits = new Map<string, { text: string; base: string }>();
+
 export function MonacoStagingDiff({
   repoPath,
   filePath,
@@ -116,19 +118,29 @@ export function MonacoStagingDiff({
 
   const modifiedEditorRef = useRef<Monaco.editor.ITextModel | null>(null);
 
+  const editKey = JSON.stringify([repoPath, filePath]);
   const savedVersion = useRef(0);
   const lastSavedContent = useRef("");
   const savingRef = useRef(false);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
-  useEffect(() => () => {
+  const keepUnsaved = useCallback(() => {
+    const model = modifiedEditorRef.current;
+    if (!model || model.isDisposed()) return;
+    if (model.getAlternativeVersionId() === savedVersion.current) unsavedEdits.delete(editKey);
+    else unsavedEdits.set(editKey, { text: model.getValue(), base: lastSavedContent.current });
     modifiedEditorRef.current = null;
+  }, [editKey]);
+  useLayoutEffect(() => keepUnsaved, [keepUnsaved]);
+
+  useEffect(() => () => {
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
   }, []);
 
   const load = useCallback(async () => {
     const request = ++loadRequest.current;
+    keepUnsaved();
     setSource(null);
     setLoadError(null);
     setDiskReview(null);
@@ -145,7 +157,7 @@ export function MonacoStagingDiff({
     } catch (e) {
       if (request === loadRequest.current) setLoadError(String(e));
     }
-  }, [repoPath, filePath, originalFilePath, unborn]);
+  }, [repoPath, filePath, originalFilePath, unborn, keepUnsaved]);
 
   useEffect(() => {
     void load();
@@ -161,8 +173,14 @@ export function MonacoStagingDiff({
     setSaving(true);
     try {
       const content = model.getValue(undefined, true);
+      const text = model.getValue();
       await invoke("repo_write_file", { path: repoPath, file: filePath, content, expected: { content: lastSavedContent.current } });
-      if (modifiedEditorRef.current !== model || model.isDisposed()) return;
+      if (modifiedEditorRef.current !== model || model.isDisposed()) {
+        const left = unsavedEdits.get(editKey);
+        if (left?.text === text) unsavedEdits.delete(editKey);
+        else if (left) left.base = content;
+        return;
+      }
       lastSavedContent.current = content;
       setDiskReview(null);
       savedVersion.current = version;
@@ -182,7 +200,7 @@ export function MonacoStagingDiff({
       savingRef.current = false;
       if (modifiedEditorRef.current === model) setSaving(false);
     }
-  }, [repoPath, filePath]);
+  }, [repoPath, filePath, editKey]);
 
   async function compareDisk() {
     const model = modifiedEditorRef.current;
@@ -215,8 +233,17 @@ export function MonacoStagingDiff({
       setDirty(model.getAlternativeVersionId() !== savedVersion.current);
       setSavedFlash(false);
     });
+    const left = unsavedEdits.get(editKey);
+    if (left && left.text !== model.getValue()) {
+      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: left.text }], () => null);
+      if (left.base !== lastSavedContent.current) {
+        needsDiskReview.current = true;
+        setDiskReview({ state: "changed" });
+      }
+      lastSavedContent.current = left.base;
+    }
     modifiedEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
-  }, [save]);
+  }, [save, editKey]);
 
   if (loadError !== null) {
     return (

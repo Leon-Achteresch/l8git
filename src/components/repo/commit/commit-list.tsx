@@ -13,7 +13,7 @@ import {
 import { CommitGraphShapes, graphColWidth } from "./commit-graph-cell";
 import type { Branch, Commit } from "@/lib/repo-store";
 import { useRepoStore } from "@/lib/repo-store";
-import { useUiStore } from "@/lib/ui-store";
+import { pageOpen, useUiStore } from "@/lib/ui-store";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { useStackLabels } from "@/lib/stack-store";
 import { useWorkspacePrefs } from "@/lib/workspace-prefs";
@@ -39,6 +39,7 @@ import {
   createHistoryRowObserver,
 } from "./history-row-measurement";
 import { HistoryVirtualRow } from "./history-virtual-row";
+import { rememberedRowHeights, useRememberRowHeights } from "./remembered-row-heights";
 import { exportCommitPatches, oldestFirst, patchFilesSupported } from "@/lib/patches";
 import { toastError } from "@/lib/error-toast";
 import { toast } from "sonner";
@@ -104,6 +105,7 @@ export function CommitList({
   selectedHashes,
   onToggleSelect,
   onCherryPick,
+  onCheckout,
   onLoadMore,
 }: {
   path: string;
@@ -122,6 +124,7 @@ export function CommitList({
     hashes: string[],
     opts?: { mainline?: number },
   ) => Promise<void>;
+  onCheckout: (commit: Commit) => void;
 }) {
   const { i18n } = useTranslation();
   const bisect = useRepoStore((s) => s.bisect[path]);
@@ -348,8 +351,12 @@ export function CommitList({
     [viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale],
   );
   const rangeExtractor = useSteadyRange();
+  const [initialMeasurementsCache] = useState(() =>
+    rememberedRowHeights(path, scrollContext, flatItems.length, getItemKey),
+  );
   const virtualizer = useVirtualizer({
     ...historyViewport,
+    initialMeasurementsCache,
     count: flatItems.length,
     rangeExtractor,
     initialOffset: () => readRepoScroll(path, "historyScroll", scrollContext),
@@ -367,6 +374,7 @@ export function CommitList({
     getItemKey,
   });
   useRememberedRepoScroll(scrollerRef, path, "historyScroll", scrollContext, flatItems.length);
+  useRememberRowHeights(virtualizer, path, scrollContext, estimateHistoryRowHeight(uiScale));
   const rowObserver = useMemo(
     () =>
       createHistoryRowObserver((index, height, key) => {
@@ -560,7 +568,7 @@ export function CommitList({
       matchIndices.length > 0;
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (useUiStore.getState().timeTravelPath) return;
+      if (pageOpen()) return;
       if (e.defaultPrevented) return;
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -795,6 +803,7 @@ export function CommitList({
               {...contextSelection}
               isMergeCommit={contextSelection.commit.parents.length > 1}
               onCherryPick={onCherryPickCb}
+              onCheckout={onCheckout}
               onExportPatches={patchFilesSupported() ? onExportPatchesCb : undefined}
               onCloseAutoFocus={restoreContextRowFocus}
             />

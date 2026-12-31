@@ -9,8 +9,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 
 import { SpinIcon } from "@/components/motion/kit";
@@ -18,28 +16,18 @@ import { deferredDialog } from "@/components/ui/deferred-dialog";
 import { RepoTabPicker } from "@/components/repo/tabs/repo-tab-picker";
 import { useRepoForest } from "@/components/repo/tabs/use-repo-forest";
 import { repoAvatarHue, repoInitialChar } from "@/lib/repo-avatar";
+import { useRecentRepos } from "@/lib/recent-repos";
 import { repoLabel, useRepoStore } from "@/lib/repo-store";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
 const RepoExposeOverlay = deferredDialog<{ open: boolean; onClose: () => void }>(() => import("./repo-expose-overlay").then((m) => m.RepoExposeOverlay));
 
-const useRecentRepoStore = create<{ recent: string[]; touch: (path: string) => void }>()(
-  persist(
-    (set) => ({
-      recent: [],
-      touch: (path) =>
-        set((s) => ({ recent: [path, ...s.recent.filter((p) => p !== path)].slice(0, 12) })),
-    }),
-    { name: "l8git-recent-repos", storage: createJSONStorage(() => localStorage) },
-  ),
-);
-
 /** Records the active repo in the most-recently-used list. Mount once. */
 export function useTrackRecentRepos() {
   const activePath = useRepoStore((s) => s.activePath);
   useEffect(() => {
-    if (activePath) useRecentRepoStore.getState().touch(activePath);
+    if (activePath) useRecentRepos.getState().remember(activePath);
   }, [activePath]);
 }
 
@@ -198,7 +186,7 @@ export function BreadcrumbSlash() {
 /** Active repo pill plus the most recently used repos of the workspace. */
 export function RecentRepoPills({ limit = 3 }: { limit?: number }) {
   const activePath = useRepoStore((s) => s.activePath);
-  const recent = useRecentRepoStore((s) => s.recent);
+  const recent = useRecentRepos((s) => s.paths);
   const { pickerPaths } = useRepoForest();
   const open = useOpenRepo();
   const others = useMemo(() => {

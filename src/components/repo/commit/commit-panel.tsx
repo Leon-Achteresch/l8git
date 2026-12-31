@@ -17,11 +17,13 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { getCommitMessageTemplate, useCommitPrefs } from "@/lib/commit-prefs";
-import { useCommitMessagePrefs } from "@/lib/commit-message-prefs";
+import { flushCommitDrafts, useCommitMessagePrefs } from "@/lib/commit-message-prefs";
 import { commitPreflight, joinCommitMessage, splitCommitMessage } from "@/lib/commit-message";
 import { readCommitHead } from "@/lib/commit-message-preflight";
 import { createCommitDraftStream, EmptyGeneratedCommitDraft, generateFreshCommitDraft, StagedCommitContextChanged } from "@/lib/commit-ai-draft";
 import { useRepoPrefs } from "@/lib/repo-prefs";
+import { indexWrite, indexWritesDone, isCommitting, setCommitting, useCommitting } from "@/lib/index-writes";
+import { focusCommitMessage } from "@/lib/commit-focus";
 import { toastError, translateKnownError } from "@/lib/error-toast";
 import { captureDiscardDiffs, changedDiscardContents, changedDiscardPaths, discardPlanGroups, discardPlanVerified, makeDiscardPlan, refreshDiscardPlan, rowStagingAction, stagingPaths, visibleSelectionRange, type DiscardPlan } from "@/lib/commit-actions";
 import { loadSigningInfo, type SigningInfo } from "@/lib/git-signing";
@@ -36,15 +38,16 @@ import { parseDiffWithHunks, type ParsedDiff } from "@/lib/unified-diff";
 import { useCommitPanelHotkeys } from "@/lib/use-commit-panel-hotkeys";
 import { applyReviewedHunks, captureReviewedHunks, type ReviewedHunkAction, type ReviewedHunks } from "@/lib/reviewed-hunks";
 import { invoke } from "@tauri-apps/api/core";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { DiffViewer } from "./commit-panel-diff-viewer";
-import { VirtualFileList } from "./commit-panel-file-list";
+import { VirtualFileList, type FileListHandle } from "./commit-panel-file-list";
 import { MergeStatusBanner } from "@/components/repo/merge/merge-status-banner";
 import { RebaseStatusBanner } from "@/components/repo/rebase/rebase-status-banner";
 import { CommitPanelConflictPlaceholder } from "@/components/repo/commit/commit-panel-conflict-placeholder";
 import { CommitComposer } from "@/components/repo/commit/commit-composer";
 import {
   buildChangeSections,
+  followedRowId,
   type ChangeRow,
   type FileDiffResponse,
 } from "./commit-panel-types";
@@ -77,6 +80,7 @@ type IdentityConfirmation = { revision: number; identity: CommitIdentity; profil
 
 const EMPTY_STATUS: StatusEntry[] = [];
 const EMPTY_LINES: ReadonlySet<string> = new Set();
+const HELD_KEY_SETTLE_MS = 120;
 
 export function CommitPanel() {
   const path = useRepoStore((s) => s.activePath);
@@ -115,8 +119,12 @@ function CommitPanelContent() {
     if (activePath) useCommitMessagePrefs.getState().setMessage(activePath, value);
   }, [activePath]);
   const [draftsReady, setDraftsReady] = useState(useCommitMessagePrefs.persist.hasHydrated());
-  const [committing, setCommitting] = useState(false);
-  const committingRef = useRef(false);
+  const committing = useCommitting((s) => !!activePath && s[activePath] === true);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [amendLoading, setAmendLoading] = useState(false);
   const [publishedAmendOpen, setPublishedAmendOpen] = useState(false);
   const [identityConfirmation, setIdentityConfirmation] = useState<IdentityConfirmation | null>(null);
@@ -141,7 +149,6 @@ function CommitPanelContent() {
     ];
     return () => {
       for (const stop of unsubscribe) stop();
-      identityRevision.current++;
     };
   }, [activePath]);
   const [commitErrorState, setCommitErrorState] = useState<{ path: string; message: string } | null>(null);
@@ -297,19 +304,12 @@ function CommitPanelContent() {
   );
 
   useEffect(() => {
-    if (changeRows.length === 0) {
-      setSelectedRowId(null);
-      return;
-    }
-    setSelectedRowId((prev) =>
-      prev && changeRows.some((r) => r.id === prev) ? prev : changeRows[0].id,
-    );
-    setAnchorRowId((prev) =>
-      prev && changeRows.some((r) => r.id === prev) ? prev : changeRows[0].id,
-    );
+    const validIds = new Set(changeRows.map((r) => r.id));
+    setSelectedRowId((prev) => followedRowId(changeRows, prev));
+    setAnchorRowId((prev) => followedRowId(changeRows, prev));
     setMultiSelectedIds((prev) => {
-      if (prev.size === 0) return new Set([changeRows[0].id]);
-      return prev;
+      const next = new Set([...prev].filter((id) => validIds.has(id)));
+      return next.size === prev.size ? prev : next;
     });
   }, [changeRows]);
 
@@ -325,15 +325,6 @@ function CommitPanelContent() {
     setAnchorRowId(file);
     setMultiSelectedIds(new Set([file]));
   }, [branchRestore, activePath, currentBranch, changeRows]);
-
-  useEffect(() => {
-    const validIds = new Set(changeRows.map((r) => r.id));
-    setMultiSelectedIds((prev) => {
-      const next = new Set([...prev].filter((id) => validIds.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
-    setAnchorRowId((prev) => (prev && validIds.has(prev) ? prev : null));
-  }, [changeRows]);
 
   const selectedRow = useMemo(
     () => changeRows.find((r) => r.id === selectedRowId) ?? null,
@@ -414,8 +405,15 @@ function CommitPanelContent() {
   const latestLoadDiffRef = useRef(loadDiff);
   latestLoadDiffRef.current = loadDiff;
 
+  const settleRef = useRef(false);
   useEffect(() => {
-    void loadDiff();
+    if (!settleRef.current) {
+      void loadDiff();
+      return;
+    }
+    settleRef.current = false;
+    const timer = setTimeout(() => void loadDiff(), HELD_KEY_SETTLE_MS);
+    return () => clearTimeout(timer);
   }, [loadDiff, selectedSector, selectedSignature]);
 
   const stableOnReload = useCallback(() => {
@@ -474,7 +472,7 @@ function CommitPanelContent() {
       setHunkPending(true);
       void (async () => {
         try {
-          await applyReviewedHunks(plan, invoke, () => useRepoStore.getState().activePath);
+          await indexWrite(plan.path, applyReviewedHunks(plan, invoke, () => useRepoStore.getState().activePath));
         } catch (e) {
           toastError(String(e));
         } finally {
@@ -520,6 +518,7 @@ function CommitPanelContent() {
     applyHunkPatches("discard", plan.patches, plan);
   }, [discardLinesDialog, applyHunkPatches]);
 
+  const fileListRef = useRef<FileListHandle>(null);
   const latestSelectedRowRef = useRef(selectedRow);
   latestSelectedRowRef.current = selectedRow;
 
@@ -558,19 +557,7 @@ function CommitPanelContent() {
     onToggleFile: stableOnToggleFile,
   });
 
-  const totals = useMemo(() => {
-    let additionsStaged = 0;
-    let deletionsStaged = 0;
-    let stagedFiles = 0;
-    for (const e of entries) {
-      if (e.staged) {
-        additionsStaged += e.additions_staged;
-        deletionsStaged += e.deletions_staged;
-        stagedFiles += 1;
-      }
-    }
-    return { additionsStaged, deletionsStaged, stagedFiles };
-  }, [entries]);
+  const stagedFiles = useMemo(() => entries.filter((entry) => entry.staged).length, [entries]);
 
   const latestChangeRowsRef = useRef(changeRows);
   latestChangeRowsRef.current = changeRows;
@@ -596,8 +583,9 @@ function CommitPanelContent() {
 
   const branchRef = useRef({ activePath, currentBranch });
   branchRef.current = { activePath, currentBranch };
-  const handleRowSelect = useCallback((id: string, shiftKey: boolean) => {
+  const handleRowSelect = useCallback((id: string, shiftKey: boolean, settle = false) => {
     if (hunkPendingRef.current) return;
+    settleRef.current = settle;
     setSelectedRowId(id);
     if (branchRef.current.activePath) rememberBranchFile(branchRef.current.activePath, branchRef.current.currentBranch, id);
     if (shiftKey) {
@@ -787,7 +775,7 @@ function CommitPanelContent() {
   }, [discardDialog, loadDiscardPreview, reloadStatus]);
 
   const runAiGeneration = useCallback(async (hint?: string) => {
-    if (!activePath || stagedRows.length === 0 || committingRef.current) return;
+    if (!activePath || stagedRows.length === 0 || isCommitting(activePath)) return;
     aiAbortRef.current?.abort();
     aiStreamRef.current?.cancel();
     const controller = new AbortController();
@@ -864,7 +852,7 @@ function CommitPanelContent() {
 
   const preflightReason = useCommitMessagePrefs(s => commitPreflight({
     message: previewMessage ?? (activePath && s.drafts[activePath]?.message) ?? "",
-    stagedFiles: totals.stagedFiles,
+    stagedFiles,
     conflictFiles: conflictRows.length,
     amend,
   }));
@@ -904,7 +892,7 @@ function CommitPanelContent() {
   const amendMayBePublished = amendMode && hasUpstream && aheadCount === 0;
 
   const toggleAmend = async () => {
-    if (committingRef.current || aiGenerating || amendLoading || !draftsReady) return;
+    if (isCommitting(activePath) || aiGenerating || amendLoading || !draftsReady) return;
     if (amendMode) {
       useCommitMessagePrefs.getState().cancelAmend(activePath);
       return;
@@ -922,21 +910,24 @@ function CommitPanelContent() {
   };
 
   const performCommit = async (confirmation?: IdentityConfirmation) => {
-    if (!canCommit || committingRef.current) return;
+    if (!canCommit || isCommitting(activePath)) return;
     const message = previewMessage ?? useCommitMessagePrefs.getState().drafts[activePath]?.message ?? "";
     const { subject, body } = splitCommitMessage(message);
     const { profile, group } = commitIdentityAssignment(activePath);
-    const revision = identityRevision.current;
-    if (confirmation && (amendMode || confirmation.revision !== revision || confirmation.profile !== profile)) return;
-    const stillCurrent = () => {
+    if (confirmation && (amendMode || confirmation.revision !== identityRevision.current || confirmation.profile !== profile)) return;
+    const checkAssignment = () => {
       const current = commitIdentityAssignment(activePath);
-      return useRepoStore.getState().activePath === activePath &&
-        identityRevision.current === revision && current.group === group && current.profile === profile;
+      if (current.group !== group || current.profile !== profile) throw new Error("__COMMIT_IDENTITY_CHANGED__");
     };
-    committingRef.current = true;
-    setCommitting(true);
+    const onScreen = () => mountedRef.current && useRepoStore.getState().activePath === activePath;
+    setCommitting(activePath, true);
     setCommitError(null);
     try {
+      const failedWrite = await indexWritesDone(activePath).then(() => null, String);
+      if (failedWrite) {
+        setCommitError(translateKnownError(failedWrite));
+        return;
+      }
       // A watcher can lag behind an external Git operation. Re-read before mutation.
       const [freshEntries, head] = await Promise.all([
         invoke<StatusEntry[]>("repo_status", { path: activePath }),
@@ -944,7 +935,7 @@ function CommitPanelContent() {
           ? readCommitHead(activePath)
           : Promise.resolve(undefined),
       ]);
-      if (!stillCurrent()) return;
+      checkAssignment();
       const freshSections = buildChangeSections(freshEntries);
       const reason = commitPreflight({
         message,
@@ -954,7 +945,9 @@ function CommitPanelContent() {
         headHash: head?.hash,
       });
       if (reason) {
-        setCommitError(t(`commitGuidance.preflight.${reason}`));
+        const error = t(`commitGuidance.preflight.${reason}`);
+        setCommitError(error);
+        if (!onScreen()) toastError(error);
         void reloadStatus(activePath);
         return;
       }
@@ -965,9 +958,10 @@ function CommitPanelContent() {
         let identity = confirmation?.identity;
         if (profile && !identity) {
           identity = await invoke<CommitIdentity>("commit_identity_preview", { path: activePath });
-          if (!stillCurrent()) return;
+          checkAssignment();
           if (!matchesCommitProfile(identity, profile)) {
-            setIdentityConfirmation({ revision, identity, profile });
+            if (onScreen()) setIdentityConfirmation({ revision: identityRevision.current, identity, profile });
+            else toastError(t("commitIdentity.description"));
             return;
           }
         }
@@ -984,20 +978,42 @@ function CommitPanelContent() {
       setCommitError(error);
       toastError(error);
     } finally {
-      committingRef.current = false;
-      setCommitting(false);
+      setCommitting(activePath, false);
     }
   };
 
   const onCommit = () => {
-    if (!canCommit || committingRef.current || identityConfirmation) return;
+    if (isCommitting(activePath) || identityConfirmation) return;
+    if (preflightReason === "missingSubject") focusCommitMessage();
+    if (!canCommit) return;
     if (amendMayBePublished) setPublishedAmendOpen(true);
     else void performCommit();
   };
   latestComposerActionsRef.current = { commit: onCommit, toggleAmend: () => void toggleAmend() };
 
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (event.defaultPrevented || !event.currentTarget.contains(target)) return;
+    const modifier = event.metaKey || event.ctrlKey;
+    if (modifier && event.key === "Enter" && !event.nativeEvent.isComposing && !target.closest(".monaco-editor")) {
+      event.preventDefault();
+      flushCommitDrafts();
+      onCommit();
+      return;
+    }
+    if (modifier || event.altKey || event.shiftKey) return;
+    const diff = event.currentTarget.querySelector<HTMLElement>("[data-diff-scroller]");
+    if (event.key === "ArrowRight" && diff && target.closest("[data-change-row-id]")) {
+      event.preventDefault();
+      diff.focus();
+    } else if (event.key === "ArrowLeft" && diff?.contains(target) && diff.scrollLeft <= 0) {
+      event.preventDefault();
+      fileListRef.current?.focusSelection();
+    }
+  };
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col outline-none" tabIndex={-1} onKeyDown={onPanelKeyDown}>
       {blameTarget && activePath && (
         <div className="absolute inset-0 z-50 overflow-hidden">
           <Suspense fallback={null}><GitBlameSheet
@@ -1032,6 +1048,7 @@ function CommitPanelContent() {
             className="flex flex-col"
           >
             <VirtualFileList
+              ref={fileListRef}
               key={activePath}
               conflictRows={conflictRows}
               stagedRows={stagedRows}
@@ -1095,7 +1112,7 @@ function CommitPanelContent() {
         <AiResultActions
           className="mx-2 mt-1"
           busy={aiGenerating}
-          disabled={totals.stagedFiles === 0}
+          disabled={stagedFiles === 0}
           onRegenerate={() => onGenerateAiMessage()}
           onRefine={(hint) => onGenerateAiMessage(hint)}
           onCancel={cancelAiGeneration}
@@ -1121,7 +1138,7 @@ function CommitPanelContent() {
         currentBranch={currentBranch}
         canStash={canStash}
         aiGenerating={aiGenerating}
-        stagedFiles={totals.stagedFiles}
+        stagedFiles={stagedFiles}
         effectiveLanguage={effectiveLanguage}
         repoAiLanguage={repoAiLanguage}
         globalAiLanguage={globalAiLanguage}
@@ -1274,10 +1291,9 @@ function CommitPanelContent() {
               size="sm"
               onClick={() => {
                 setUndoDialogOpen(false);
-                if (!undoTarget || committingRef.current) return;
+                if (!undoTarget || isCommitting(undoTarget.path)) return;
                 const target = undoTarget;
-                committingRef.current = true;
-                setCommitting(true);
+                setCommitting(target.path, true);
                 void (async () => {
                   try {
                     const freshHead = await readCommitHead(target.path);
@@ -1289,8 +1305,7 @@ function CommitPanelContent() {
                     const error = e instanceof Error ? e.message : String(e);
                     toastError(error.includes("__HEAD_CHANGED__") ? t("commitGuidance.headChanged") : error);
                   } finally {
-                    committingRef.current = false;
-                    setCommitting(false);
+                    setCommitting(target.path, false);
                   }
                 })();
               }}

@@ -309,7 +309,7 @@ export function ChangeMap({ path }: { path: string }) {
             {analysis.truncated && <p className="text-amber-600">{t("changeMap.analysisTruncated")}</p>}
             {analysis.unsupported.length > 0 && (
               <details>
-                <summary className="cursor-pointer text-amber-600">{t("changeMap.unsupportedFiles", { count: analysis.unsupported.length })}</summary>
+                <summary className="text-amber-600">{t("changeMap.unsupportedFiles", { count: analysis.unsupported.length })}</summary>
                 <ul className="max-h-24 overflow-auto font-mono text-[0.625rem]">
                   {analysis.unsupported.slice(0, 100).map((p) => <li key={p}>{p}</li>)}
                 </ul>
@@ -317,7 +317,7 @@ export function ChangeMap({ path }: { path: string }) {
             )}
             {analysis.omitted.length > 0 && (
               <details>
-                <summary className="cursor-pointer text-muted-foreground">{t("changeMap.omittedFiles")}</summary>
+                <summary className="text-muted-foreground">{t("changeMap.omittedFiles")}</summary>
                 <ul className="max-h-24 overflow-auto font-mono text-[0.625rem]">
                   {analysis.omitted.slice(0, 100).map((o) => <li key={o.path}>{o.path}: {o.error}</li>)}
                 </ul>

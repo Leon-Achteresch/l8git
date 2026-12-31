@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toastError } from "@/lib/error-toast";
 import { usePrCapabilities } from "@/lib/pr-provider-store";
@@ -212,172 +213,165 @@ export function StackPrChainDialog({
   const aiReady = isAiConfigured();
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("stack.chainDialogAria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onClick={dismiss}
+    <Modal
+      label={t("stack.chainDialogAria")}
+      onClose={dismiss}
+      className="flex max-h-[80vh] flex-col gap-0 sm:max-w-xl"
     >
-      <div
-        className="flex max-h-[80vh] w-full max-w-xl flex-col rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-2 flex items-center justify-between gap-2">
-          <h2 className="font-heading text-base font-medium">{t("stack.chainTitle")}</h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={dismiss}
-            disabled={busy}
-            aria-label={t("stack.closeAria")}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </header>
+      <header className="mb-2 flex items-center justify-between gap-2">
+        <ModalTitle>{t("stack.chainTitle")}</ModalTitle>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={dismiss}
+          disabled={busy}
+          aria-label={t("stack.closeAria")}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
 
-        <p className="mb-2 text-xs text-muted-foreground">
-          {t("stack.chainDesc", { root: stack.root })}
+      <p className="mb-2 text-xs text-muted-foreground">
+        {t("stack.chainDesc", { root: stack.root })}
+      </p>
+
+      {entries.length === 0 ? (
+        <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+          {t("stack.chainEmpty")}
         </p>
-
-        {entries.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-            {t("stack.chainEmpty")}
-          </p>
-        ) : (
-          <ScrollArea className="flex min-h-0 flex-1 flex-col">
-            <ul className="space-y-1.5 pr-2">
-              {entries.map((entry) => (
-                <li
-                  key={entry.branch}
-                  className={cn(
-                    "rounded-md border border-border/70 px-2 py-1.5",
-                    entry.status === "failed" && "border-git-removed/50 bg-git-removed/5",
-                    entry.status === "skipped" && "opacity-60",
-                  )}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <StatusIcon status={entry.status} />
-                    <Badge variant="outline" className="shrink-0 tabular-nums">
-                      {entry.level}
-                    </Badge>
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-[0.6875rem] text-muted-foreground"
-                      title={`${entry.branch} → ${entry.parent}`}
+      ) : (
+        <ScrollArea className="flex min-h-0 flex-1 flex-col">
+          <ul className="space-y-1.5 pr-2">
+            {entries.map((entry) => (
+              <li
+                key={entry.branch}
+                className={cn(
+                  "rounded-md border border-border/70 px-2 py-1.5",
+                  entry.status === "failed" && "border-git-removed/50 bg-git-removed/5",
+                  entry.status === "skipped" && "opacity-60",
+                )}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <StatusIcon status={entry.status} />
+                  <Badge variant="outline" className="shrink-0 tabular-nums">
+                    {entry.level}
+                  </Badge>
+                  <span
+                    className="min-w-0 flex-1 truncate font-mono text-[0.6875rem] text-muted-foreground"
+                    title={`${entry.branch} → ${entry.parent}`}
+                  >
+                    {entry.branch}
+                    <span className="text-muted-foreground/60"> → {entry.parent}</span>
+                  </span>
+                  {entry.prNumber != null ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t("stack.chainOpenPrAria", { number: entry.prNumber })}
+                      onClick={() => {
+                        if (entry.prUrl) void openUrl(entry.prUrl);
+                      }}
                     >
-                      {entry.branch}
-                      <span className="text-muted-foreground/60"> → {entry.parent}</span>
-                    </span>
-                    {entry.prNumber != null ? (
+                      <ExternalLink className="h-3 w-3" />
+                    </Button>
+                  ) : null}
+                </div>
+                <Input
+                  inputSize="sm"
+                  className="mt-1"
+                  value={entry.title}
+                  disabled={busy || entry.status === "existing" || entry.status === "created"}
+                  aria-label={t("stack.chainTitleAria", { branch: entry.branch })}
+                  onChange={(e) =>
+                    setEntries((cur) =>
+                      updateChainEntry(cur, entry.branch, { title: e.target.value }),
+                    )
+                  }
+                />
+                {entry.status === "planned" || entry.status === "failed" ? (
+                  <div className="mt-1 flex items-start gap-1.5">
+                    <Textarea
+                      rows={2}
+                      className="min-h-0 flex-1 text-[0.6875rem]"
+                      value={entry.body}
+                      disabled={busy}
+                      placeholder={t("stack.chainBodyPlaceholder")}
+                      aria-label={t("stack.chainBodyAria", { branch: entry.branch })}
+                      onChange={(e) =>
+                        setEntries((cur) =>
+                          updateChainEntry(cur, entry.branch, { body: e.target.value }),
+                        )
+                      }
+                    />
+                    {aiReady ? (
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        aria-label={t("stack.chainOpenPrAria", { number: entry.prNumber })}
-                        onClick={() => {
-                          if (entry.prUrl) void openUrl(entry.prUrl);
-                        }}
+                        disabled={busy || aiBranch !== null}
+                        aria-label={t("stack.chainBodyAiAria", { branch: entry.branch })}
+                        title={t("stack.chainBodyAi")}
+                        onClick={() => void runAiBody(entry)}
                       >
-                        <ExternalLink className="h-3 w-3" />
+                        {aiBranch === entry.branch ? (
+                          <SpinIcon icon={LoaderCircle} className="h-3 w-3" />
+                        ) : (
+                          <Sparkles className="h-3 w-3 text-primary" />
+                        )}
                       </Button>
                     ) : null}
                   </div>
-                  <Input
-                    inputSize="sm"
-                    className="mt-1"
-                    value={entry.title}
-                    disabled={busy || entry.status === "existing" || entry.status === "created"}
-                    aria-label={t("stack.chainTitleAria", { branch: entry.branch })}
-                    onChange={(e) =>
-                      setEntries((cur) =>
-                        updateChainEntry(cur, entry.branch, { title: e.target.value }),
-                      )
-                    }
-                  />
-                  {entry.status === "planned" || entry.status === "failed" ? (
-                    <div className="mt-1 flex items-start gap-1.5">
-                      <Textarea
-                        rows={2}
-                        className="min-h-0 flex-1 text-[0.6875rem]"
-                        value={entry.body}
-                        disabled={busy}
-                        placeholder={t("stack.chainBodyPlaceholder")}
-                        aria-label={t("stack.chainBodyAria", { branch: entry.branch })}
-                        onChange={(e) =>
-                          setEntries((cur) =>
-                            updateChainEntry(cur, entry.branch, { body: e.target.value }),
-                          )
-                        }
-                      />
-                      {aiReady ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          disabled={busy || aiBranch !== null}
-                          aria-label={t("stack.chainBodyAiAria", { branch: entry.branch })}
-                          title={t("stack.chainBodyAi")}
-                          onClick={() => void runAiBody(entry)}
-                        >
-                          {aiBranch === entry.branch ? (
-                            <SpinIcon icon={LoaderCircle} className="h-3 w-3" />
-                          ) : (
-                            <Sparkles className="h-3 w-3 text-primary" />
-                          )}
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {entry.status === "existing" ? (
-                    <p className="mt-1 text-[0.625rem] text-muted-foreground">
-                      {t("stack.chainExisting", { number: entry.prNumber ?? 0 })}
-                    </p>
-                  ) : null}
-                  {entry.status === "skipped" ? (
-                    <p className="mt-1 text-[0.625rem] text-muted-foreground">
-                      {t("stack.chainSkipped")}
-                    </p>
-                  ) : null}
-                  {entry.error ? (
-                    <p className="mt-1 text-[0.625rem] text-git-removed">{entry.error}</p>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </ScrollArea>
-        )}
+                ) : null}
+                {entry.status === "existing" ? (
+                  <p className="mt-1 text-[0.625rem] text-muted-foreground">
+                    {t("stack.chainExisting", { number: entry.prNumber ?? 0 })}
+                  </p>
+                ) : null}
+                {entry.status === "skipped" ? (
+                  <p className="mt-1 text-[0.625rem] text-muted-foreground">
+                    {t("stack.chainSkipped")}
+                  </p>
+                ) : null}
+                {entry.error ? (
+                  <p className="mt-1 text-[0.625rem] text-git-removed">{entry.error}</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </ScrollArea>
+      )}
 
-        <div className="mt-3 flex items-center justify-between gap-2">
-          {canDraft ? (
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-              <Checkbox
-                checked={draft}
-                disabled={busy}
-                onCheckedChange={(v) => setDraft(v === true)}
-              />
-              {t("stack.chainDraft")}
-            </label>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-              {done ? t("stack.close") : t("stack.cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || pendingCount === 0}
-              onClick={() => void submit()}
-            >
-              {busy
-                ? t("stack.chainBusy")
-                : t("stack.chainSubmit", { count: pendingCount })}
-            </Button>
-          </div>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        {canDraft ? (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Checkbox
+              checked={draft}
+              disabled={busy}
+              onCheckedChange={(v) => setDraft(v === true)}
+            />
+            {t("stack.chainDraft")}
+          </label>
+        ) : (
+          <span />
+        )}
+        <div className="flex gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+            {done ? t("stack.close") : t("stack.cancel")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || pendingCount === 0}
+            onClick={() => void submit()}
+          >
+            {busy
+              ? t("stack.chainBusy")
+              : t("stack.chainSubmit", { count: pendingCount })}
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -27,6 +27,7 @@ import {
 import { m } from "motion/react";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import { shallow } from "zustand/shallow";
 import { WorktreeStatusBadge } from "./worktree-status-badge";
@@ -106,7 +107,7 @@ export const WorktreeCard = memo(function WorktreeCard({
     setBusy(true);
     try {
       const out = await worktreePrune(path);
-      toast.success(out || t("worktree.cardPrunedFallback"));
+      toastGitDone(t("worktree.cardPrunedFallback"), out);
     } catch (e) {
       toastError(String(e));
     } finally {
@@ -123,7 +124,7 @@ export const WorktreeCard = memo(function WorktreeCard({
       onClick={() => onSelectPath(selected ? null : entry.path)}
       disabled={busy}
       className={cn(
-        "group relative block cursor-pointer overflow-hidden rounded-xl border",
+        "group relative block overflow-hidden rounded-xl border",
         "px-3.5 py-3",
         selected
           ? "border-primary/30 bg-primary/8 shadow-sm ring-1 ring-primary/20"

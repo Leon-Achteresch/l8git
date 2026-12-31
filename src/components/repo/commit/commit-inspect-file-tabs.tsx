@@ -4,18 +4,28 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import { useContainerSize } from "@/hooks/use-container-size";
 import { filterChangedFiles } from "@/lib/file-path-filter";
-import { Files } from "lucide-react";
-import { useMemo, useRef, type ReactNode } from "react";
-import { useDefaultLayout } from "react-resizable-panels";
+import { commitPanelOrientation, workspaceScale, type CommitPanelOrientation } from "@/lib/responsive-workspace";
+import { useWorkspacePrefs } from "@/lib/workspace-prefs";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useDefaultLayout, type GroupImperativeHandle } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
-import type { CommitChangedFile } from "./commit-inspect-file-item";
-import { InspectFileRows, type InspectFileRowsHandle } from "./commit-inspect-file-rows";
+import type { CommitChangedFile } from "@/lib/commit-details";
+import { InspectFileRows, ROW_HEIGHT_PX, type InspectFileRowsHandle } from "./commit-inspect-file-rows";
+import { GIT_TONE } from "./git-tone";
 
 // Below this a filter field is just noise.
 const FILTER_MIN_FILES = 6;
 // v2: the list moved from above the diff to its left.
 const LAYOUT_ID = "l8git.commit-inspect-split.v2";
+const LAYOUTS = {
+  horizontal: { id: LAYOUT_ID, sizes: { cifiles: 26, cidiff: 74 } },
+  vertical: { id: "l8git.commit-inspect-split.stacked.v1", sizes: { cifiles: 32, cidiff: 68 } },
+} as const;
+const SIDE_BY_SIDE_PX = 480;
+const LIST_CHROME_PX = 44;
+const FILTER_CHROME_PX = 34;
 
 export function CommitInspectFileTabs({
   files,
@@ -39,11 +49,24 @@ export function CommitInspectFileTabs({
   /** Owned by the parent so the filter survives the reload spinner. */
   query: string;
   onQueryChange: (query: string) => void;
-  /** The diff pane, rendered right of the draggable split. */
+  /** The diff pane, rendered right of the draggable split, or below it in a narrow pane. */
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const layout = useDefaultLayout({ id: LAYOUT_ID, storage: localStorage });
+  const splitRef = useRef<HTMLDivElement>(null);
+  const groupRef = useRef<GroupImperativeHandle>(null);
+  const orientationRef = useRef<CommitPanelOrientation>("horizontal");
+  const { width } = useContainerSize(splitRef);
+  const scale = workspaceScale(useWorkspacePrefs((s) => s.uiScale));
+  const orientation = commitPanelOrientation(width, scale, orientationRef.current, SIDE_BY_SIDE_PX);
+  const stacked = orientation === "vertical";
+  const layout = useDefaultLayout({ id: LAYOUTS[orientation].id, storage: localStorage, onlySaveAfterUserInteractions: true });
+  const sizes = layout.defaultLayout ?? LAYOUTS[orientation].sizes;
+  useLayoutEffect(() => {
+    if (orientationRef.current === orientation) return;
+    orientationRef.current = orientation;
+    groupRef.current?.setLayout(sizes);
+  }, [orientation, sizes]);
   const totals = useMemo(() => {
     let additions = 0;
     let deletions = 0;
@@ -59,33 +82,34 @@ export function CommitInspectFileTabs({
     () => filterable ? filterChangedFiles(files, query) : files,
     [files, filterable, query],
   );
+  const filtering = filterable && query.trim() !== "";
   const listRef = useRef<InspectFileRowsHandle>(null);
+  const listHeight = (LIST_CHROME_PX + (filterable ? FILTER_CHROME_PX : 0) + Math.max(1, files.length) * ROW_HEIGHT_PX) * scale;
 
   return (
     <ResizablePanelGroup
-      orientation="horizontal"
+      elementRef={splitRef}
+      groupRef={groupRef}
+      orientation={orientation}
       id={LAYOUT_ID}
       className="min-h-0 flex-1"
-      defaultLayout={layout.defaultLayout}
+      defaultLayout={sizes}
       onLayoutChanged={layout.onLayoutChanged}
     >
       <ResizablePanel
         id="cifiles"
-        defaultSize="22%"
-        minSize="15%"
-        maxSize="50%"
-        className="@container flex min-h-0 min-w-0 flex-col bg-muted/15"
+        minSize={stacked ? Math.min(listHeight, 92 * scale) : 180}
+        maxSize={stacked ? listHeight : "50%"}
+        className="flex min-h-0 min-w-0 flex-col"
       >
-        <div
-          className="flex h-8 shrink-0 items-center gap-1.5 px-3 text-[11px] text-muted-foreground"
-          title={t("commitInspect.changedFiles")}
-        >
-          <Files className="size-3.5 shrink-0" />
-          <span className="tabular-nums">{files.length}</span>
-          {!statsUnavailable && (
-            <span className="ml-auto flex gap-2 font-mono tabular-nums">
-              <span className="text-git-added">+{additions}</span>
-              <span className="text-git-removed">−{deletions}</span>
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium tabular-nums">
+          <span className="truncate" title={t("commitInspect.changedFiles")} role={filtering ? "status" : undefined}>
+            {filtering ? `${visibleFiles.length}/${files.length}` : t("commitHover.files", { count: files.length })}
+          </span>
+          {!statsUnavailable && additions + deletions > 0 && (
+            <span className="flex shrink-0 gap-1.5">
+              <span className={GIT_TONE.added}>+{additions}</span>
+              <span className={GIT_TONE.removed}>−{deletions}</span>
             </span>
           )}
         </div>
@@ -102,7 +126,7 @@ export function CommitInspectFileTabs({
         <InspectFileRows
           ref={listRef}
           files={visibleFiles}
-          empty={files.length === 0 ? t("commitInspect.noFilesInCommit") : t("common.noResults")}
+          empty={t(files.length === 0 ? "commitInspect.noFilesInCommit" : "commitPanel.noMatchesTitle")}
           label={t("commitInspect.changedFiles")}
           statsUnavailable={statsUnavailable}
           selectedFile={selectedFile}
@@ -112,10 +136,7 @@ export function CommitInspectFileTabs({
           onDiscardFile={onDiscardFile}
         />
       </ResizablePanel>
-      <ResizableHandle
-        withHandle
-        className="w-px bg-border/60 transition-colors hover:bg-primary/20 active:bg-primary/40"
-      />
+      <ResizableHandle className="bg-border/60" />
       <ResizablePanel
         id="cidiff"
         minSize="40%"

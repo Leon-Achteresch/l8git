@@ -62,21 +62,20 @@ test('a recycled file row never keeps the focus of the file it used to show', as
   await expect(row).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('file rows stay gapless and a press that ends on another file selects nothing', async ({ page }) => {
+test('file rows stay gapless and a press selects its own file even when it ends on another one', async ({ page }) => {
   const list = await openInspect(page);
   for (const gap of await rowGaps(list.locator('[data-file-path]'))) expect(Math.abs(gap)).toBeLessThan(0.5);
   const selected = list.locator('[aria-pressed="true"]');
   await expect(selected).toHaveAttribute('data-file-path', 'src/module-0/file-0000.ts');
   await scrollBy(list, 24 * 100);
-  const box = await list.locator('[data-file-path="src/module-5/file-0105.ts"]').boundingBox();
-  if (!box) throw new Error('Missing row');
-  await page.mouse.move(box.x + 40, box.y + 10);
+  await list.locator('[data-file-path="src/module-5/file-0105.ts"]').hover();
   await page.mouse.down();
+  await expect(selected).toHaveAttribute('data-file-path', 'src/module-5/file-0105.ts');
   await scrollBy(list, 24 * 100);
   await page.mouse.up();
   await expect(list.locator('[data-file-path="src/module-5/file-0205.ts"]')).toHaveAttribute('aria-pressed', 'false');
-  await scrollBy(list, -24 * 200);
-  await expect(selected).toHaveAttribute('data-file-path', 'src/module-0/file-0000.ts');
+  await scrollBy(list, -24 * 100);
+  await expect(selected).toHaveAttribute('data-file-path', 'src/module-5/file-0105.ts');
 });
 
 test('recycled pull request rows open the request they show and drop stale focus', async ({ page }) => {

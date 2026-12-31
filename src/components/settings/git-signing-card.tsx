@@ -161,7 +161,7 @@ export function GitSigningCard() {
               <div className="space-y-1">
                 <Label
                   htmlFor="signing-commit"
-                  className="cursor-pointer text-sm font-medium text-foreground"
+                  className="text-sm font-medium text-foreground"
                 >
                   {t("settings.signingCommitLabel")}
                 </Label>
@@ -182,7 +182,7 @@ export function GitSigningCard() {
               <div className="space-y-1">
                 <Label
                   htmlFor="signing-tag"
-                  className="cursor-pointer text-sm font-medium text-foreground"
+                  className="text-sm font-medium text-foreground"
                 >
                   {t("settings.signingTagLabel")}
                 </Label>

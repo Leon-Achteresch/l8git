@@ -20,9 +20,10 @@ export function commitPanelOrientation(
   width: number,
   scale: number,
   previous: CommitPanelOrientation = "horizontal",
+  minimumWidth = 720,
 ): CommitPanelOrientation {
   if (!Number.isFinite(width) || width <= 0) return previous;
-  const breakpoint = 720 * workspaceScale(scale);
+  const breakpoint = minimumWidth * workspaceScale(scale);
   // A small exit margin keeps scrollbars or fractional measurements from flipping the split.
   return width < breakpoint || (previous === "vertical" && width < breakpoint + 24)
     ? "vertical"

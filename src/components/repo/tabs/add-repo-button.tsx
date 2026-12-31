@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { Download, FolderGit2, FolderPlus, Plus, type LucideIcon } from "lucide-react";
-import { AnimatePresence, m, type Variants } from "motion/react";
+import { AnimatePresence, m, useReducedMotionConfig, type Variants } from "motion/react";
 import {
   useEffect,
   useLayoutEffect,
@@ -85,6 +85,7 @@ export function AddRepoButton({
 }) {
   const { t } = useTranslation();
   const pickRepo = usePickRepo();
+  const reduceMotion = useReducedMotionConfig();
   const [menuOpen, setMenuOpen] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [initOpen, setInitOpen] = useState(false);
@@ -182,7 +183,7 @@ export function AddRepoButton({
       <m.button
         ref={buttonRef}
         type="button"
-        whileTap={{ scale: 0.92 }}
+        whileTap={reduceMotion ? undefined : { scale: 0.92 }}
         transition={{
           type: "spring",
           stiffness: 520,

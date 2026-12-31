@@ -215,6 +215,7 @@ export function Rotate({
     <m.span
       className={className}
       style={{ display: "inline-flex" }}
+      initial={false}
       animate={{ rotate: open ? angle : 0 }}
       transition={springFast}
     >

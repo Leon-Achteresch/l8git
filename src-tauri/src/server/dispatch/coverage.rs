@@ -6,6 +6,7 @@ pub const LOCAL_ONLY_COMMANDS: &[&str] = &[
     // Read and write arbitrary host paths picked in a native dialog.
     "git_format_patch", "git_export_diff_patch", "git_patch_check", "git_patch_apply",
     "runtime_diagnostics",
+    "startup_painted", "startup_remember", "startup_repository", "take_open_requests",
     // Local commit details may display private annotations on the desktop.
     "repo_commit_note",
     "repo_time_travel", "repo_time_travel_cancel",

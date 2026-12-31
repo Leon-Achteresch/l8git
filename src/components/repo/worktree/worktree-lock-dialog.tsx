@@ -2,6 +2,7 @@ import { worktreePathParts } from "@/lib/worktree-display";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type WorktreeEntry } from "@/lib/repo-store";
 import { X } from "lucide-react";
@@ -56,53 +57,42 @@ export function WorktreeLockDialog({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("worktreeLock.dialogAria")}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onClick={dismiss}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold">{t("worktreeLock.title")}</h2>
-            <p className="text-[0.6875rem] text-muted-foreground">{entryName}</p>
-          </div>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeLock.closeAria")}>
-            <X className="h-4 w-4" />
+    <Modal label={t("worktreeLock.dialogAria")} onClose={dismiss}>
+      <header className="mb-3 flex items-center justify-between gap-2">
+        <div>
+          <ModalTitle className="font-semibold">{t("worktreeLock.title")}</ModalTitle>
+          <p className="text-[0.6875rem] text-muted-foreground">{entryName}</p>
+        </div>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeLock.closeAria")}>
+          <X className="h-4 w-4" />
+        </Button>
+      </header>
+
+      <form onSubmit={(e) => void submit(e)} className="grid gap-3">
+        <p className="text-[0.75rem] text-muted-foreground">{t("worktreeLock.intro")}</p>
+
+        <div className="grid gap-1">
+          <Label htmlFor="wt-lock-reason">{t("worktreeLock.reasonLabel")}</Label>
+          <Textarea
+            id="wt-lock-reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={t("worktree.lockReasonPlaceholder")}
+            rows={3}
+            className="resize-none"
+          />
+          <p className="text-[0.6875rem] text-muted-foreground">{t("worktree.lockReasonHint")}</p>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
+            {t("worktreeLock.cancel")}
           </Button>
-        </header>
-
-        <form onSubmit={(e) => void submit(e)} className="grid gap-3">
-          <p className="text-[0.75rem] text-muted-foreground">{t("worktreeLock.intro")}</p>
-
-          <div className="grid gap-1">
-            <Label htmlFor="wt-lock-reason">{t("worktreeLock.reasonLabel")}</Label>
-            <Textarea
-              id="wt-lock-reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={t("worktree.lockReasonPlaceholder")}
-              rows={3}
-              className="resize-none"
-            />
-            <p className="text-[0.6875rem] text-muted-foreground">{t("worktree.lockReasonHint")}</p>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" size="sm" onClick={dismiss} disabled={busy}>
-              {t("worktreeLock.cancel")}
-            </Button>
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? t("worktreeLock.submitBusy") : t("worktreeLock.submit")}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <Button type="submit" size="sm" disabled={busy}>
+            {busy ? t("worktreeLock.submitBusy") : t("worktreeLock.submit")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

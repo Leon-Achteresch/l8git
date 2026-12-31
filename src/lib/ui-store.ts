@@ -84,6 +84,7 @@ type UiState = {
   commandLogOpen: boolean;
   openCommandLog: () => void;
   closeCommandLog: () => void;
+  closePages: () => void;
   inboxOpen: boolean;
   openInbox: () => void;
   closeInbox: () => void;
@@ -176,14 +177,23 @@ export const useUiStore = create<UiState>()(
       openBlameEditor: (path, file, query = "") => set({ blameEditorPath: path, blameEditorFile: file ?? null, blameEditorQuery: query }),
       closeBlameEditor: () => set({ blameEditorPath: null, blameEditorFile: null, blameEditorQuery: "" }),
       reflogViewPath: null,
-      openReflogView: path => set({ reflogViewPath: path, timeTravelPath: null }),
+      openReflogView: path => set({ reflogViewPath: path, timeTravelPath: null, commandLogOpen: false }),
       closeReflogView: () => set({ reflogViewPath: null }),
       timeTravelPath: null,
-      openTimeTravel: path => set({ timeTravelPath: path, reflogViewPath: null }),
+      openTimeTravel: path => set({ timeTravelPath: path, reflogViewPath: null, commandLogOpen: false }),
       closeTimeTravel: () => set({ timeTravelPath: null }),
       commandLogOpen: false,
-      openCommandLog: () => set({ commandLogOpen: true }),
+      openCommandLog: () => set({ commandLogOpen: true, reflogViewPath: null, timeTravelPath: null }),
       closeCommandLog: () => set({ commandLogOpen: false }),
+      closePages: () =>
+        set({
+          reflogViewPath: null,
+          timeTravelPath: null,
+          commandLogOpen: false,
+          blameEditorPath: null,
+          blameEditorFile: null,
+          blameEditorQuery: "",
+        }),
       inboxOpen: false,
       openInbox: () => set({ inboxOpen: true }),
       closeInbox: () => set({ inboxOpen: false }),
@@ -235,3 +245,8 @@ export const useUiStore = create<UiState>()(
     }
   )
 );
+
+export function pageOpen() {
+  const { timeTravelPath, reflogViewPath, commandLogOpen, mergeEditorPath, blameEditorPath } = useUiStore.getState();
+  return !!(timeTravelPath || reflogViewPath || commandLogOpen || mergeEditorPath || blameEditorPath);
+}

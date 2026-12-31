@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseCommitDetailOption } from "./helpers";
 
 const primary = "/tmp/l8git-history-fixture";
 const secondary = "/tmp/l8git-history-secondary";
@@ -7,7 +8,8 @@ const second = "77".padStart(40, "0");
 const other = "f".repeat(40);
 const notesRef = "refs/notes/commits";
 const plaintext = "<strong>Plain text</strong> *Markdown*\nSecond line";
-const trigger = (page: Page) => page.getByRole("button", { name: "Local Git note", exact: true });
+const note = (page: Page) => page.getByRole("region", { name: "Local Git note", exact: true });
+const openNote = (page: Page) => chooseCommitDetailOption(page, "Local Git note", "menuitemcheckbox");
 const text = (page: Page) => page.locator('pre[aria-label="Local Git note"]');
 const calls = (page: Page) => page.evaluate(() =>
   (window.__L8GIT_TEST_CALLS__ ?? []).filter(call => call.command === "repo_commit_note").map(call => call.args),
@@ -15,7 +17,8 @@ const calls = (page: Page) => page.evaluate(() =>
 
 async function inspect(page: Page, commit: string) {
   await page.locator(`[data-commit-hash="${commit}"]`).click();
-  await expect(trigger(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: `Copy hash: ${commit.slice(0, 8)}`, exact: true })).toBeVisible();
+  await expect(note(page)).toHaveCount(0);
 }
 
 async function switchRepo(page: Page, name: string) {
@@ -47,20 +50,21 @@ test("commit details require an explicit read and show the ref, literal text and
 
   await inspect(page, first);
   expect(await calls(page)).toEqual([]);
-  await trigger(page).focus();
-  await page.keyboard.press("Enter");
-  await expect(trigger(page)).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Commit actions", exact: true }).press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "Local Git note", exact: true }).press("Enter");
+  await expect(note(page)).toBeFocused();
   await expect(page.getByText(notesRef, { exact: true })).toBeVisible();
   await expect(text(page)).toBeVisible();
   expect(await text(page).textContent()).toBe(plaintext);
   await expect(text(page).locator("strong")).toHaveCount(0);
   expect(await calls(page)).toEqual([{ path: primary, commit: first }]);
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   await expect(text(page)).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   await inspect(page, second);
-  await trigger(page).click();
+  await openNote(page);
   await expect(page.getByText("Could not read the local Git note.", { exact: true })).toBeVisible();
   await expect(text(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Retry", exact: true }).click();
@@ -68,7 +72,7 @@ test("commit details require an explicit read and show the ref, literal text and
   await expect(page.getByText(notesRef, { exact: true })).toBeVisible();
   const third = "76".padStart(40, "0");
   await inspect(page, third);
-  await trigger(page).click();
+  await openNote(page);
   await expect(page.getByText("This Git note does not contain supported UTF-8 text.", { exact: true })).toBeVisible();
   expect(await calls(page)).toEqual([first, second, second, third].map(commit => ({ path: primary, commit })));
 });
@@ -101,24 +105,24 @@ test("held reads cannot install notes after a commit change or a repository roun
   );
 
   await inspect(page, second);
-  await trigger(page).click();
+  await openNote(page);
   await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
   await inspect(page, first);
   await release();
   await expect.poll(delivered).toBe(1);
-  await expect(trigger(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(note(page)).toHaveCount(0);
   await expect(page.getByText("Obsolete note", { exact: true })).toHaveCount(0);
 
-  await trigger(page).click();
+  await openNote(page);
   await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
   await switchRepo(page, "l8git-history-secondary");
   await inspect(page, other);
-  await trigger(page).click();
+  await openNote(page);
   await expect(page.getByText("This Git note exceeds the 64 KiB display limit.", { exact: true })).toBeVisible();
   await switchRepo(page, "l8git-history-fixture");
   // The history restores the selected commit when returning to a repository.
-  await expect(trigger(page)).toHaveAttribute("aria-expanded", "false");
-  await trigger(page).click();
+  await expect(note(page)).toHaveCount(0);
+  await openNote(page);
   await expect(text(page)).toHaveText("Fresh primary note");
   await release();
   await expect.poll(delivered).toBe(2);

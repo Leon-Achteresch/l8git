@@ -7,6 +7,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { KeepWhileLoading } from "@/components/ui/keep-while-loading";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { FileDiff, ListChecks, Pencil, RefreshCw, Sparkles } from "lucide-react";
@@ -282,25 +283,28 @@ export const DiffViewer = memo(function DiffViewer({
             </div>
           </div>
         ) : viewMode === "stage" ? (
-          <UnifiedDiffBody
-            loading={diffLoading}
-            failed={diffFailed}
-            isBinary={!!diffPayload?.is_binary}
-            unifiedText={unifiedText}
-            untrackedPlain={untrackedPlain}
-            emptyHint={t("commitInspect.noTextChanges")}
-            failedHint={t("commitPanel.diffLoadFailed")}
-            filePath={selectedRow?.path}
-            sector={sector}
-            onStageHunk={onStageHunk}
-            onUnstageHunk={onUnstageHunk}
-            onDiscardHunk={onDiscardHunk}
-            parsedDiff={parsedDiff}
-            focusedHunkIdx={focusedHunkIdx}
-            selectedLines={selectedLines}
-            onToggleLine={onToggleLine}
-            onClearSelection={onClearSelection}
-          />
+          <KeepWhileLoading loading={diffLoading}>
+            <UnifiedDiffBody
+              key={selectedRow.id}
+              loading={diffLoading}
+              failed={diffFailed}
+              isBinary={!!diffPayload?.is_binary}
+              unifiedText={unifiedText}
+              untrackedPlain={untrackedPlain}
+              emptyHint={t("commitInspect.noTextChanges")}
+              failedHint={t("commitPanel.diffLoadFailed")}
+              filePath={selectedRow?.path}
+              sector={sector}
+              onStageHunk={onStageHunk}
+              onUnstageHunk={onUnstageHunk}
+              onDiscardHunk={onDiscardHunk}
+              parsedDiff={parsedDiff}
+              focusedHunkIdx={focusedHunkIdx}
+              selectedLines={selectedLines}
+              onToggleLine={onToggleLine}
+              onClearSelection={onClearSelection}
+            />
+          </KeepWhileLoading>
         ) : (
           <Suspense
             fallback={

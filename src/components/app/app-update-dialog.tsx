@@ -191,6 +191,7 @@ export function AppUpdateDialog() {
       {visible && (
         <m.div
           role="region"
+          data-transient
           aria-label={dialogTitle}
           initial={{ opacity: 0, scale: 0.94, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}

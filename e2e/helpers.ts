@@ -98,3 +98,13 @@ export const resetRenders = (page: Page) =>
   page.evaluate(() => { (window as unknown as { __renderWork: { renders: number } }).__renderWork.renders = 0; });
 export const renders = (page: Page) =>
   page.evaluate(() => (window as unknown as { __renderWork: { renders: number } }).__renderWork.renders);
+
+export async function chooseDiffOption(page: Page, name: string, role: "menuitem" | "menuitemradio" | "menuitemcheckbox" = "menuitem") {
+  await page.getByRole("button", { name: "Diff display options", exact: true }).click();
+  await page.getByRole(role, { name, exact: true }).click();
+}
+
+export async function chooseCommitDetailOption(page: Page, name: string, role: "menuitem" | "menuitemcheckbox" = "menuitem") {
+  await page.getByRole("button", { name: "Commit actions", exact: true }).click();
+  await page.getByRole(role, { name, exact: true }).click();
+}

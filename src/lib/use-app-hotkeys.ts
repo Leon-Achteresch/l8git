@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useHotkeyBindings, type HotkeyActionId } from "@/lib/hotkey-prefs";
+import { modalOpen } from "@/lib/open-layers";
 import { usePickRepo } from "@/lib/use-pick-repo";
 import { useRepoStore } from "@/lib/repo-store";
 import { useSidebarPrefs } from "@/lib/sidebar-prefs";
@@ -51,12 +52,16 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
     const refreshActive = () => {
       if (activePath) void refreshOpenRepo(activePath);
     };
+    const showTab = (tab: SidebarTab) => {
+      setSidebarTab(tab);
+      void router.navigate({ to: "/" });
+    };
     const visibleTabs = tabOrder.filter((tab) => !hiddenTabs.includes(tab));
     const sidebarHotkeys: UseHotkeyDefinition[] = visibleTabs
       .slice(0, TAB_HOTKEY_SLOT_IDS.length)
       .map((tab, i) => ({
         hotkey: bindings[TAB_HOTKEY_SLOT_IDS[i]],
-        callback: () => setSidebarTab(tab),
+        callback: () => showTab(tab),
         options: {
           enabled: !!activePath,
           meta: { name: tabLabel(tab, t) },
@@ -132,5 +137,14 @@ export function useAppHotkeys({ onShowShortcuts }: { onShowShortcuts?: () => voi
     i18n.language,
   ]);
 
-  useHotkeys(list, { preventDefault: true, conflictBehavior: "warn" });
+  const guarded = useMemo(
+    () => list.map((entry): UseHotkeyDefinition => ({
+      ...entry,
+      callback: (event, context) => {
+        if (!modalOpen()) entry.callback(event, context);
+      },
+    })),
+    [list],
+  );
+  useHotkeys(guarded, { preventDefault: true, conflictBehavior: "warn" });
 }

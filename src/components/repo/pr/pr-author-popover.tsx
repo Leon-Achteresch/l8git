@@ -19,7 +19,7 @@ export function PrAuthorPopover({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <CommitAvatar url={authorAvatar} name={author} size="xs" />
           <span className="font-semibold text-foreground hover:underline">{author}</span>

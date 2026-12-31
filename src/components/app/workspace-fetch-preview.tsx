@@ -171,7 +171,7 @@ function FetchPreview({ workspaceId, workspaceName, paths }: {
 
   return (
     <details className="rounded-lg border p-3">
-      <summary className="cursor-pointer text-sm font-semibold">{t('workspaceFetchPreview.title')}</summary>
+      <summary className="text-sm font-semibold">{t('workspaceFetchPreview.title')}</summary>
       <p className="mt-2 text-xs text-muted-foreground">{t('workspaceFetchPreview.hint', { workspace: workspaceName })}</p>
       {paths.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">{t('workspaceFetchPreview.empty')}</p> : (
         <>
@@ -201,7 +201,7 @@ function FetchPreview({ workspaceId, workspaceName, paths }: {
                       setStatus('idle');
                     }} />
                   <div className="min-w-0 space-y-0.5 text-xs text-muted-foreground">
-                    <label htmlFor={id} className="cursor-pointer break-words text-sm font-medium text-foreground">{repoLabel(path)}</label>
+                    <label htmlFor={id} className="break-words text-sm font-medium text-foreground">{repoLabel(path)}</label>
                     <p className="break-all font-mono">{path}</p>
                     <p>{last ? t('workspaceFetchPreview.lastFetch', { time: new Date(last.finishedAt).toLocaleTimeString() }) : t('workspaceFetchPreview.noFetch')}</p>
                     {ownActivity && <p>{t('workspaceFetchPreview.active')}</p>}

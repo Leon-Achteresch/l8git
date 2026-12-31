@@ -152,6 +152,18 @@ const ACTION_DEFS = [
     labelParams: { index: 8 },
   },
   {
+    id: 'commitFilter',
+    group: 'navigation',
+    defaultHotkey: 'Mod+F',
+    labelKey: 'hotkeys.commitFilter',
+  },
+  {
+    id: 'focusCommitMessage',
+    group: 'navigation',
+    defaultHotkey: 'Mod+9',
+    labelKey: 'hotkeys.focusCommitMessage',
+  },
+  {
     id: 'historyCheckoutCommit',
     group: 'history',
     defaultHotkey: 'C',
@@ -194,6 +206,12 @@ const ACTION_DEFS = [
     labelKey: 'hotkeys.commitClearSelection',
   },
   {
+    id: 'commitFilterFiles',
+    group: 'commit',
+    defaultHotkey: 'Mod+Alt+F',
+    labelKey: 'hotkeys.commitFilterFiles',
+  },
+  {
     id: 'branchNew',
     group: 'branch',
     defaultHotkey: 'N',
@@ -204,6 +222,30 @@ const ACTION_DEFS = [
     group: 'branch',
     defaultHotkey: 'Enter',
     labelKey: 'hotkeys.branchCheckout',
+  },
+  {
+    id: 'remotePush',
+    group: 'global',
+    defaultHotkey: 'Mod+Alt+ArrowUp',
+    labelKey: 'appSearch.actionPush',
+  },
+  {
+    id: 'remotePull',
+    group: 'global',
+    defaultHotkey: 'Mod+Alt+ArrowDown',
+    labelKey: 'appSearch.actionPull',
+  },
+  {
+    id: 'remoteFetch',
+    group: 'global',
+    defaultHotkey: 'Mod+Alt+Shift+ArrowDown',
+    labelKey: 'appSearch.actionFetch',
+  },
+  {
+    id: 'stashChanges',
+    group: 'global',
+    defaultHotkey: 'Mod+Shift+S',
+    labelKey: 'palette.stash',
   },
 ] as const;
 

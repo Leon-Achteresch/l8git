@@ -3,7 +3,7 @@ import { ListRow } from "@/components/ui/list-row";
 import { toastError } from "@/lib/error-toast";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
-import { GitCommitHorizontal, Loader2, X } from "lucide-react";
+import { GitCommitHorizontal, X } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { SpinIcon } from "@/components/motion/kit";
+import { PanelLoading } from "@/components/ui/panel-loading";
 import { formatFullDate, formatRelative, initials, nameToHsl } from "./git-blame-utils";
 
 export type BlameEntry = {
@@ -256,11 +256,21 @@ const BlameLines = memo(function BlameLines({
     overscan: 12,
   });
 
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    const previous = document.activeElement;
+    const home = previous === document.body ? scroller?.closest('[tabindex="-1"]') : previous;
+    scroller?.focus({ preventScroll: true });
+    return () => {
+      if (document.activeElement === document.body && home instanceof HTMLElement) home.focus({ preventScroll: true });
+    };
+  }, []);
+
   const maxLineNo = items.length > 0 ? items[items.length - 1]!.entry.line_no : 1;
   const lineNoWidth = Math.max(String(maxLineNo).length, 3);
 
   return (
-    <div ref={scrollerRef} className="h-full overflow-auto">
+    <div ref={scrollerRef} tabIndex={0} className="h-full overflow-auto outline-none">
       <div
         style={{ height: virtualizer.getTotalSize(), position: "relative" }}
       >
@@ -321,7 +331,8 @@ export function GitBlameSheet({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
         if (activeInfo) {
           setActiveInfo(null);
         } else {
@@ -354,7 +365,7 @@ export function GitBlameSheet({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background">
+    <div data-blame="" className="flex h-full flex-col overflow-hidden bg-background">
       <div className="flex shrink-0 items-center gap-2.5 border-b border-border/60 px-3 py-2.5">
         <GitCommitHorizontal className="h-4 w-4 shrink-0 text-primary/70" />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
@@ -390,10 +401,7 @@ export function GitBlameSheet({
 
       <div className="min-h-0 flex-1">
         {loading ? (
-          <div className="flex h-full items-center justify-center gap-3 text-muted-foreground">
-            <SpinIcon icon={Loader2} className="h-5 w-5 text-primary/50" />
-            <span className="text-sm">{t("blame.loading")}</span>
-          </div>
+          <PanelLoading label={t("blame.loading")} />
         ) : failed ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
             <span>{t("blame.loadFailed")}</span>

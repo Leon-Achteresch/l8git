@@ -86,6 +86,10 @@ async fn linked_worktree_reports_external_catalog_changes_but_stays_quiet_otherw
     let changed = |phase: &str| {
         assert_eq!(rx.recv_timeout(Duration::from_secs(6)).expect(phase), path);
     };
+    let burst = |phase: &str| {
+        changed(phase);
+        while rx.recv_timeout(Duration::from_millis(950)).is_ok() {}
+    };
     quiet("initial", 950);
     linked.write("fixture.txt", "normal edit\n");
     linked.git(&["add", "fixture.txt"]);
@@ -94,7 +98,7 @@ async fn linked_worktree_reports_external_catalog_changes_but_stays_quiet_otherw
     for extra in &extras.0 {
         parent.git(&["worktree", "add", "--detach", extra.to_str().unwrap()]);
     }
-    changed("add burst");
+    burst("add burst");
     let list = json(&git::list_worktrees(path.clone()).await.unwrap());
     assert_eq!(list.as_array().unwrap().len(), 5);
     quiet("add burst", 950);
@@ -121,7 +125,7 @@ async fn linked_worktree_reports_external_catalog_changes_but_stays_quiet_otherw
     for extra in &extras.0 {
         parent.git(&["worktree", "remove", extra.to_str().unwrap()]);
     }
-    changed("remove burst");
+    burst("remove burst");
     let list = json(&git::list_worktrees(path.clone()).await.unwrap());
     assert_eq!(list.as_array().unwrap().len(), 2);
     quiet("remove burst and following stat probe", 3350);

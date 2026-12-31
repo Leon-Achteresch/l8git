@@ -90,7 +90,8 @@
     "refresh": "Aktualisieren",
     "retry": "Erneut versuchen",
     "clear": "Leeren",
-    "reset": "Zurücksetzen"
+    "reset": "Zurücksetzen",
+    "skipToContent": "Zum Inhalt springen"
   },
   "crash": {
     "title": "Diese Ansicht ist abgestürzt",
@@ -862,7 +863,10 @@
     "commandPaletteCommandsAlt": "Befehlspalette öffnen (nur Befehle, alternativ)",
     "paletteCheckout": "Branch auschecken…",
     "paletteCreateBranch": "Branch anlegen…",
-    "paletteSwitchRepo": "Repository wechseln…"
+    "paletteSwitchRepo": "Repository wechseln…",
+    "commitFilterFiles": "Geänderte Dateien filtern",
+    "commitFilter": "Commits durchsuchen",
+    "focusCommitMessage": "Commit-Nachricht schreiben"
   },
   "settings": {
     "back": "Zurück",
@@ -2274,7 +2278,7 @@
       "empty": "Diese Git-Note ist leer."
     },
     "authorDate": "Autorzeit",
-    "metadata": "Metadaten anzeigen",
+    "metadata": "Metadaten",
     "explainCommit": "Erklären",
     "changedFiles": "Geänderte Dateien",
     "loadingDetails": "Lade Details …",
@@ -2287,15 +2291,14 @@
     "noTextChanges": "Keine Textänderungen",
     "noChangesInPanel": "Keine Änderungen",
     "emptyDiffHint": "Keine Textänderungen",
-    "selectAll": "Alle auswählen",
-    "partialSelected": "{{count}} ausgewählt",
     "newTagTitle": "Tag hinzufügen",
     "fileResetMenu": "Datei auf diesen Stand zurücksetzen",
     "binaryBadge": "Binär",
     "detailLoadFailed": "Details konnten nicht geladen werden.",
     "pickFileForDiff": "Klicke links auf eine Datei, um den Diff zu sehen.",
     "panelTitle": "Commit-Details",
-    "discardVerb": "Verwerfen"
+    "actions": "Commit-Aktionen",
+    "pickCommit": "Wähle einen Commit, um seine Änderungen zu sehen."
   },
   "commitTagDialog": {
     "dialogAria": "Tag auf Commit setzen",
@@ -2645,7 +2648,12 @@
     "loading": "Diff wird geladen …",
     "loadFailedTitle": "Diff konnte nicht geladen werden",
     "binaryHint": "Binärdatei – keine Textvorschau verfügbar.",
-    "noChangesTitle": "Keine Änderungen"
+    "noChangesTitle": "Keine Änderungen",
+    "renamedFrom": "Umbenannt von {{path}}",
+    "copiedFrom": "Kopiert von {{path}}",
+    "newFile": "Neue Datei",
+    "deletedFile": "Gelöschte Datei",
+    "fileModeChangedFrom": "Dateimodus geändert: {{before}} → {{after}}"
   },
   "media": {
     "modeSideBySide": "Nebeneinander",
@@ -3635,7 +3643,8 @@
     "starting": "Wird gestartet …",
     "cancel": "Abbrechen",
     "canceling": "Wird abgebrochen …",
-    "canceledToast": "Vorgang abgebrochen"
+    "canceledToast": "Vorgang abgebrochen",
+    "doneToast": "{{action}} abgeschlossen"
   },
   "explain": {
     "commitTitle": "Commit erklären",
@@ -5038,7 +5047,8 @@
     "movedInlineOnly": "Verschobener Code wird nur in der Inline-Ansicht hervorgehoben",
     "whitespaceOnly": "Keine Änderungen, wenn Leerzeichen ignoriert werden",
     "stagingDisabled": "Anzeigeoptionen aktiv – nur lesen. Stagen und Verwerfen nutzen den Original-Diff; Optionen ausschalten, um Hunks oder Zeilen zu stagen.",
-    "options": "Diff-Anzeigeoptionen"
+    "options": "Diff-Anzeigeoptionen",
+    "context": "Kontext: {{lines}} Zeilen"
   },
   "prMemory": {
     "summary": "{{reviewed}}/{{total}} geprüft",
@@ -6379,5 +6389,70 @@
     "videoTooLarge": "Das Video ist größer als 60 MB und wurde nicht gespeichert. Versuche es mit einem kleineren Repository.",
     "videoFailed": "Das Video konnte nicht erstellt werden: {{error}}",
     "videoUnsupported": "Die WebView dieses Systems kann keine Videos aufnehmen. Alles andere funktioniert."
+  },
+  "appMenu": {
+    "app": "l8git",
+    "settings": "Einstellungen…",
+    "services": "Dienste",
+    "hide": "l8git ausblenden",
+    "hideOthers": "Andere ausblenden",
+    "showAll": "Alle einblenden",
+    "quit": "l8git beenden",
+    "file": "Ablage",
+    "cloneRepo": "Repository klonen…",
+    "newRepo": "Neues Repository…",
+    "openRecent": "Zuletzt geöffnet",
+    "closeRepo": "Repository schließen",
+    "closeWindow": "Fenster schließen",
+    "edit": "Bearbeiten",
+    "undo": "Widerrufen",
+    "redo": "Wiederholen",
+    "cut": "Ausschneiden",
+    "copy": "Kopieren",
+    "paste": "Einsetzen",
+    "selectAll": "Alles auswählen",
+    "undoGit": "Letzte Git-Aktion rückgängig machen…",
+    "findInHistory": "Im Verlauf suchen",
+    "view": "Darstellung",
+    "pullRequests": "Pull Requests",
+    "commandLog": "Befehlsprotokoll",
+    "timeTravel": "Zeitreise",
+    "sideBySide": "Diff nebeneinander",
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
+    "actualSize": "Originalgröße",
+    "repository": "Repository",
+    "fetchOptions": "Fetch-Optionen",
+    "pullOptions": "Pull-Optionen",
+    "pushOptions": "Push-Optionen",
+    "stageAll": "Alles stagen",
+    "unstageAll": "Alles unstagen",
+    "editRemotes": "Remotes bearbeiten…",
+    "revealInFinder": "Im Finder zeigen",
+    "revealInExplorer": "Im Explorer anzeigen",
+    "revealInFileManager": "Im Dateimanager anzeigen",
+    "openInTerminal": "Im Terminal öffnen",
+    "openInEditor": "Im Editor öffnen",
+    "branch": "Branch",
+    "switchBranch": "Wechseln…",
+    "newBranch": "Neu…",
+    "renameBranch": "Umbenennen…",
+    "mergeBranch": "Mergen…",
+    "rebaseBranch": "Rebasen…",
+    "interactiveRebase": "Interaktives Rebase…",
+    "compare": "Vergleichen…",
+    "deleteBranch": "Löschen…",
+    "createPullRequest": "Pull Request erstellen…",
+    "commit": "Commit",
+    "writeMessage": "Commit-Nachricht schreiben",
+    "window": "Fenster",
+    "minimize": "Im Dock ablegen",
+    "zoomWindow": "Zoomen",
+    "fullscreen": "Vollbildmodus",
+    "bringAllToFront": "Alle nach vorne bringen",
+    "help": "Hilfe",
+    "helpCenter": "l8git-Hilfe",
+    "whatsNew": "Neuigkeiten",
+    "reportProblem": "Problem melden…"
   }
 }

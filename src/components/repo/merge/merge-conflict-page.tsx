@@ -218,7 +218,7 @@ export function MergeConflictPage({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+    <div data-transient className="fixed inset-0 z-50 flex flex-col bg-background">
       <AppHeader />
       <header className="flex items-center gap-3 border-b border-border bg-card px-4 py-2.5">
         <Button

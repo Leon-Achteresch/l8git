@@ -8,13 +8,13 @@
     [...root.querySelectorAll(selector)].find(element => visible(element) && predicate(element));
   const named = (selector, name, root) => find(selector, element =>
     (element.getAttribute('aria-label') || element.textContent.trim()) === name, root);
-  const trigger = () => named('button', 'Local Git note');
-  const region = () => document.getElementById(trigger()?.getAttribute('aria-controls'));
+  const detail = () => named('section', 'Commit details');
+  const region = () => detail() && named('section', 'Local Git note', detail());
   const note = () => find('pre', element => element.getAttribute('aria-label') === 'Local Git note', region() || document);
   const ref = () => region() && named('code', 'refs/notes/commits', region());
   const status = message => region() && named('[role="status"]', message, region());
   const tab = path => document.querySelector(`[data-repo-path="${CSS.escape(path)}"]`);
-  const metadata = testCase => find('button[title]', button => button.title === `${testCase.subject}\nShow metadata`);
+  const subject = testCase => detail() && find('h2', element => element.title === testCase.subject, detail());
   const steps = [];
   let operation = 'private storage and IPC scope';
   let reads = 0;
@@ -35,7 +35,7 @@
   };
 
   const details = async testCase => {
-    await wait(`collapsed detail for ${testCase.subject}`, () => metadata(testCase) && trigger()?.getAttribute('aria-expanded') === 'false' &&
+    await wait(`detail without a note for ${testCase.subject}`, () => subject(testCase) && !region() &&
       find('[data-file-path="fixture.txt"]', () => true));
     if (note() || ref()) throw new Error('Previous note is visible in a newly selected commit');
     await expectCount();
@@ -49,11 +49,12 @@
   };
 
   const reveal = async (kind, result) => {
-    operation = `explicit Notes disclosure for ${kind}`;
-    trigger().click();
+    operation = `explicit Notes menu entry for ${kind}`;
+    named('button', 'Commit actions', detail())
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    (await wait('Notes menu entry', () => named('[role="menuitemcheckbox"]', 'Local Git note'))).click();
     reads++;
     await wait(kind, result);
-    if (trigger().getAttribute('aria-expanded') !== 'true') throw new Error('Notes disclosure did not expand');
     await expectCount();
     steps.push(kind);
   };
@@ -76,7 +77,6 @@
     const sidebar = await wait('repository sidebar', () => document.querySelector('[data-testid="repository-sidebar"]'));
     (await wait('History tab', () => named('[role="tab"]', 'History', sidebar))).click();
     await inspect(cases.literal);
-    metadata(cases.literal).click();
     await wait('ordinary message and file diff', () => document.body.innerText.includes('Ordinary F42 commit body') &&
       document.body.innerText.includes(`${cases.literal.subject} patch line`));
     await expectCount();
@@ -87,7 +87,6 @@
         !document.body.innerText.includes(`${cases.literal.subject} patch line`)) {
       throw new Error('Note changed markup or displaced the normal commit details');
     }
-    metadata(cases.literal).click();
 
     await inspect(cases.missing);
     await reveal('missing mapping with source ref', () => ref() && status('No local note for this commit under this ref.'));

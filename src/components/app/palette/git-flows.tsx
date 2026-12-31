@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { invoke } from "@tauri-apps/api/core";
+import { toastGitDone } from "@/lib/git-toast";
 import { toast } from "sonner";
 import {
   Archive,
@@ -121,9 +122,11 @@ const ENGLISH_NAMES: Record<string, string> = {
 const COMMIT_PICK_LIMIT = 500;
 const icon = (Icon: typeof GitBranch) => <Icon className="size-3.5" />;
 
-function success(t: TFunction, output?: string) {
-  toast.success(output?.trim() || t("toolbar.actionSuccess"));
+function success(t: TFunction, output?: string, title = t("toolbar.actionSuccess")) {
+  toastGitDone(title, output);
 }
+
+const finished = (t: TFunction, action: string) => t("remoteProgress.doneToast", { action });
 
 function fail(error: unknown) {
   if (isRemoteCanceled(error)) return;
@@ -327,7 +330,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
         },
         run: ([from, to]) => {
           void invoke("rename_branch", { path, oldName: from, newName: to.trim() })
-            .then(() => store().reload(path))
+            .then(() => store().reload(path, true))
             .then(() => success(t))
             .catch(fail);
         },
@@ -389,7 +392,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
           return null;
         },
         run: ([name]) => {
-          void store().deleteRemoteBranch(path, name).then(out => success(t, out)).catch(remoteFail(t));
+          void store().deleteRemoteBranch(path, name).then(out => success(t, out, t("remoteDelete.toastSuccessFallback"))).catch(remoteFail(t));
         },
       },
     });
@@ -414,7 +417,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
             ctx.dialogs.merge(name);
             return;
           }
-          void store().mergeBranch(path, name).then(out => success(t, out)).catch(fail);
+          void store().mergeBranch(path, name).then(out => success(t, out, t("merge.toastSuccess"))).catch(fail);
         },
       },
     },
@@ -436,7 +439,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
             return;
           }
           void store().rebaseStart(path, name).then(result => {
-            if (result.status === "completed") success(t, result.message);
+            if (result.status === "completed") success(t, result.message, finished(t, "Rebase"));
             else toast.warning(result.message || t("palette.rebaseStopped"));
           }).catch(fail);
         },
@@ -577,7 +580,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
             ctx.dialogs.stash();
             return;
           }
-          void store().stashPush(path, message.trim() || undefined).then(out => success(t, out)).catch(fail);
+          void store().stashPush(path, message.trim() || undefined).then(out => success(t, out, t("stash.toastCreatedFallback"))).catch(fail);
         },
       },
     },
@@ -605,12 +608,12 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
         run: ([index]) => {
           const stash = stashByIndex(index);
           if (!stash) return;
-          const pending = action === "pop"
-            ? store().stashPop(path, stash.index, stash.hash)
+          const [pending, title] = action === "pop"
+            ? [store().stashPop(path, stash.index, stash.hash), t("stash.toastPopFallback")]
             : action === "apply"
-              ? store().stashApply(path, stash.index, stash.hash)
-              : store().stashDrop(path, stash.index, stash.hash).then(() => "");
-          void pending.then(out => success(t, out)).catch(fail);
+              ? [store().stashApply(path, stash.index, stash.hash), t("stash.toastApplyFallback")]
+              : [store().stashDrop(path, stash.index, stash.hash).then(() => ""), undefined];
+          void pending.then(out => success(t, out, title)).catch(fail);
         },
       },
     });
@@ -686,7 +689,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
           run: ([hash]) => {
             const commit = ctx.commits.find(entry => entry.hash === hash);
             const opts = (commit?.parents.length ?? 0) > 1 ? { mainline: 1 } : undefined;
-            void store().cherryPick(path, [hash], opts).then(out => success(t, out)).catch(fail);
+            void store().cherryPick(path, [hash], opts).then(out => success(t, out, finished(t, "Cherry-Pick"))).catch(fail);
           },
         },
       },
@@ -701,7 +704,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
           step: args => args.length > 0 ? null : pickCommit(t("palette.stepCommit")),
           run: ([hash]) => {
             const commit = ctx.commits.find(entry => entry.hash === hash);
-            void store().revertCommit(path, hash, (commit?.parents.length ?? 0) > 1).then(out => success(t, out)).catch(fail);
+            void store().revertCommit(path, hash, (commit?.parents.length ?? 0) > 1).then(out => success(t, out, t("commitRow.revertToast"))).catch(fail);
           },
         },
       },
@@ -739,7 +742,7 @@ export function buildGitFlows(ctx: GitFlowContext): GitFlowEntry[] {
               ctx.dialogs.reset(hash);
               return;
             }
-            void store().gitReset(path, hash, mode as "soft" | "mixed" | "hard", ctx.headHash ?? undefined).then(out => success(t, out)).catch(fail);
+            void store().gitReset(path, hash, mode as "soft" | "mixed" | "hard", ctx.headHash ?? undefined).then(out => success(t, out, finished(t, "Reset"))).catch(fail);
           },
         },
       },

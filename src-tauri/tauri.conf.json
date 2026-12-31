@@ -14,6 +14,7 @@
     "macOSPrivateApi": true,
     "windows": [
       {
+        "create": false,
         "title": "l8git",
         "width": 1280,
         "height": 832,
@@ -26,7 +27,8 @@
         "minWidth": 900,
         "minHeight": 600,
         "center": true,
-        "preventOverflow": true
+        "preventOverflow": true,
+        "acceptFirstMouse": true
       }
     ],
     "security": {

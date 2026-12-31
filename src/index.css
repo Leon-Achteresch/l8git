@@ -224,7 +224,7 @@
     --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
 
     --default-transition-timing-function: var(--ease-out-quint);
-    --default-transition-duration: 200ms;
+    --default-transition-duration: 100ms;
 }
 
 /*
@@ -444,31 +444,20 @@
     outline-offset: -2px;
     background: color-mix(in oklab, var(--foreground) 6%, transparent);
   }
-  :where([data-slot="tooltip-trigger"], abbr[title]) {
-    cursor: help;
+  :where(a, button, summary, select, label, [role="button"], [role="tab"], [role="option"], [role="treeitem"], [role="menuitem"]) {
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
   }
-  :where([aria-busy="true"]) {
-    cursor: progress;
-  }
-  :where(a[href]), :where(button), :where(summary), :where(select),
-  :where(input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"])),
-  :where([role="button"]), :where([role="link"]), :where([role="tab"]), :where([role="option"]), :where([role="treeitem"]),
-  :where([role="checkbox"]), :where([role="radio"]), :where([role="switch"]),
-  :where([role="menuitem"]), :where([role="menuitemcheckbox"]), :where([role="menuitemradio"]),
-  :where(label:has(input:is([type="checkbox"], [type="radio"], [type="file"]), [role="checkbox"], [role="radio"], [role="switch"])),
-  :where(:is([type="checkbox"], [type="radio"], [role="checkbox"], [role="radio"], [role="switch"]) + label) {
+  :where(a[href^="http"], [role="link"]) {
     cursor: pointer;
   }
-  :where(button, input, select, textarea):disabled,
-  :where(button, a, [role]):where([aria-disabled="true"]),
-  :where(label):has(:is([type="checkbox"], [type="radio"], [type="file"], [role="checkbox"], [role="radio"], [role="switch"]):disabled) {
-    cursor: not-allowed !important;
+  :where(header, nav, footer, legend, th, [role="toolbar"], [role="tablist"], [role="listbox"], [role="tree"], [role="grid"]) {
+    user-select: none;
+    -webkit-user-select: none;
   }
-  :where(button)[aria-busy="true"] {
-    cursor: progress !important;
-  }
-  [aria-roledescription="sortable"][aria-pressed="true"] {
-    cursor: grabbing !important;
+  :where(a, img) {
+    -webkit-user-drag: none;
   }
   ::selection {
     background: color-mix(in oklab, var(--git-branch) 28%, transparent);
@@ -641,6 +630,7 @@
 
 .terminal-viewport .xterm-viewport {
   overflow-y: auto !important;
+  background-color: transparent !important;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent) transparent;
 }
@@ -766,17 +756,17 @@ html[data-window-inactive="true"] .l8-shimmer {
   *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }
 
-html[data-animations="off"] *,
+html[data-animations="off"] :not(.animate-spin),
 html[data-animations="off"] *::before,
 html[data-animations="off"] *::after {
   animation-duration: 0.001ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.001ms !important;
+  transition: none !important;
   scroll-behavior: auto !important;
 }
 
@@ -785,6 +775,7 @@ html[data-animations="off"] *::after {
 :root[data-density="compact"] { --row-density: .8; }
 [data-density="compact"] [data-agent-overview-row] { padding-block: .625rem; }
 [hidden] { display: none !important; }
+html[data-picture] :is([data-sonner-toaster], [data-transient], [data-slot$="-overlay"], [data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"]) { display: none !important; }
 
 @keyframes l8-commit-pulse {
   0%, 100% {

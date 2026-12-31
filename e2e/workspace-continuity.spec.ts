@@ -41,6 +41,48 @@ test("history keeps its selected commit and scroll through panel and route switc
   await expect.poll(() => historyViewport(page).evaluate(node => node.scrollTop)).toBeCloseTo(offset, 0);
 });
 
+test("the history shows its rows together with the panel when it opens for the first time", async ({ page }) => {
+  await page.goto("/?scene=performance-app&layout=rail&lang=en");
+  await expect(page.getByTestId("files")).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => {
+    const rows: number[] = [];
+    Object.assign(window, { rows });
+    new MutationObserver(() => {
+      if (!rows.length && document.querySelector('input[aria-label="Commit message"]')) rows.push(document.querySelectorAll("[data-commit-hash]").length);
+    }).observe(document.body, { childList: true, subtree: true });
+    window.__L8GIT_PERF__!.ui.getState().setSidebarTab("history");
+  });
+  await expect(page.locator("[data-commit-hash]").first()).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { rows: number[] }).rows[0])).toBeGreaterThan(5);
+});
+
+test("the history comes back to the same commit when open details wrap its rows", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 832 });
+  await page.goto("/?scene=performance-app&layout=rail&lang=en");
+  await expect(page.getByTestId("files")).toBeVisible({ timeout: 15_000 });
+  const open = (tab: "commit" | "history") => page.evaluate(tab => window.__L8GIT_PERF__!.ui.getState().setSidebarTab(tab), tab);
+  const top = () => historyViewport(page).evaluate(node => {
+    const edge = node.getBoundingClientRect().top;
+    const rows = [...node.querySelectorAll<HTMLElement>("[data-commit-hash]")].map(row => ({ hash: row.dataset.commitHash, top: row.getBoundingClientRect().top - edge, bottom: row.getBoundingClientRect().bottom - edge }));
+    const first = rows.filter(row => row.bottom > 0).sort((a, b) => a.top - b.top)[0];
+    return { hash: first.hash, top: Math.round(first.top), height: Math.round(first.bottom - first.top) };
+  });
+  await open("history");
+  await expect(page.locator("[data-commit-hash]").first()).toBeVisible();
+  await historyViewport(page).evaluate(node => { node.scrollTop = 2000; });
+  await expect.poll(async () => (await top()).height).toBeGreaterThan(0);
+  await page.locator("[data-commit-hash]").nth(12).click();
+  await expect.poll(async () => (await top()).height).toBeGreaterThan(40);
+  await page.waitForTimeout(300);
+  const before = await top();
+
+  await open("commit");
+  await expect(page.getByTestId("files")).toBeVisible();
+  await open("history");
+  await expect(page.locator("[data-commit-hash]").first()).toBeVisible();
+  expect(await top()).toEqual(before);
+});
+
 test("history selections stay in their repository and disappear when a filter excludes them", async ({ page }) => {
   await openHistory(page);
   await page.locator(`[data-commit-hash="${hash(2)}"]`).click();

@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toastGitDone } from "@/lib/git-toast";
 import { WorktreeCard } from "./worktree-card";
 import { PulseIcon, SpinIcon } from "@/components/motion/kit";
 import { WorkflowHelpLink } from '@/components/help/workflow-help-link';
@@ -95,7 +95,7 @@ export function WorktreeList({
     setPruning(true);
     try {
       const out = await worktreePrune(path);
-      toast.success(out || t("worktree.cardPrunedFallback"));
+      toastGitDone(t("worktree.cardPrunedFallback"), out);
       onPrune();
     } catch (e) {
       toastError(String(e));

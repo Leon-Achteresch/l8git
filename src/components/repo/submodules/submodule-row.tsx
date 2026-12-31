@@ -59,7 +59,7 @@ export const SubmoduleRow = memo(function SubmoduleRow({
       variant="accent"
       active={selected}
       onClick={() => onSelect(entry.path)}
-      className="grid cursor-pointer grid-cols-[2fr_1fr_1fr_1fr_auto] gap-0 rounded-none px-0 py-0"
+      className="grid grid-cols-[2fr_1fr_1fr_1fr_auto] gap-0 rounded-none px-0 py-0"
       style={{ minHeight: 48 }}
     >
       {/* SUBMODUL */}

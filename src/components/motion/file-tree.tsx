@@ -366,7 +366,6 @@ export function FileTree({
               className={cn(
                 "group/file-tree relative flex h-9 w-full items-center gap-2 overflow-hidden rounded-lg pr-2 text-left text-sm text-muted-foreground outline-none",
                 "transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                "aria-disabled:cursor-not-allowed",
                 isSelected && "bg-muted font-medium text-foreground",
                 classNames?.item,
                 row.item.className,

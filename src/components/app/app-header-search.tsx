@@ -1,9 +1,10 @@
-import { lazy, startTransition, Suspense, useCallback, useState, type CSSProperties } from "react";
+import { lazy, startTransition, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { Button } from "@/components/ui/button";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
+import { useRepoActions } from "@/lib/repo-actions";
 import { useEverTrue } from "@/lib/use-ever-true";
 import { cn } from "@/lib/utils";
 import type { PaletteMode, PaletteRequest } from "./app-command-palette";
@@ -26,6 +27,13 @@ export function AppHeaderSearch({ variant = "pill" }: { variant?: "pill" | "wide
     if (used) update();
     else startTransition(update);
   }, [used]);
+  const requested = useRepoActions(s => s.paletteRequest);
+  useEffect(() => {
+    if (!requested) return;
+    useRepoActions.getState().clearPaletteRequest();
+    if (requested === "close") setOpen(false);
+    else show(requested.mode, requested.flowId);
+  }, [requested, show]);
   const toggle = (mode: PaletteMode) => () => {
     if (open && request.mode === mode) setOpen(false);
     else show(mode);

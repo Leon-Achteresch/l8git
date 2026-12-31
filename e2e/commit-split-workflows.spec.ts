@@ -70,7 +70,7 @@ test('the actual split dialog creates two reviewed groups with one checked RPC e
 test('a disabled menu trigger stays closed when pressed', async ({ page }) => {
   const { dialog } = await openSplit(page);
   const trigger = dialog.locator('button[aria-haspopup="menu"]:disabled').first();
-  await expect(trigger).toHaveCSS('cursor', 'not-allowed');
+  await expect(trigger).toHaveCSS('cursor', 'default');
   await trigger.click({ force: true });
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('menu')).toHaveCount(0);
