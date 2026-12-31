@@ -46,6 +46,20 @@ test('a dialog opened from a commit takes the focus, keeps it and gives it back'
   await expect(details(page).getByRole('heading').first()).not.toHaveText(opened);
 });
 
+test('every dialog dims the page behind it', async ({ page }) => {
+  await open(page);
+  const dimmed = page.locator('[data-slot="dialog-overlay"]');
+  await page.keyboard.press('ControlOrMeta+K');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(dimmed).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.keyboard.press('Escape');
+  await expect(dimmed).toHaveCount(0);
+  await commits(page).nth(3).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Branch from here', exact: true }).click();
+  await expect(newBranch(page)).toBeVisible();
+  await expect(dimmed).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
 test('Escape in an open list closes only the list', async ({ page }) => {
   await branchFromCommit(page);
   const base = newBranch(page).getByRole('combobox');

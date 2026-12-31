@@ -85,7 +85,7 @@ function DialogClose({
 }
 
 function DialogOverlay({
-  className = "bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
+  className,
   instant = false,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Overlay> & { instant?: boolean }) {
@@ -118,7 +118,7 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
-  overlayClassName,
+  overlayClassName = "bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
   instant = false,
   ...props
 }: ContentProps & {
