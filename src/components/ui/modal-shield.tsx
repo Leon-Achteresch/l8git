@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 function isHidden(element: Element) {
   const value = element.getAttribute("aria-hidden")
@@ -42,6 +42,12 @@ export function useReturnFocus({ onOpenAutoFocus, onCloseAutoFocus }: AutoFocusP
   }
 }
 
+export function useCloseTooltips(open: boolean | undefined) {
+  useEffect(() => {
+    if (open) document.dispatchEvent(new CustomEvent("tooltip.open"))
+  }, [open])
+}
+
 export function ModalShield({ active }: { active: boolean }) {
   const markerRef = useRef<HTMLSpanElement>(null)
   const [opener] = useState(() => document.activeElement)
@@ -77,12 +83,14 @@ export function ModalShield({ active }: { active: boolean }) {
       hidden = background.filter((element) => !isHidden(element))
       for (const element of hidden) element.setAttribute("aria-hidden", "true")
     }
-    const onFocusIn = ({ target }: FocusEvent) => {
+    const onFocusIn = (event: FocusEvent) => {
+      const { target } = event
       if (!(target instanceof HTMLElement)) return
       if (content.contains(target)) {
         lastFocusRef.current = target
         if (!background.length) shield()
       } else if (background.some((element) => element.contains(target))) {
+        event.stopPropagation()
         if (!returnFocusRef.current?.isConnected) returnFocusRef.current = target
         const last = lastFocusRef.current
         const back = last?.isConnected ? last : content
@@ -90,13 +98,13 @@ export function ModalShield({ active }: { active: boolean }) {
       }
     }
 
-    document.addEventListener("focusin", onFocusIn)
+    document.addEventListener("focusin", onFocusIn, true)
     if (inside) {
       lastFocusRef.current = current as HTMLElement
       shield()
     } else lastFocusRef.current?.focus({ preventScroll: true })
     return () => {
-      document.removeEventListener("focusin", onFocusIn)
+      document.removeEventListener("focusin", onFocusIn, true)
       for (const element of hidden) element.removeAttribute("aria-hidden")
     }
   }, [active, opener])

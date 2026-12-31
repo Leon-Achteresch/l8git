@@ -5,7 +5,7 @@ import { AnimatePresence, m } from "motion/react"
 import { useCloseOnRepoSwitch } from "@/lib/open-layers"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { useReturnFocus } from "@/components/ui/modal-shield"
+import { useCloseTooltips, useReturnFocus } from "@/components/ui/modal-shield"
 import {
   createOpenContext,
   overlayTransition,
@@ -90,6 +90,7 @@ function AlertDialogContent({
 }) {
   const isOpen = useAlertDialogOpen()
   const returnFocus = useReturnFocus(props)
+  useCloseTooltips(isOpen)
   return (
     <AnimatePresence>
       {isOpen ? (

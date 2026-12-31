@@ -8,7 +8,7 @@ import { AnimatePresence, m } from "motion/react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
-import { ModalShield, useReturnFocus } from "@/components/ui/modal-shield"
+import { ModalShield, useCloseTooltips, useReturnFocus } from "@/components/ui/modal-shield"
 import {
   createOpenContext,
   overlayTransition,
@@ -129,6 +129,7 @@ function DialogContent({
   const open = useDialogOpen()
   const shielded = React.useContext(ShieldedContext)
   const returnFocus = useReturnFocus(props)
+  useCloseTooltips(open)
   const { t } = useTranslation()
   return (
     <AnimatePresence>

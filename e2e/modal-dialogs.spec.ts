@@ -60,6 +60,31 @@ test('every dialog dims the page behind it', async ({ page }) => {
   await expect(dimmed).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
+test('no tooltip of the page lies above a dialog', async ({ page }) => {
+  await page.goto('/?scene=compare-qualified&layout=rail&lang=en&menu=html');
+  const repository = page.locator('[data-repo-path="/tmp/l8git-compare-other"]');
+  await repository.click({ button: 'right' });
+  const entry = page.getByRole('menuitem', { name: 'Show language stats', exact: true });
+  await entry.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(entry).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(repository).toBeFocused();
+});
+
+test('a dialog opened by a shortcut closes the tooltip under the mouse', async ({ page }) => {
+  await open(page);
+  const tooltip = page.locator('[data-slot="tooltip-content"]');
+  await page.locator('[data-repo-path]').first().hover();
+  await expect(tooltip).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+K');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(tooltip).toHaveCount(0);
+});
+
 test('Escape in an open list closes only the list', async ({ page }) => {
   await branchFromCommit(page);
   const base = newBranch(page).getByRole('combobox');
