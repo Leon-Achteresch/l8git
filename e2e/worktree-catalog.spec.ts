@@ -164,7 +164,7 @@ test('large worktree catalogs search all entries, preserve the filter in details
   await expect(page.getByText('Copying failed', { exact: true })).toBeVisible();
   expect(await requests(page)).toEqual([linked, linked]);
   await switchRepo(page, other);
-  await expect(filter).toHaveCount(0);
+  await expect(filter).toHaveValue('');
   await expect(row(page, 'l8git-catalog-other')).toBeVisible();
   await expect(copyPath).toHaveCount(0);
 });
