@@ -1,8 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import type { FileDiffPayload } from "@/components/repo/commit/commit-inspect-diff";
-import type { CommitChangedFile } from "@/components/repo/commit/commit-inspect-file-item";
 import { useRepoStore } from "@/lib/repo-store";
+
+export type CommitChangedFile = {
+  untracked?: boolean;
+  previous_path?: string | null;
+  path: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+};
 
 export type CommitDetails = {
   header: string;

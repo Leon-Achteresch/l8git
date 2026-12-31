@@ -253,7 +253,7 @@ export function CommitInspectDetail({
       tabIndex={-1}
       aria-busy={(loading && !payload) || undefined}
       aria-label={t("commitInspect.panelTitle")}
-      className="flex h-full min-w-0 flex-col overflow-hidden bg-background outline-none"
+      className="[container-type:size] flex h-full min-w-0 flex-col overflow-hidden bg-background outline-none"
     >
       <CommitInspectSummary
         path={path}

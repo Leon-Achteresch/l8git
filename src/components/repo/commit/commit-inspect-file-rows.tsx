@@ -24,7 +24,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import type { CommitChangedFile } from "./commit-inspect-file-item";
+import type { CommitChangedFile } from "@/lib/commit-details";
 import { FilePathLabel, PATH_DETAIL } from "./file-path-label";
 import { GIT_TONE } from "./git-tone";
 
@@ -244,6 +244,7 @@ const InspectFileRow = memo(function InspectFileRow({
           <span className={PATH_DETAIL}>{t("pr.previousPath", { path: file.previous_path })}</span>
         )}
       </FilePathLabel>
+      {file.untracked && <span className="shrink-0 text-xs text-muted-foreground">{t("audit.untracked")}</span>}
       {!statsUnavailable && (
         <span className="flex shrink-0 gap-1.5 text-xs tabular-nums">
           {file.binary ? (

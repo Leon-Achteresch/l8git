@@ -34,6 +34,11 @@ describe("responsive repository workspace", () => {
     expect(commitPanelOrientation(721, 1, "vertical")).toBe("vertical");
     expect(commitPanelOrientation(744, 1, "vertical")).toBe("horizontal");
   });
+  it("lets the commit details stay side by side in a narrower pane", () => {
+    expect(commitPanelOrientation(479, 1, "horizontal", 480)).toBe("vertical");
+    expect(commitPanelOrientation(504, 1, "vertical", 480)).toBe("horizontal");
+    expect(commitPanelOrientation(600, 1.5, "horizontal", 480)).toBe("vertical");
+  });
   it("rejects corrupt or incomplete saved panel ratios", () => {
     for (const raw of ["{", "null", "[]", '{"files":32}', '{"files":0,"diff":100}', '{"files":"32","diff":68}', '{"files":32,"diff":20}']) {
       expect(readCommitPanelLayout(raw)).toBeNull();

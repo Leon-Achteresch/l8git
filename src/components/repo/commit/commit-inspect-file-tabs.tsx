@@ -11,7 +11,7 @@ import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useDefaultLayout, type GroupImperativeHandle } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
-import type { CommitChangedFile } from "./commit-inspect-file-item";
+import type { CommitChangedFile } from "@/lib/commit-details";
 import { InspectFileRows, ROW_HEIGHT_PX, type InspectFileRowsHandle } from "./commit-inspect-file-rows";
 import { GIT_TONE } from "./git-tone";
 
@@ -23,6 +23,7 @@ const LAYOUTS = {
   horizontal: { id: LAYOUT_ID, sizes: { cifiles: 26, cidiff: 74 } },
   vertical: { id: "l8git.commit-inspect-split.stacked.v1", sizes: { cifiles: 32, cidiff: 68 } },
 } as const;
+const SIDE_BY_SIDE_PX = 480;
 const LIST_CHROME_PX = 44;
 const FILTER_CHROME_PX = 34;
 
@@ -57,7 +58,7 @@ export function CommitInspectFileTabs({
   const orientationRef = useRef<CommitPanelOrientation>("horizontal");
   const { width } = useContainerSize(splitRef);
   const scale = workspaceScale(useWorkspacePrefs((s) => s.uiScale));
-  const orientation = commitPanelOrientation(width, scale, orientationRef.current);
+  const orientation = commitPanelOrientation(width, scale, orientationRef.current, SIDE_BY_SIDE_PX);
   const stacked = orientation === "vertical";
   const layout = useDefaultLayout({ id: LAYOUTS[orientation].id, storage: localStorage, onlySaveAfterUserInteractions: true });
   const sizes = layout.defaultLayout ?? LAYOUTS[orientation].sizes;
@@ -81,6 +82,7 @@ export function CommitInspectFileTabs({
     () => filterable ? filterChangedFiles(files, query) : files,
     [files, filterable, query],
   );
+  const filtering = filterable && query.trim() !== "";
   const listRef = useRef<InspectFileRowsHandle>(null);
   const listHeight = (LIST_CHROME_PX + (filterable ? FILTER_CHROME_PX : 0) + Math.max(1, files.length) * ROW_HEIGHT_PX) * scale;
 
@@ -101,7 +103,9 @@ export function CommitInspectFileTabs({
         className="flex min-h-0 min-w-0 flex-col"
       >
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 text-xs font-medium tabular-nums">
-          <span className="truncate" title={t("commitInspect.changedFiles")}>{t("commitHover.files", { count: files.length })}</span>
+          <span className="truncate" title={t("commitInspect.changedFiles")} role={filtering ? "status" : undefined}>
+            {filtering ? `${visibleFiles.length}/${files.length}` : t("commitHover.files", { count: files.length })}
+          </span>
           {!statsUnavailable && additions + deletions > 0 && (
             <span className="flex shrink-0 gap-1.5">
               <span className={GIT_TONE.added}>+{additions}</span>
@@ -122,7 +126,7 @@ export function CommitInspectFileTabs({
         <InspectFileRows
           ref={listRef}
           files={visibleFiles}
-          empty={files.length === 0 ? t("commitInspect.noFilesInCommit") : t("common.noResults")}
+          empty={t(files.length === 0 ? "commitInspect.noFilesInCommit" : "commitPanel.noMatchesTitle")}
           label={t("commitInspect.changedFiles")}
           statsUnavailable={statsUnavailable}
           selectedFile={selectedFile}

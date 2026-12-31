@@ -1,19 +1,12 @@
-import { FileFilterInput } from "@/components/repo/file-filter-input";
-import { filterChangedFiles } from "@/lib/file-path-filter";
 import { Button } from "@/components/ui/button";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable";
+import { KeepWhileLoading } from "@/components/ui/keep-while-loading";
 import { CommitInspectDiff, type FileDiffPayload } from "@/components/repo/commit/commit-inspect-diff";
-import { CommitInspectFileList } from "@/components/repo/commit/commit-inspect-file-list";
-import type { CommitChangedFile } from "@/components/repo/commit/commit-inspect-file-item";
+import { CommitInspectFileTabs } from "@/components/repo/commit/commit-inspect-file-tabs";
 import { CommitInspectHeader } from "@/components/repo/commit/commit-inspect-header";
 import { CommitInspectMessage } from "@/components/repo/commit/commit-inspect-message";
+import { firstShownFile, type CommitChangedFile } from "@/lib/commit-details";
 import { toastError } from "@/lib/error-toast";
 import { invoke } from "@tauri-apps/api/core";
-import { writeLocalStorageDebounced } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,8 +14,6 @@ import { SpinIcon, pulseKeyframes, pulseTransition } from "@/components/motion/k
 import { m } from "motion/react";
 
 type InspectPayload = { header: string; files: CommitChangedFile[] };
-
-const innerLayoutKey = "l8git.stash-inspect-inner.v1";
 
 export function StashInspectDetail({
   path,
@@ -44,7 +35,6 @@ export function StashInspectDetail({
   const [failed, setFailed] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const visibleFiles = useMemo(() => filterChangedFiles(payload?.files ?? [], query), [payload, query]);
   const selectedEntry = useMemo(() => payload?.files.find(file => file.path === selectedFile), [payload, selectedFile]);
   const previousFile = selectedEntry?.previous_path ?? undefined;
   const diffKey = JSON.stringify([path, expectedHash ?? stashIndex, selectedFile, previousFile]);
@@ -54,17 +44,6 @@ export function StashInspectDetail({
   const fileDiff = diffState.key === diffKey ? diffState.data : null;
   const diffLoading = !!selectedFile && (diffState.key !== diffKey || diffState.loading);
   const diffFailed = diffState.key === diffKey && diffState.failed;
-  const [defaultInnerLayout] = useState<Record<string, number> | undefined>(
-    () => {
-      const raw = localStorage.getItem(innerLayoutKey);
-      if (!raw) return undefined;
-      try {
-        return JSON.parse(raw) as Record<string, number>;
-      } catch {
-        return undefined;
-      }
-    },
-  );
 
   const loadInspect = useCallback(async () => {
     if (stashIndex == null) {
@@ -82,7 +61,9 @@ export function StashInspectDetail({
         index: stashIndex,
         expectedHash,
       });
-      if (inspectEpoch.current === epoch) setPayload(out);
+      if (inspectEpoch.current !== epoch) return;
+      setPayload(out);
+      setSelectedFile(current => firstShownFile(out.files, current)?.path ?? null);
     } catch (e) {
       if (inspectEpoch.current !== epoch) return;
       setFailed(true);
@@ -174,63 +155,32 @@ export function StashInspectDetail({
             {payload?.header ? (
               <CommitInspectMessage message={payload.header} />
             ) : null}
-            <div className="flex min-h-0 flex-1 flex-col bg-muted/5">
-              <ResizablePanelGroup
-                orientation="horizontal"
-                id="stash-inspect-inner"
-                className="min-h-0 flex-1"
-                defaultLayout={defaultInnerLayout}
-                onLayoutChanged={(layout) => writeLocalStorageDebounced(innerLayoutKey, JSON.stringify(layout))}
+            {payload && (
+              <CommitInspectFileTabs
+                files={payload.files}
+                selectedFile={selectedFile}
+                onSelectFile={setSelectedFile}
+                query={query}
+                onQueryChange={setQuery}
               >
-                <ResizablePanel
-                  id="sifiles"
-                  defaultSize="34%"
-                  minSize="14%"
-                  maxSize="78%"
-                  className="flex min-h-0 flex-col"
-                >
-                  {payload && payload.files.length >= 6 && (
-                    <div className="flex shrink-0 items-center gap-1.5 px-2 pt-1.5">
-                      <FileFilterInput
-                        className="min-w-0 flex-1"
-                        value={query}
-                        onChange={setQuery}
-                        onPickFirstMatch={() => { if (visibleFiles[0]) setSelectedFile(visibleFiles[0].path); }}
-                      />
-                      {query.trim() && <span role="status" className="text-xs tabular-nums text-muted-foreground">{visibleFiles.length}/{payload.files.length}</span>}
-                    </div>
-                  )}
-                  <CommitInspectFileList
-                    files={visibleFiles}
-                    filterQuery={query}
-                    selectedFile={selectedFile}
-                    onSelectFile={setSelectedFile}
-                  />
-                </ResizablePanel>
-                <ResizableHandle
-                  withHandle
-                  className="w-1.5 bg-transparent transition-colors hover:bg-primary/20 active:bg-primary/40"
-                />
-                <ResizablePanel
-                  id="sidiff"
-                  defaultSize="66%"
-                  minSize="22%"
-                  className="flex min-h-0 flex-col"
-                >
-                  <CommitInspectDiff
-                    repoPath={path}
-                    commitHash={expectedHash ?? `stash@{${stashIndex}}`}
-                    previousFile={previousFile}
-                    stashSource={selectedEntry?.untracked ? "untracked" : "tracked"}
-                    stats={selectedEntry?.binary ? undefined : selectedEntry}
-                    selectedFile={selectedFile}
-                    fileDiff={fileDiff}
-                    loading={diffLoading}
-                    failed={diffFailed}
-                  />
-                </ResizablePanel>
-              </ResizablePanelGroup>
-            </div>
+                {payload.files.length > 0 && (
+                  <KeepWhileLoading loading={diffLoading}>
+                    <CommitInspectDiff
+                      key={diffKey}
+                      repoPath={path}
+                      commitHash={expectedHash ?? `stash@{${stashIndex}}`}
+                      previousFile={previousFile}
+                      stashSource={selectedEntry?.untracked ? "untracked" : "tracked"}
+                      stats={selectedEntry?.binary ? undefined : selectedEntry}
+                      selectedFile={selectedFile}
+                      fileDiff={fileDiff}
+                      loading={diffLoading}
+                      failed={diffFailed}
+                    />
+                  </KeepWhileLoading>
+                )}
+              </CommitInspectFileTabs>
+            )}
           </div>
         )}
       </div>
