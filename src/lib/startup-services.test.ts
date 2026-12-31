@@ -5,7 +5,7 @@ const armNotifications = vi.fn();
 const armStartupMemory = vi.fn();
 const invoke = vi.fn(async (_command: string) => {});
 const removeCover = vi.fn();
-const busy = vi.fn((): object | null => null);
+const busy = vi.fn((_selector: string): object | null => null);
 const startAppMenu = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke }));
 vi.mock("@/lib/app-updater", () => ({ checkForAppUpdate }));
@@ -186,7 +186,7 @@ describe("startup services", () => {
       busy.mockReturnValue(null);
     });
 
-    it("reaches the row at once and shows the live view without waiting for the old details", async () => {
+    it("reaches the row at once and shows the live view together with its details", async () => {
       const { scheduleStartupServices } = await import("./startup-services");
       loading = false;
       scheduleStartupServices();
@@ -194,6 +194,18 @@ describe("startup services", () => {
       expect(window).not.toHaveProperty("__L8GIT_PRESS__");
       paint();
       paint();
+      expect(seen).toEqual(["mousedown 7", "focus"]);
+      busy.mockImplementation((selector: string) => (selector.includes("data-diff-scroller") ? null : {}));
+      paint();
+      paint();
+      expect(seen).toEqual(["mousedown 7", "focus", "shown"]);
+    });
+
+    it("shows the live view soon after the press even when the details take long", async () => {
+      const { scheduleStartupServices } = await import("./startup-services");
+      loading = false;
+      scheduleStartupServices();
+      for (let i = 0; i < 12; i++) paint();
       expect(seen).toEqual(["mousedown 7", "focus", "shown"]);
     });
 
@@ -204,6 +216,8 @@ describe("startup services", () => {
       for (let i = 0; i < 5; i++) paint();
       expect(seen).toEqual(["scroll"]);
       loading = false;
+      paint();
+      busy.mockReturnValue(null);
       paint();
       paint();
       expect(seen).toEqual(["scroll", "mousedown 7", "focus", "shown"]);

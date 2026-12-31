@@ -21,6 +21,7 @@ type RepoViewState = {
     collapsedFolders: ReadonlySet<string>;
   };
   historyScroll?: ScrollPosition;
+  historyRows?: { context: string; heights: ReadonlyMap<string, number> };
   filesScroll?: ScrollPosition;
 };
 
@@ -54,16 +55,32 @@ export function rememberedCommitFile(path: string, commit: string) {
   return saved?.commit === commit ? saved.file : undefined;
 }
 
+const beforePack = new Set<() => void>();
+
+export function onPackRepoView(save: () => void): () => void {
+  beforePack.add(save);
+  return () => void beforePack.delete(save);
+}
+
+function pack(_: string, value: unknown) {
+  if (value instanceof Set) return { set: [...value] };
+  return value instanceof Map ? { map: [...value] } : value;
+}
+
 export function packRepoViewState(path: string): string | null {
+  for (const save of beforePack) save();
   const view = views.get(path);
-  return view
-    ? JSON.stringify({ path, view }, (_, value) => (value instanceof Set ? { set: [...value] } : value))
-    : null;
+  return view ? JSON.stringify({ path, view }, pack) : null;
+}
+
+function unpack(_: string, value: { set?: unknown; map?: unknown } | null) {
+  if (Array.isArray(value?.set)) return new Set(value.set);
+  return Array.isArray(value?.map) ? new Map(value.map) : value;
 }
 
 export function unpackRepoViewState(packed: string) {
   try {
-    const { path, view } = JSON.parse(packed, (_, value) => (Array.isArray(value?.set) ? new Set(value.set) : value));
+    const { path, view } = JSON.parse(packed, unpack);
     saveRepoViewState(path, view);
   } catch (error) {
     console.warn("[l8git] Could not restore the last view", error);

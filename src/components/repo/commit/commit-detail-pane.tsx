@@ -58,7 +58,7 @@ export function CommitDetailPane({
 
   const current = shown?.commitHash === commitHash;
   return (
-    <div aria-busy={!current || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div aria-busy={!current || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {shown && (
         <CommitInspectDetail
           path={path}

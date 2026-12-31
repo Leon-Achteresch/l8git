@@ -39,6 +39,7 @@ import {
   createHistoryRowObserver,
 } from "./history-row-measurement";
 import { HistoryVirtualRow } from "./history-virtual-row";
+import { rememberedRowHeights, useRememberRowHeights } from "./remembered-row-heights";
 import { exportCommitPatches, oldestFirst, patchFilesSupported } from "@/lib/patches";
 import { toastError } from "@/lib/error-toast";
 import { toast } from "sonner";
@@ -350,8 +351,12 @@ export function CommitList({
     [viewContext, searchActive, searchEpoch, showCommitDateGroups, uiScale],
   );
   const rangeExtractor = useSteadyRange();
+  const [initialMeasurementsCache] = useState(() =>
+    rememberedRowHeights(path, scrollContext, flatItems.length, getItemKey),
+  );
   const virtualizer = useVirtualizer({
     ...historyViewport,
+    initialMeasurementsCache,
     count: flatItems.length,
     rangeExtractor,
     initialOffset: () => readRepoScroll(path, "historyScroll", scrollContext),
@@ -369,6 +374,7 @@ export function CommitList({
     getItemKey,
   });
   useRememberedRepoScroll(scrollerRef, path, "historyScroll", scrollContext, flatItems.length);
+  useRememberRowHeights(virtualizer, path, scrollContext, estimateHistoryRowHeight(uiScale));
   const rowObserver = useMemo(
     () =>
       createHistoryRowObserver((index, height, key) => {

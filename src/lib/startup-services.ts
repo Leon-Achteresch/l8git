@@ -3,6 +3,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { releaseHeldPress } from "@/lib/startup-view";
 
 const MAX_HOLD_FRAMES = 60;
+const PRESS_HOLD_FRAMES = 9;
+const LOADING = '[aria-busy="true"]';
+const LOADING_CONTENT = `${LOADING}:not([data-diff-scroller])`;
 
 let started = false;
 let scheduled = false;
@@ -72,10 +75,18 @@ export function scheduleStartupServices(): () => void {
     restore = undefined;
     acted = true;
   };
-  const settle = (framesLeft: number) => {
+  let framesLeft = MAX_HOLD_FRAMES;
+  let loading = LOADING;
+  const passPress = () => {
+    if (!releaseHeldPress()) return;
+    restore = undefined;
+    framesLeft = PRESS_HOLD_FRAMES;
+    loading = LOADING_CONTENT;
+  };
+  const settle = () => {
     frame = requestAnimationFrame(() => {
-      if (releaseHeldPress()) act();
-      if (framesLeft > 0 && !acted && document.querySelector('[aria-busy="true"]')) return settle(framesLeft - 1);
+      passPress();
+      if (framesLeft-- > 0 && !acted && document.querySelector(loading)) return settle();
       restore?.();
       restore = undefined;
       frame = requestAnimationFrame(() => {
@@ -88,8 +99,8 @@ export function scheduleStartupServices(): () => void {
   };
   for (const type of ["contextmenu", "keydown"]) addEventListener(type, act, { capture: true, once: true, signal: input.signal });
   if (restore) restore();
-  else if (releaseHeldPress()) act();
-  settle(MAX_HOLD_FRAMES);
+  else passPress();
+  settle();
   return () => {
     disposed = true;
     scheduled = false;
