@@ -1,4 +1,4 @@
-import { PageHeader } from "@/components/app/shell/page-header";
+import { AppHeader } from "@/components/app/app-header";
 import { saveBytes } from "@/components/repo/github-ci/ci-shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,7 +13,7 @@ import { toastError } from "@/lib/error-toast";
 import { repoLabel, useRepoStore } from "@/lib/repo-store";
 import { router } from "@/lib/router";
 import { useUiStore } from "@/lib/ui-store";
-import { History, Loader2, Video } from "lucide-react";
+import { History, Loader2, Telescope, Video, X } from "lucide-react";
 import { useReducedMotionConfig } from "motion/react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -104,16 +104,23 @@ export function TimeTravelPage({ path, onClose }: { path: string; onClose: () =>
 
   return (
     <section ref={page} tabIndex={-1} aria-label={t("timeTravel.title")} data-time-travel data-transient className="fixed inset-0 z-50 flex flex-col bg-background outline-none">
-      <PageHeader
-        title={t("timeTravel.title")}
-        detail={
-          state.kind === "ready"
-            ? t(state.history.truncated ? "timeTravel.subtitleTruncated" : "timeTravel.subtitle", { repo: repoLabel(path), count: state.history.commits.length })
-            : repoLabel(path)
-        }
-        closeLabel={t("common.close")}
-        onClose={onClose}
-      />
+      <AppHeader />
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/40 px-4 py-2.5">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <Telescope className="size-4" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-semibold tracking-tight">{t("timeTravel.title")}</h2>
+          <p className="truncate text-[0.6875rem] text-muted-foreground">
+            {state.kind === "ready"
+              ? t(state.history.truncated ? "timeTravel.subtitleTruncated" : "timeTravel.subtitle", { repo: repoLabel(path), count: state.history.commits.length })
+              : repoLabel(path)}
+          </p>
+        </div>
+        <Button type="button" variant="ghost" size="icon-sm" className="ml-auto" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
+          <X className="size-4" />
+        </Button>
+      </div>
 
       {state.kind === "ready" && state.history.commits.length > 0 ? (
         <TimeTravelPlayer
