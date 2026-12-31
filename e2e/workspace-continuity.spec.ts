@@ -41,6 +41,21 @@ test("history keeps its selected commit and scroll through panel and route switc
   await expect.poll(() => historyViewport(page).evaluate(node => node.scrollTop)).toBeCloseTo(offset, 0);
 });
 
+test("the history shows its rows together with the panel when it opens for the first time", async ({ page }) => {
+  await page.goto("/?scene=performance-app&layout=rail&lang=en");
+  await expect(page.getByTestId("files")).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => {
+    const rows: number[] = [];
+    Object.assign(window, { rows });
+    new MutationObserver(() => {
+      if (!rows.length && document.querySelector('input[aria-label="Commit message"]')) rows.push(document.querySelectorAll("[data-commit-hash]").length);
+    }).observe(document.body, { childList: true, subtree: true });
+    window.__L8GIT_PERF__!.ui.getState().setSidebarTab("history");
+  });
+  await expect(page.locator("[data-commit-hash]").first()).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { rows: number[] }).rows[0])).toBeGreaterThan(5);
+});
+
 test("history selections stay in their repository and disappear when a filter excludes them", async ({ page }) => {
   await openHistory(page);
   await page.locator(`[data-commit-hash="${hash(2)}"]`).click();

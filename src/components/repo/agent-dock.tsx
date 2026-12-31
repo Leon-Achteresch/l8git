@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button";
 import { ChevronDown, SquareTerminal } from "lucide-react";
-import { m } from "motion/react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -54,10 +53,7 @@ export function AgentDock({ path }: { path: string }) {
   };
 
   return (
-    <m.div
-      initial={{ y: 16, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.6 }}
+    <div
       className="pointer-events-auto z-30 my-2 flex max-w-full shrink-0 self-center items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-background/80 p-1 shadow-sm"
     >
       <DockButton
@@ -113,7 +109,7 @@ export function AgentDock({ path }: { path: string }) {
           </DockButton>
         </>
       )}
-    </m.div>
+    </div>
   );
 }
 

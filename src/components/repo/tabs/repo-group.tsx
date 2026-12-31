@@ -328,6 +328,7 @@ function RepoGroup({
             >
               <m.span
                 className="flex shrink-0 items-center justify-center"
+                initial={false}
                 animate={{ rotate: collapsed ? 0 : 90 }}
                 transition={{ type: "spring", stiffness: 600, damping: 32 }}
               >

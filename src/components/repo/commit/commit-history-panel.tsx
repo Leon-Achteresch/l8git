@@ -55,6 +55,8 @@ const EMPTY_BRANCHES: Branch[] = [];
 
 export type CommitSelectMode = 'single' | 'toggle' | 'range';
 
+let panelSeen = false;
+
 function isInputFocused(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   return !!el?.closest(
@@ -73,7 +75,10 @@ export function CommitHistoryPanel({
   const branches = useRepoStore(s => s.repos[path]?.branches ?? EMPTY_BRANCHES);
   const selectedBranchNames =
     useUiStore(s => s.branchFilterByPath[path]) ?? EMPTY_BRANCH_SET;
-  const [listSteps] = useState(() => (hasRepoViewState(path) ? 1 : 0));
+  const [listSteps] = useState(() => (panelSeen && hasRepoViewState(path) ? 1 : 0));
+  useEffect(() => {
+    panelSeen = true;
+  }, []);
   const [savedSelection] = useState(() => readRepoViewState(path).historySelection);
   const [selectedHash, setSelectedHash] = useState<string | null>(savedSelection?.selectedHash ?? null);
   const [selectedHashes, setSelectedHashes] =
