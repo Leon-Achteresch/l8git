@@ -187,51 +187,22 @@ export function BranchRowMenuContent({
   const showRemoteDelete = branch.is_remote && !branch.is_current;
   const showLocalSwitch = !branch.is_remote && !branch.is_current;
   const showDelete = !!onDelete && !branch.is_remote;
+  const hasLegacyItems =
+    showLocalSwitch ||
+    showRemoteCheckout ||
+    showRemoteDelete ||
+    !!(showDelete && onDelete);
 
   return (
     <ContextMenuContent
       onCloseAutoFocus={onCloseAutoFocus}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {showLocalSwitch && (
-        <ContextMenuItem
-          onSelect={() => {
-            void (async () => {
-              try {
-                await useRepoStore.getState().checkoutBranch(path, branch.name);
-              } catch (e) {
-                toastError(String(e));
-              }
-            })();
-          }}
-        >
-          <GitBranch className="h-3.5 w-3.5" />
-          {t("branch.menuCheckout")}
-        </ContextMenuItem>
-      )}
-      {showRemoteCheckout && (
-        <ContextMenuItem
-          onSelect={() => window.requestAnimationFrame(() => onRemoteCheckout(branch))}
-        >
-          <GitBranch className="h-3.5 w-3.5" />
-          {t("branch.menuCheckoutRemoteLocal")}
-        </ContextMenuItem>
-      )}
-      {showLocalSwitch && (
-        <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onMerge(branch))}>
-          <GitMerge className="h-3.5 w-3.5" />
-          {t("branch.menuMergeIntoCurrent")}
-        </ContextMenuItem>
-      )}
-      {!branch.is_current && (
-        <>
-          <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onRebase(branch))}>
-            <Layers className="h-3.5 w-3.5" />
-            {t("branch.menuRebaseOnto")}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-        </>
-      )}
+      <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onExplain(branch))}>
+        <Sparkles className="h-3.5 w-3.5 text-primary" />
+        {t("branch.menuExplainBranch")}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
       <ContextMenuItem
         onSelect={() =>
           window.requestAnimationFrame(() =>
@@ -242,13 +213,46 @@ export function BranchRowMenuContent({
         <GitPullRequest className="h-3.5 w-3.5" />
         {t("branch.createPullRequest")}
       </ContextMenuItem>
-      <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onExplain(branch))}>
-        <Sparkles className="h-3.5 w-3.5 text-primary" />
-        {t("branch.menuExplainBranch")}
-      </ContextMenuItem>
-      {showRemoteDelete && (
+      {hasLegacyItems ? <ContextMenuSeparator /> : null}
+      {showLocalSwitch ? (
         <>
-          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() => {
+              void (async () => {
+                try {
+                  await useRepoStore.getState().checkoutBranch(path, branch.name);
+                } catch (e) {
+                  toastError(String(e));
+                }
+              })();
+            }}
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            {t("branch.menuCheckout")}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onMerge(branch))}>
+            <GitMerge className="h-3.5 w-3.5" />
+            {t("branch.menuMergeIntoCurrent")}
+          </ContextMenuItem>
+        </>
+      ) : null}
+      {!branch.is_current ? (
+        <ContextMenuItem onSelect={() => window.requestAnimationFrame(() => onRebase(branch))}>
+          <Layers className="h-3.5 w-3.5" />
+          {t("branch.menuRebaseOnto")}
+        </ContextMenuItem>
+      ) : null}
+      {showRemoteCheckout ? (
+        <ContextMenuItem
+          onSelect={() => window.requestAnimationFrame(() => onRemoteCheckout(branch))}
+        >
+          <GitBranch className="h-3.5 w-3.5" />
+          {t("branch.menuCheckoutRemoteLocal")}
+        </ContextMenuItem>
+      ) : null}
+      {showRemoteDelete ? (
+        <>
+          {showRemoteCheckout ? <ContextMenuSeparator /> : null}
           <ContextMenuItem
             variant="destructive"
             onSelect={() => window.requestAnimationFrame(() => onRemoteDelete(branch))}
@@ -257,10 +261,12 @@ export function BranchRowMenuContent({
             {t("branch.menuDeleteRemote")}
           </ContextMenuItem>
         </>
-      )}
-      {showDelete && (
+      ) : null}
+      {showDelete && onDelete ? (
         <>
-          <ContextMenuSeparator />
+          {(showLocalSwitch || showRemoteCheckout || showRemoteDelete) && (
+            <ContextMenuSeparator />
+          )}
           <ContextMenuItem
             variant="destructive"
             disabled={branch.is_current}
@@ -269,6 +275,7 @@ export function BranchRowMenuContent({
             <Trash2 className="h-3.5 w-3.5" />
             {t("branch.delete")}
           </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem
             variant="destructive"
             disabled={branch.is_current}
@@ -278,7 +285,7 @@ export function BranchRowMenuContent({
             {t("branch.menuForceDelete")}
           </ContextMenuItem>
         </>
-      )}
+      ) : null}
     </ContextMenuContent>
   );
 }
