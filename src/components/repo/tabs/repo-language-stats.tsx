@@ -4,8 +4,7 @@ import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
-import { Modal } from "@/components/ui/modal";
+import { DIM_OVERLAY, Modal, ModalTitle } from "@/components/ui/modal";
 
 type LanguageStat = {
   language: string;
@@ -54,10 +53,15 @@ export function RepoLanguageStats({
   }
 
   return (
-    <Modal label={t("languageStats.dialogAria")} onClose={onClose} className="sm:max-w-sm">
+    <Modal
+      label={t("languageStats.dialogAria")}
+      onClose={onClose}
+      overlayClassName={DIM_OVERLAY}
+      className="shadow-2xl sm:max-w-sm"
+    >
       <header className="mb-4 flex items-center justify-between gap-2">
         <div>
-          <DialogTitle>{t("languageStats.title")}</DialogTitle>
+          <ModalTitle className="text-sm font-semibold">{t("languageStats.title")}</ModalTitle>
           {totalBytes > 0 && !loading && (
             <p className="text-xs text-muted-foreground">
               {formatBytes(totalBytes)} {t("languageStats.totalSuffix")}

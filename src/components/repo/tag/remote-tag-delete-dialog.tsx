@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
@@ -96,7 +95,7 @@ export function RemoteTagDeleteDialog({
   return (
     <Modal label={t("remoteTagDelete.title")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("remoteTagDelete.title")}</DialogTitle>
+        <ModalTitle>{t("remoteTagDelete.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

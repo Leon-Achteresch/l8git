@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { DIM_OVERLAY, Modal, ModalTitle } from "@/components/ui/modal";
 import { type Workspace, useWorkspaceStore } from "@/lib/workspace-store";
 import { deleteWorkspace } from "@/lib/workspace-switch";
 import { X } from "lucide-react";
@@ -35,9 +34,13 @@ export function WorkspaceCreateDialog({
   if (!open) return null;
 
   return (
-    <Modal onClose={onClose} className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-sm">
+    <Modal
+      onClose={onClose}
+      overlayClassName={DIM_OVERLAY}
+      className="flex max-h-[90vh] flex-col gap-0 p-0 shadow-2xl sm:max-w-sm"
+    >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <DialogTitle>{t("workspaceDialogs.addWorkspaceTitle")}</DialogTitle>
+        <ModalTitle className="text-sm font-semibold">{t("workspaceDialogs.addWorkspaceTitle")}</ModalTitle>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={t("dialogs.closeAria")}>
           <X className="h-4 w-4" />
         </Button>
@@ -106,9 +109,13 @@ export function WorkspaceEditDialog({
   if (!open) return null;
 
   return (
-    <Modal onClose={onClose} className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-sm">
+    <Modal
+      onClose={onClose}
+      overlayClassName={DIM_OVERLAY}
+      className="flex max-h-[90vh] flex-col gap-0 p-0 shadow-2xl sm:max-w-sm"
+    >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <DialogTitle>{t("workspaceDialogs.editTitle")}</DialogTitle>
+        <ModalTitle className="text-sm font-semibold">{t("workspaceDialogs.editTitle")}</ModalTitle>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={t("dialogs.closeAria")}>
           <X className="h-4 w-4" />
         </Button>

@@ -1,9 +1,8 @@
 import { worktreePathParts } from "@/lib/worktree-display";
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type WorktreeEntry } from "@/lib/repo-store";
 import { open as pickDirectory } from "@tauri-apps/plugin-dialog";
@@ -69,7 +68,7 @@ export function WorktreeMoveDialog({
     <Modal label={t("worktreeMove.aria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <DialogTitle>{t("worktreeMove.title")}</DialogTitle>
+          <ModalTitle className="font-semibold">{t("worktreeMove.title")}</ModalTitle>
           <p className="text-[0.6875rem] text-muted-foreground">{entryName}</p>
         </div>
         <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeMove.closeAria")}>

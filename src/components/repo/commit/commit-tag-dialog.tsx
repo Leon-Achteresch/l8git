@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Textarea } from "@/components/ui/textarea";
 import { toastError } from "@/lib/error-toast";
 import { loadSigningInfo, signingFormatLabel, type SigningInfo } from "@/lib/git-signing";
@@ -97,7 +96,7 @@ export function CommitTagDialog({
   return (
     <Modal label={t("commitTagDialog.dialogAria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("commitTagDialog.title")}</DialogTitle>
+        <ModalTitle>{t("commitTagDialog.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

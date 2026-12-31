@@ -4,10 +4,9 @@ import { ArrowLeft, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Separator } from "@/components/ui/separator";
 import { toastError } from "@/lib/error-toast";
 
@@ -144,9 +143,9 @@ export function AddGitAccount({
               <ArrowLeft />
             </Button>
           )}
-          <DialogTitle>
+          <ModalTitle>
             {provider ? t("gitAccount.signInAt", { name: providerLabel(provider) }) : t("gitAccount.chooseProvider")}
-          </DialogTitle>
+          </ModalTitle>
         </div>
         <Button
           type="button"

@@ -1,9 +1,8 @@
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Modal } from '@/components/ui/modal';
+import { Modal, ModalTitle } from '@/components/ui/modal';
 import {
   Select,
   SelectContent,
@@ -543,10 +542,10 @@ export function RebaseInteractiveEditor({
     >
       <header className='flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3'>
         <div className='min-w-0'>
-          <DialogTitle className='flex items-center gap-2'>
+          <ModalTitle className='flex items-center gap-2'>
             <ListOrdered className='h-4 w-4' />
             {t('rebaseEditor.title')}
-          </DialogTitle>
+          </ModalTitle>
           <p className='truncate text-xs text-muted-foreground'>
             {t('rebaseEditor.subtitle', {
               branch: currentBranch || t('rebase.headFallback'),

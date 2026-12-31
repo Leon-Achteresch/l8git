@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Textarea } from "@/components/ui/textarea";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
@@ -64,7 +63,7 @@ export function StashCreateDialog({
   return (
     <Modal label={t("stash.createAriaDialog")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("stash.createTitle")}</DialogTitle>
+        <ModalTitle>{t("stash.createTitle")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

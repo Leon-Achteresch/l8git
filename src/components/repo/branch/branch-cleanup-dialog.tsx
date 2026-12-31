@@ -2,8 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChunkedList } from "@/components/ui/chunked-list";
-import { DialogTitle } from "@/components/ui/dialog";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   defaultCleanupSelection,
@@ -262,7 +261,7 @@ export function BranchCleanupDialog({
     >
       <header className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <DialogTitle>{t("branchCleanup.title")}</DialogTitle>
+          <ModalTitle>{t("branchCleanup.title")}</ModalTitle>
           <p className="mt-0.5 text-xs text-muted-foreground">{t("branchCleanup.desc")}</p>
         </div>
         <Button

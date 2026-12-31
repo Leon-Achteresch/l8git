@@ -85,19 +85,17 @@ function DialogClose({
 }
 
 function DialogOverlay({
-  className,
+  className = "bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
+  instant = false,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+}: React.ComponentProps<typeof DialogPrimitive.Overlay> & { instant?: boolean }) {
   const shielded = React.useContext(ShieldedContext)
   const overlay = (
     <m.div
       data-slot="dialog-overlay"
-      className={cn(
-        "pointer-events-auto fixed inset-0 isolate z-50 bg-black/40 supports-backdrop-filter:backdrop-blur-sm dark:bg-black/60",
-        className
-      )}
+      className={cn("pointer-events-auto fixed inset-0 isolate z-50", className)}
       variants={overlayVariants}
-      initial="hidden"
+      initial={instant ? false : "hidden"}
       animate="visible"
       exit="hidden"
       transition={overlayTransition}
@@ -120,9 +118,13 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  overlayClassName,
+  instant = false,
   ...props
 }: ContentProps & {
   showCloseButton?: boolean
+  overlayClassName?: string
+  instant?: boolean
 }) {
   const open = useDialogOpen()
   const shielded = React.useContext(ShieldedContext)
@@ -132,7 +134,7 @@ function DialogContent({
     <AnimatePresence>
       {open ? (
         <DialogPortal key="dialog-portal" forceMount>
-          <DialogOverlay />
+          <DialogOverlay className={overlayClassName} instant={instant} />
           <DialogPrimitive.Content
             data-slot="dialog-content"
             forceMount
@@ -146,9 +148,9 @@ function DialogContent({
                 "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] gap-4 rounded-xl border border-border/60 bg-popover p-4 text-sm text-popover-foreground shadow-2xl outline-none sm:max-w-sm",
                 className
               )}
-              style={{ x: "-50%", y: "-50%" }}
+              style={instant ? undefined : { x: "-50%", y: "-50%" }}
               variants={popVariants}
-              initial="hidden"
+              initial={instant ? false : "hidden"}
               animate="visible"
               exit="hidden"
               transition={springFast}

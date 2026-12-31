@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { isRemoteCanceled, runRemoteOp } from "@/lib/remote-ops";
 import { useRepoStore } from "@/lib/repo-store";
@@ -95,7 +94,7 @@ export function PushUpstreamDialog({
   return (
     <Modal label={t("pushUpstream.aria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("pushUpstream.title")}</DialogTitle>
+        <ModalTitle>{t("pushUpstream.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

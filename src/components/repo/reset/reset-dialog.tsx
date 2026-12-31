@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
@@ -82,7 +81,7 @@ export function ResetDialog({
   return (
     <Modal label={t("reset.dialogAriaLabel")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("reset.title")}</DialogTitle>
+        <ModalTitle>{t("reset.title")}</ModalTitle>
         <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("dialogs.closeAria")}>
           <X className="h-4 w-4" />
         </Button>

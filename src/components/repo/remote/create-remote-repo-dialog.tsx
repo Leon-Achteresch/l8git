@@ -1,9 +1,8 @@
 import { formatBackendError } from '@/lib/backend-error';
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toastError } from "@/lib/error-toast";
@@ -175,7 +174,8 @@ export function CreateRemoteRepoDialog({
     <Modal
       label={t("createRemote.dialogAria")}
       onClose={dismiss}
-      className="overflow-hidden p-0 sm:max-w-lg"
+      overlayClassName="bg-black/50 backdrop-blur-sm"
+      className="overflow-hidden rounded-2xl p-0 shadow-2xl sm:max-w-lg"
     >
       <header className="flex items-center justify-between gap-2 border-b border-border/70 px-5 py-4">
         <div className="flex items-center gap-2">
@@ -192,11 +192,11 @@ export function CreateRemoteRepoDialog({
             </Button>
           )}
           <div>
-            <DialogTitle className="leading-tight">
+            <ModalTitle className="font-semibold leading-tight">
               {account
                 ? t("createRemote.titleConfigure")
                 : t("createRemote.titleChoose")}
-            </DialogTitle>
+            </ModalTitle>
             <p className="text-xs text-muted-foreground">
               {account
                 ? t("createRemote.subtitleConfigure", {

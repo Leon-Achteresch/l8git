@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { DIM_OVERLAY, Modal, ModalTitle } from "@/components/ui/modal";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -48,9 +47,13 @@ export function RepoGroupDialog({
   }
 
   return (
-    <Modal onClose={onClose} className="flex flex-col gap-0 p-0 sm:max-w-sm">
+    <Modal
+      onClose={onClose}
+      overlayClassName={DIM_OVERLAY}
+      className="flex flex-col gap-0 p-0 shadow-2xl sm:max-w-sm"
+    >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <DialogTitle>{title}</DialogTitle>
+        <ModalTitle className="text-sm font-semibold">{title}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

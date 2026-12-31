@@ -1,9 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toastError } from "@/lib/error-toast";
 import type { Branch } from "@/lib/repo-store";
@@ -142,7 +141,7 @@ export function NewBranchDialog({
   return (
     <Modal label={t("newBranchDialog.dialogAria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("newBranchDialog.title")}</DialogTitle>
+        <ModalTitle>{t("newBranchDialog.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

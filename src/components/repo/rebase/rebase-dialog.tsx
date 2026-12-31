@@ -1,9 +1,8 @@
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Modal } from '@/components/ui/modal';
+import { Modal, ModalTitle } from '@/components/ui/modal';
 import {
   Select,
   SelectContent,
@@ -215,10 +214,10 @@ export function RebaseDialog({
   return (
     <Modal label={t('rebase.dialogAria')} onClose={dismiss} className='sm:max-w-lg'>
       <header className='mb-3 flex items-center justify-between gap-2'>
-        <DialogTitle className='flex items-center gap-2'>
+        <ModalTitle className='flex items-center gap-2'>
           <GitBranchPlus className='h-4 w-4' />
           {t('rebase.title')}
-        </DialogTitle>
+        </ModalTitle>
         <Button
           type='button'
           variant='ghost'

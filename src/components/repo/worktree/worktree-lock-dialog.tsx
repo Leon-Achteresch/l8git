@@ -1,9 +1,8 @@
 import { worktreePathParts } from "@/lib/worktree-display";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type WorktreeEntry } from "@/lib/repo-store";
 import { X } from "lucide-react";
@@ -61,7 +60,7 @@ export function WorktreeLockDialog({
     <Modal label={t("worktreeLock.dialogAria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <DialogTitle>{t("worktreeLock.title")}</DialogTitle>
+          <ModalTitle className="font-semibold">{t("worktreeLock.title")}</ModalTitle>
           <p className="text-[0.6875rem] text-muted-foreground">{entryName}</p>
         </div>
         <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeLock.closeAria")}>

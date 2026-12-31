@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
 import { X } from "lucide-react";
@@ -83,9 +82,9 @@ export function SubmoduleAddDialog({
   return (
     <Modal label={t("submoduleAdd.aria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>
+        <ModalTitle>
           {t("submoduleAdd.title")}
-        </DialogTitle>
+        </ModalTitle>
         <Button
           type="button"
           variant="ghost"

@@ -2,9 +2,8 @@ import { formatBackendError } from '@/lib/backend-error';
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toastError } from "@/lib/error-toast";
 import { usePrCapabilities } from "@/lib/pr-provider-store";
@@ -220,7 +219,7 @@ export function StackPrChainDialog({
       className="flex max-h-[80vh] flex-col gap-0 sm:max-w-xl"
     >
       <header className="mb-2 flex items-center justify-between gap-2">
-        <DialogTitle>{t("stack.chainTitle")}</DialogTitle>
+        <ModalTitle>{t("stack.chainTitle")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
 import { X } from "lucide-react";
@@ -50,7 +49,7 @@ export function RemoteDeleteConfirmDialog({
   return (
     <Modal label={t("remoteDelete.title")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("remoteDelete.title")}</DialogTitle>
+        <ModalTitle>{t("remoteDelete.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { DIM_OVERLAY, Modal, ModalTitle } from "@/components/ui/modal";
 import { Separator } from "@/components/ui/separator";
 import { toastError } from "@/lib/error-toast";
 import { isRemoteCanceled } from "@/lib/remote-ops";
@@ -238,10 +237,11 @@ export function CloneRepoDialog({
     <Modal
       label={t("clone.dialogAria")}
       onClose={dismiss}
-      className="flex max-h-[90vh] flex-col gap-0 p-0"
+      overlayClassName={DIM_OVERLAY}
+      className="flex max-h-[90vh] flex-col gap-0 p-0 shadow-2xl"
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <DialogTitle>{t("clone.title")}</DialogTitle>
+        <ModalTitle className="text-sm font-semibold">{t("clone.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

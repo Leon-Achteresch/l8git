@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toastError } from "@/lib/error-toast";
 import { invalidateGithubTarget } from "@/lib/github-ui/target";
@@ -121,7 +120,7 @@ export function EditRemoteDialog({
   return (
     <Modal label={t("editRemote.dialogAria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("editRemote.titleEdit")}</DialogTitle>
+        <ModalTitle>{t("editRemote.titleEdit")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

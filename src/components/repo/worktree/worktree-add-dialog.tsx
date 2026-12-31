@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore, type Branch } from "@/lib/repo-store";
@@ -127,7 +126,7 @@ export function WorktreeAddDialog({
   return (
     <Modal label={t("worktreeAdd.aria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("worktreeAdd.title")}</DialogTitle>
+        <ModalTitle className="font-semibold">{t("worktreeAdd.title")}</ModalTitle>
         <Button type="button" variant="ghost" size="icon-sm" onClick={dismiss} disabled={busy} aria-label={t("worktreeAdd.closeAria")}>
           <X className="h-4 w-4" />
         </Button>

@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useStackStore } from "@/lib/stack-store";
 import { X } from "lucide-react";
@@ -73,7 +72,7 @@ export function StackCreateBranchDialog({
   return (
     <Modal label={t("stack.createDialogAria")} onClose={dismiss}>
       <header className="mb-3 flex items-center justify-between gap-2">
-        <DialogTitle>{t("stack.createTitle")}</DialogTitle>
+        <ModalTitle>{t("stack.createTitle")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"

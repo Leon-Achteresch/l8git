@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Modal } from "@/components/ui/modal";
+import { DIM_OVERLAY, Modal, ModalTitle } from "@/components/ui/modal";
 import { toastError } from "@/lib/error-toast";
 import { useRepoStore } from "@/lib/repo-store";
 import { join } from "@tauri-apps/api/path";
@@ -82,10 +81,11 @@ export function InitRepoDialog({
     <Modal
       label={t("initRepo.dialogAriaLabel")}
       onClose={dismiss}
-      className="flex max-h-[90vh] flex-col gap-0 p-0"
+      overlayClassName={DIM_OVERLAY}
+      className="flex max-h-[90vh] flex-col gap-0 p-0 shadow-2xl"
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
-        <DialogTitle>{t("initRepo.title")}</DialogTitle>
+        <ModalTitle className="text-sm font-semibold">{t("initRepo.title")}</ModalTitle>
         <Button
           type="button"
           variant="ghost"
