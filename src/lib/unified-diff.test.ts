@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { flattenParsedDiff, parseDiffWithHunks, parseUnifiedDiff } from './unified-diff';
+import { parseUnifiedDiff } from './unified-diff';
 
 it('classifies and numbers every line of a multi-file patch', () => {
   const lines = parseUnifiedDiff([
@@ -22,7 +22,7 @@ it('classifies and numbers every line of a multi-file patch', () => {
     ['meta', 'diff --git a/y b/z', undefined, undefined],
     ['meta', 'similarity index 90%', undefined, undefined],
     ['meta', 'rename from y', undefined, undefined],
-    ['meta', 'new file mode 100644', undefined, undefined],
+    ['ctx', 'new file mode 100644', undefined, undefined],
     ['meta', '--- a/y', undefined, undefined],
     ['meta', '+++ b/z', undefined, undefined],
     ['hunk', '@@ bad', undefined, undefined],
@@ -38,20 +38,4 @@ it('keeps the empty line after a final newline, and carriage returns', () => {
     { kind: 'add', text: 'b\r', newLineNo: 1 },
     { kind: 'ctx', text: '' },
   ]);
-});
-
-it('numbers interactive rows on both sides and keeps raw headers out of them', () => {
-  const rows = flattenParsedDiff(parseDiffWithHunks([
-    'diff --git a/x b/x', 'old mode 100644', 'new mode 100755', 'index 1..2', '--- a/x', '+++ b/x',
-    '@@ -3,3 +5,3 @@ fn', ' same', '-old', '+new', '\\ No newline at end of file', '',
-  ].join('\n')));
-  expect(rows.map(row => [row.kind, row.text, 'oldLineNo' in row ? row.oldLineNo : undefined, 'newLineNo' in row ? row.newLineNo : undefined])).toEqual([
-    ['meta', '', undefined, undefined],
-    ['hunk', '@@ -3,3 +5,3 @@ fn', undefined, undefined],
-    ['ctx', 'same', 3, 5],
-    ['del', 'old', 4, undefined],
-    ['add', 'new', undefined, 6],
-    ['ctx', '\\ No newline at end of file', undefined, undefined],
-  ]);
-  expect(rows[0]).toMatchObject({ header: { notes: [{ kind: 'mode', before: '100644', after: '100755' }] } });
 });

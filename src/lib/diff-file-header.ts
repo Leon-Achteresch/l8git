@@ -60,7 +60,8 @@ export function layoutDiff(lines: readonly DiffLine[], fileIsNamed: boolean): Di
     open = -1;
   };
   lines.forEach((line, index) => {
-    const inHeader = line.kind === "meta" && !line.text.startsWith("\\");
+    const inFileHeader = open >= 0 && startsFile(lines[open]) && line.kind === "ctx";
+    const inHeader = inFileHeader || (line.kind === "meta" && !line.text.startsWith("\\"));
     if (!inHeader) {
       close(index);
       rows.push(index);

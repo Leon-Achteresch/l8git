@@ -3,7 +3,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLoading } from "@/components/ui/panel-loading";
 
-import { CommitDiffViewer } from "./commit-diff-viewer";
+import { CommitInspectDiffViewer } from "./commit-inspect-diff-viewer";
 import { DiffFileHeading, type DiffStats } from "./diff-file-heading";
 
 const MediaDiffPanel = lazy(() =>
@@ -52,7 +52,7 @@ export function CommitInspectDiff({
   }
   if (!loading && !failed && !missingLocalContent && !showMedia && fileDiff?.diff) {
     return (
-      <CommitDiffViewer
+      <CommitInspectDiffViewer
         unifiedText={fileDiff.diff}
         filename={selectedFile}
         previousFilename={previousFile}

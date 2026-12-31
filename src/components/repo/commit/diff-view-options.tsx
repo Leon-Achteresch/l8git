@@ -8,8 +8,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useCommitPrefs, type DiffLayoutMode } from "@/lib/commit-prefs";
 import { DEFAULT_CONTEXT, nextContext } from "@/lib/workbench-ui/diff-view-options";
-import type { DiffPreviewState } from "./commit-diff-viewer";
+import type { useDiffPreview } from "./commit-diff-viewer";
 import { RemovableChip } from "./removable-chip";
+
+type DiffPreviewState = ReturnType<typeof useDiffPreview>;
 
 export function DiffLayoutItems() {
   const { t } = useTranslation();

@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { formatBackendError } from "@/lib/backend-error";
 import { invoke } from "@/lib/platform/ipc";
 import type { SubmodulePinDiff, SubmodulePins } from "@/lib/submodule-pin-diff";
+import { FileDiff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -38,7 +39,8 @@ export function SubmodulePinDiffDialog({ path, submodulePath, pins }: {
       setOpen(next);
     }}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="xs">
+        <Button variant="outline" size="sm" className="h-8 gap-1.5">
+          <FileDiff className="size-4" aria-hidden />
           {t("submodule.comparePins")}
         </Button>
       </DialogTrigger>
@@ -78,6 +80,7 @@ export function SubmodulePinDiffDialog({ path, submodulePath, pins }: {
                 untrackedPlain={null}
                 emptyHint={t("submodule.sameContents")}
                 failedHint={t("diff.diffLoadFailedFallback")}
+                lineNumbers
               />
             </div>
           </div>
