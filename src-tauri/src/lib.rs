@@ -97,19 +97,11 @@ fn tune_webkit_without_gpu() {
         ("JSC_useGenerationalGC", "false"),
         ("JSC_sweepSynchronously", "true"),
         ("JSC_useUnlinkedCodeBlockJettisoning", "true"),
-        // GTK (GLX) and WebKit (EGL) would load Mesa's llvmpipe (LLVM) only to probe: -12 MB private in this
-        // process. WebGL is off too, so the terminal uses xterm's DOM renderer instead of WebGL on llvmpipe.
         ("GDK_GL", "disable"),
-        ("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"),
     ];
     let set = memory_env
         .into_iter()
         .filter(|(key, _)| std::env::var_os(key).is_none())
-        // A user-chosen EGL vendor directory would be overridden by the FILENAMES list.
-        .filter(|(key, _)| {
-            *key != "__EGL_VENDOR_LIBRARY_FILENAMES"
-                || std::env::var_os("__EGL_VENDOR_LIBRARY_DIRS").is_none()
-        })
         .map(|(key, value)| {
             std::env::set_var(key, value);
             key
