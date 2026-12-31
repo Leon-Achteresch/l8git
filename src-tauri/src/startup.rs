@@ -78,16 +78,20 @@ impl OpenRequests {
     }
 }
 
+#[cfg(not(windows))]
+fn full_path(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize()
+}
+
+#[cfg(windows)]
+fn full_path(path: &Path) -> std::io::Result<PathBuf> {
+    Ok(std::path::absolute(path)?.components().collect())
+}
+
 fn folders(paths: impl Iterator<Item = PathBuf>) -> Vec<String> {
     paths
         .filter(|path| path.is_dir())
-        .filter_map(|path| {
-            path.canonicalize()
-                .ok()?
-                .into_os_string()
-                .into_string()
-                .ok()
-        })
+        .filter_map(|path| full_path(&path).ok()?.into_os_string().into_string().ok())
         .collect()
 }
 
@@ -663,7 +667,7 @@ mod tests {
 
     #[test]
     fn only_existing_folders_are_opened() {
-        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let dir = std::env::temp_dir();
         let file = dir.join(format!("l8git-open-{}", std::process::id()));
         std::fs::write(&file, "").unwrap();
         let asked = [
@@ -672,7 +676,13 @@ mod tests {
             dir.join("l8git-missing"),
             PathBuf::from("--flag"),
         ];
-        assert_eq!(folders(asked.into_iter()), [dir.to_str().unwrap()]);
+        let opened = folders(asked.into_iter());
+        assert_eq!(opened.len(), 1);
+        assert!(!opened[0].starts_with(r"\\?\"));
+        assert_eq!(
+            Path::new(&opened[0]).canonicalize().unwrap(),
+            dir.canonicalize().unwrap()
+        );
         std::fs::remove_file(file).unwrap();
     }
 
