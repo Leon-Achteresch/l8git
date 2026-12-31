@@ -114,6 +114,7 @@ for (const rewritten of [false, true]) {
     const calls = () => page.evaluate(() => window.__L8GIT_TEST_CALLS__!);
     const diffCalls = async () => (await calls()).filter(call => call.command === 'repo_compare_file_diff');
     await expect.poll(async () => (await diffCalls()).length).toBe(1);
+    if (rewritten) await expect.poll(async () => (await calls()).at(-1)?.command).toBe('list_git_remotes');
     const initial = await calls();
     const file = dialog.getByRole('button', { name: /docs\/new name\.txt/ });
     await expect(file).toContainText(rewritten ? 'Added' : 'Renamed');

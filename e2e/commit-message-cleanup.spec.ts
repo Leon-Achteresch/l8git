@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { openMessageHelp } from './helpers';
 
 test('F57 explains Git cleanup from the Commit panel without touching draft or Git', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 800 });
@@ -14,12 +13,13 @@ test('F57 explains Git cleanup from the Commit panel without touching draft or G
   const draft = '# Template comment\n#123\nRefs: #123';
   await description.fill(draft);
   const before = await page.evaluate(() => window.__L8GIT_TEST_CALLS__!.length);
-  await openMessageHelp(page);
+  const help = page.getByTitle('Suggestions are advisory and never prevent a commit.', { exact: true });
+  await help.press('Enter');
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
   const cleanup = page.locator('details').filter({ hasText: 'Git message cleanup' });
   const disclosure = cleanup.locator('summary');
   await expect(cleanup).not.toHaveAttribute('open', '');
   // Navigate to the help disclosure by tabbing through the existing controls.
-  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Commit trailer type', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');

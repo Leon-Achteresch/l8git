@@ -99,26 +99,9 @@ export const resetRenders = (page: Page) =>
 export const renders = (page: Page) =>
   page.evaluate(() => (window as unknown as { __renderWork: { renders: number } }).__renderWork.renders);
 
-export async function openFileFilter(page: Page): Promise<Locator> {
-  const files = page.getByTestId("files");
-  await files.getByRole("button", { name: "Filter files...", exact: true }).click();
-  return files.getByRole("textbox", { name: "Filter files...", exact: true });
-}
-
-export async function chooseFileListOption(page: Page, name: string) {
-  await page.getByRole("button", { name: "File list options", exact: true }).click();
-  await page.getByRole(/^(?:Reload|Discard)/.test(name) ? "menuitem" : "menuitemcheckbox", { name, exact: true }).click();
-}
-
 export async function chooseDiffOption(page: Page, name: string, role: "menuitem" | "menuitemradio" | "menuitemcheckbox" = "menuitem") {
   await page.getByRole("button", { name: "Diff display options", exact: true }).click();
   await page.getByRole(role, { name, exact: true }).click();
-}
-
-export async function openMessageHelp(page: Page) {
-  await page.getByRole("button", { name: "Commit options", exact: true }).press("Enter");
-  await page.getByRole("menuitemcheckbox", { name: "Message help", exact: true }).press("Enter");
-  await expect(page.getByRole("region", { name: "Message help", exact: true })).toBeFocused();
 }
 
 export async function chooseCommitDetailOption(page: Page, name: string, role: "menuitem" | "menuitemcheckbox" = "menuitem") {

@@ -87,12 +87,7 @@ export function seedAuditFixture(scene: string) {
   const stagedHunks = new Set<number>();
   const worktreeHunks = new Set([0, 1, 2]);
   const hunkFixture = scene === 'hunk-batch' ? { changeBeforeApply: false, revision: 0 } : null;
-  if (hunkFixture) {
-    window.__L8GIT_HUNK_FIXTURE__ = hunkFixture;
-    window.addEventListener('hunk-file-touched', () => useRepoStore.setState(state => ({
-      status: { ...state.status, [FIXTURE_PATH]: entries.map(entry => ({ ...entry, additions_unstaged: entry.additions_unstaged + 1 })) },
-    })));
-  }
+  if (hunkFixture) window.__L8GIT_HUNK_FIXTURE__ = hunkFixture;
   const hunkDiff = (indices: ReadonlySet<number>) => !indices.size ? null : [
     'diff --git a/example.txt b/example.txt', 'index 1111111..2222222 100644', '--- a/example.txt', '+++ b/example.txt',
     ...[...indices].sort((a, b) => a - b).flatMap(index => [`@@ -${index * 20 + 1},3 +${index * 20 + 1},3 @@`,

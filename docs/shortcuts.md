@@ -16,34 +16,26 @@
 | `Mod+R` | Reload active repository |
 | `F5` | Reload active repository (alternate) |
 | `Mod+Shift+R` | Reload all repositories |
-| `Mod+Alt+↑` | Push |
-| `Mod+Alt+↓` | Pull |
-| `Mod+Alt+Shift+↓` | Fetch |
-| `Mod+Shift+S` | Stash… |
 | `Mod+O` | Open local repository |
 | `Mod+,` | Settings |
 | `F1` | Help & workflows |
 | `Mod+/` | Show keyboard shortcuts |
+| `Mod+Alt+↑` | Push |
+| `Mod+Alt+↓` | Pull |
+| `Mod+Alt+Shift+↓` | Fetch |
+| `Mod+Shift+S` | Stash… |
 
-The menu bar on macOS and the **⋯** menu in the header list the app's commands with their current shortcuts.
+The menu bar on macOS lists the app's commands with their current shortcuts.
 
 ## Navigation
 
 | Shortcut | Action |
 |----------|--------|
-| `Mod+1` … `Mod+8` | Switch to sidebar panel 1 to 8 (`Mod+1` changes, `Mod+2` commits) |
+| `Mod+1` … `Mod+8` | Switch to sidebar panel 1 to 8 |
+| `Mod+9` | Write the commit message |
+| `Mod+F` | Search the commits, or the page that is open |
 
 The slots follow the order of the panels in the sidebar, so they respect the reordering and hiding you configure under **Settings → Sidebar**.
-
-These work in the **Focus** window layout, which is the default:
-
-| Shortcut | Action |
-|----------|--------|
-| `Mod+0` | Select the current commit (HEAD) |
-| `Mod+9` | Write the commit message |
-| `Mod+F` | Search and filter commits |
-| `Mod+Shift+F` | Filter branches in the sidebar |
-| `Mod+Alt+S` | Show or hide the sidebar |
 
 ## History
 
@@ -76,7 +68,7 @@ Active while the commit panel has focus.
 
 ## Rebinding
 
-**Settings → Shortcuts** lets you rebind every shortcut above.
+**Settings → Hotkeys** lets you rebind every shortcut above.
 
 - Click a binding and press the key combination you want; it is recorded directly.
 - Conflicts are detected and marked. Panel-scoped bindings (history, commit, branch) may reuse the same key as long as they belong to different panels — a conflict with a global shortcut is always flagged.
@@ -86,6 +78,19 @@ Active while the commit panel has focus.
 ## Context keys that are not rebindable
 
 These are fixed keys inside specific surfaces:
+
+**Interactive rebase editor**
+
+| Key | Action |
+|-----|--------|
+| `P` | pick |
+| `R` | reword |
+| `S` | squash |
+| `F` | fixup |
+| `E` | edit |
+| `D` | drop |
+| `Alt+↑` / `Alt+↓` | Move the commit up or down |
+| `↑` / `↓` | Move between commits |
 
 **Commit panel**
 
@@ -102,38 +107,6 @@ These are fixed keys inside specific surfaces:
 | Key | Action |
 |-----|--------|
 | `Mod++` / `Mod+-` | Make the interface larger or smaller |
-
-**Interactive rebase editor**
-
-| Key | Action |
-|-----|--------|
-| `P` | pick |
-| `R` | reword |
-| `S` | squash |
-| `F` | fixup |
-| `E` | edit |
-| `D` | drop |
-| `Alt+↑` / `Alt+↓` | Move the commit up or down |
-| `↑` / `↓` | Move between commits |
-
-**Changes and commits (Focus layout)**
-
-| Key | Action |
-|-----|--------|
-| `↑` / `↓` | Move through the changes row and the commits |
-| `Home` / `End` | Jump to the changes row or the last loaded commit |
-| `PageUp` / `PageDown` | Move by one page |
-| `Shift` + any of these | Extend the selection |
-| `Mod+A` | Select all loaded commits |
-| `Enter` / `→` | Go into the details |
-| `Escape` / `←` | Go back to the list; in the list `Escape` closes the search |
-
-**Sidebar (Focus layout)**
-
-| Key | Action |
-|-----|--------|
-| `↑` / `↓`, `Home` / `End` | Move through places, sections and branches |
-| `←` / `→` | Close or open a section |
 
 **Search and command palette**
 

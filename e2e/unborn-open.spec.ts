@@ -37,7 +37,7 @@ test('F63 keeps the intended branch scoped through repository switches and the f
 
   await switchRepo(page, 'l8git-audit-fixture');
   await expect(unborn).toBeVisible();
-  await page.getByTestId('files').getByRole('button', { name: 'Stage all', exact: true }).click();
+  await page.getByTestId('files').getByRole('button', { name: 'Stage all files', exact: true }).first().click();
   await page.getByRole('textbox', { name: 'Commit message', exact: true }).fill('Initial fixture commit');
   await holdOpen(page, '2');
   await page.getByRole('button', { name: `Commit to ${intended}`, exact: true }).click();

@@ -23,6 +23,7 @@ async function resumeView(path: string, packed: string) {
   const file = commit && rememberedCommitFile(path, commit);
   if (workspaceTab !== "history" || !commit || !file) return;
   await Promise.all([
+    import("@/components/repo/commit/commit-inspect-detail"),
     prepareCommitDetails(path, commit, file),
     readCommitFileDiff(path, commit, file),
     tokenizeAgentCode("", languageFromPath(file)),

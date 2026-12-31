@@ -10,7 +10,7 @@ const event = (page: Page, name: string) => page.evaluate((type) => window.dispa
 async function prepare(page: Page) {
   await page.setViewportSize({ width: 960, height: 720 });
   await page.goto('/?scene=commit-identity');
-  await page.getByTestId('files').getByRole('button', { name: 'Stage all', exact: true }).click();
+  await page.getByTestId('files').getByRole('button', { name: 'Stage all files', exact: true }).first().click();
   await page.getByRole('textbox', { name: 'Commit message', exact: true }).fill('Identity fixture commit');
 }
 

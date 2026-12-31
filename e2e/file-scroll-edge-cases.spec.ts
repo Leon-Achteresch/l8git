@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openFileFilter } from './helpers';
 
 async function openFiles(page: Page, scale = 1) {
   await page.addInitScript(scale => {
@@ -65,7 +64,7 @@ test('70 percent rows retain complete checkbox glyphs and do not overlap after d
 test('keyboard menus restore their exact row focus and filtered menus use the visible file', async ({ page }) => {
   await openFiles(page);
   const files = page.getByTestId('files');
-  const filter = await openFileFilter(page);
+  const filter = files.getByRole('textbox', { name: 'Filter files...', exact: true });
   await filter.fill('file-0500');
   const button = files.getByRole('button', { name: 'Stage files/file-0500.txt', exact: true });
   await button.focus();

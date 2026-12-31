@@ -19,7 +19,7 @@ Capabilities are queried per provider — approvals, requesting changes, auto-me
 
 ## Signing in
 
-**Settings → Git accounts** manages the connections. Per host you can:
+**Settings → Accounts** manages the connections. Per host you can:
 
 - sign in through the **Git Credential Manager** if it is installed, or
 - enter a **username and token** directly.

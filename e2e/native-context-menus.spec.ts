@@ -266,8 +266,8 @@ test('every list of the app opens its native menu', async ({ page, context }) =>
   await show('history');
   const commit = page.locator('[data-commit-hash]').first();
   await commit.click({ button: 'right' });
-  const actions = (await nativeItems(page)).map(({ text }) => text);
-  expect(actions.slice(0, 3)).toEqual(['Check out commit…', 'Branch from here', 'Add tag']);
+  const actions = (await nativeItems(page)).flatMap(({ text }) => text ?? []);
+  expect(actions.slice(0, 3)).toEqual(['Explain this commit', 'Add tag', 'Branch from here']);
   await close(page, 'Copy hash');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(await commit.getAttribute('data-commit-hash'));
   await commit.click({ button: 'right' });
@@ -298,20 +298,4 @@ test('changed files, folders and committed files open their native menu', async 
   await expect(commit).toBeVisible({ timeout: 60_000 });
   await commit.click();
   await expectNativeMenu(page, page.getByRole('group', { name: 'Changed files' }).getByRole('button').first(), 'Show Git blame');
-});
-
-test('the menu button opens the app commands as a native popup and runs the picked one', async ({ page }) => {
-  const button = page.getByRole('button', { name: 'Menu', exact: true });
-  await openApp(page, 'scene=palette', button);
-  await button.click();
-  expect((await nativeItems(page)).map(({ text }) => text)).toEqual(['File', 'Edit', 'View', 'Repository', 'Branch', 'Commit', 'Help']);
-  await expect(htmlMenu(page)).toHaveCount(0);
-  const box = (await button.boundingBox())!;
-  expect(await popupPoint(page)).toEqual({ x: box.x, y: box.y + box.height + 4 });
-  await close(page, 'Repository', 'Fetch');
-  await expect.poll(() => page.evaluate(() => window.__L8GIT_TEST_CALLS__!.some(call => call.command === 'git_fetch'))).toBe(true);
-
-  await page.evaluate(() => { window.__nativeMenu.rejectPopup = true; });
-  await button.click();
-  await expect(page.getByRole('menuitem', { name: 'Repository', exact: true })).toBeVisible();
 });

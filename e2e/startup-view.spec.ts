@@ -68,13 +68,13 @@ test("the saved density, text size and motion setting apply before the first pai
     const { dataset, style } = document.documentElement;
     return [dataset.density, style.fontSize, dataset.animations];
   });
-  expect(await read()).toEqual([undefined, "", "off"]);
+  expect(await read()).toEqual([undefined, "", undefined]);
   await page.evaluate(() => {
     localStorage.setItem("l8git-workspace-prefs", JSON.stringify({ state: { uiDensity: "compact", uiScale: 1.1 } }));
-    localStorage.setItem("l8git-animation-prefs", JSON.stringify({ state: { animationsEnabled: true } }));
+    localStorage.setItem("l8git-animation-prefs", JSON.stringify({ state: { animationsEnabled: false } }));
   });
   await page.reload();
-  expect(await read()).toEqual(["compact", "110%", undefined]);
+  expect(await read()).toEqual(["compact", "110%", "off"]);
 });
 
 test("a press on the start picture reaches the row that appears there, but never a button", async ({ page }) => {
