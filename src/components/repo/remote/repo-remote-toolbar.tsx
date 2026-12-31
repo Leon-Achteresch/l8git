@@ -592,7 +592,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
           <div
             className={cn(
               'group relative min-w-0 flex-1 transition-[width] duration-300 ease-out sm:flex-none',
-              trimmedQuery ? 'sm:w-72' : 'sm:w-44 sm:focus-within:w-72',
+              trimmedQuery ? 'sm:w-72' : 'sm:w-44 @min-[56rem]:@max-[65rem]:not-focus-within:w-26 sm:focus-within:w-72',
             )}
           >
             <Search
@@ -614,7 +614,7 @@ export function RepoRemoteToolbar({ path }: { path: string }) {
               spellCheck={false}
               autoComplete="off"
               aria-label={t("toolbar.commitSearchAria")}
-              className={cn('h-8 pl-7', trimmedQuery ? 'pr-[5.75rem]' : 'pr-2')}
+              className={cn('h-8 pl-7 text-ellipsis', trimmedQuery ? 'pr-[5.75rem]' : 'pr-2')}
             />
             {trimmedQuery && (
               <div className='absolute inset-y-0 right-1 flex items-center gap-0.5'>
