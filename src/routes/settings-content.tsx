@@ -236,7 +236,6 @@ export function Settings() {
   const setTerminalButtonMode = useWorkspacePrefs((s) => s.setTerminalButtonMode);
   const uiScale = useWorkspacePrefs((s) => s.uiScale);
   const setUiScale = useWorkspacePrefs((s) => s.setUiScale);
-  const focusLayout = useWorkspacePrefs((s) => s.shellLayout === "focus");
   const navLabels = useWorkspacePrefs((s) => s.navLabels);
   const setNavLabels = useWorkspacePrefs((s) => s.setNavLabels);
   const previewAiContext = useWorkspacePrefs((s) => s.previewAiContext);
@@ -400,25 +399,24 @@ export function Settings() {
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-background">
       <aside className="flex min-h-0 w-60 shrink-0 flex-col border-r border-border/50 bg-sidebar">
-        {!focusLayout && (
-          <>
-            <div className="flex h-14 shrink-0 items-center border-b border-border/50 px-4">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => router.history.back()}
-                className="-ml-1 gap-2 text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                {t("settings.back")}
-              </Button>
-            </div>
-            <p className="px-4 pt-4 text-base font-semibold tracking-tight">{t("settings.title")}</p>
-          </>
-        )}
+        <div className="flex h-14 shrink-0 items-center border-b border-border/50 px-4">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => router.history.back()}
+            className="-ml-1 gap-2 text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {t("settings.back")}
+          </Button>
+        </div>
 
-        <div className="px-3 pb-3 pt-2.5">
+        <div className="px-4 pb-2 pt-4">
+          <p className="text-base font-semibold tracking-tight">{t("settings.title")}</p>
+        </div>
+
+        <div className="px-3 pb-3">
           <SettingsSearch onQuery={handleQuery} />
         </div>
 
