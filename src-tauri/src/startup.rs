@@ -182,16 +182,32 @@ pub fn begin(config: &tauri::Config) -> Boot {
     }
 }
 
-fn visible_on(place: &Place, monitors: &[(f64, f64, f64, f64)]) -> bool {
-    const GRIP: f64 = 80.0;
+fn reachable(place: Place, monitors: &[(f64, f64, f64, f64)]) -> Option<Place> {
+    const ENOUGH: f64 = 0.98;
     let values = [place.x, place.y, place.width, place.height];
     if values.iter().any(|value| !value.is_finite()) || place.width < 400.0 || place.height < 300.0
     {
-        return false;
+        return None;
     }
-    monitors.iter().any(|&(x, y, width, height)| {
+    let shown = |&(x, y, width, height): &(f64, f64, f64, f64)| {
         let across = (place.x + place.width).min(x + width) - place.x.max(x);
-        across >= GRIP && place.y >= y - 1.0 && place.y <= y + height - GRIP
+        let down = (place.y + place.height).min(y + height) - place.y.max(y);
+        across.max(0.0) * down.max(0.0)
+    };
+    let total: f64 = monitors.iter().map(shown).sum();
+    if total >= place.width * place.height * ENOUGH {
+        return Some(place);
+    }
+    let &(x, y, width, height) = monitors
+        .iter()
+        .filter(|monitor| shown(monitor) > 0.0)
+        .max_by(|a, b| shown(a).total_cmp(&shown(b)))?;
+    let size = (place.width.min(width), place.height.min(height));
+    Some(Place {
+        x: place.x.clamp(x, x + width - size.0),
+        y: place.y.clamp(y, y + height - size.1),
+        width: size.0,
+        height: size.1,
     })
 }
 
@@ -233,10 +249,7 @@ pub fn open_window(app: &tauri::App, boot: Boot) -> tauri::Result<()> {
     let geometry = boot.remembered.window;
     config.maximized = geometry.maximized;
     config.fullscreen = geometry.fullscreen;
-    if let Some(place) = geometry
-        .place
-        .filter(|place| visible_on(place, &monitors))
-    {
+    if let Some(place) = geometry.place.and_then(|place| reachable(place, &monitors)) {
         config.center = false;
         config.x = Some(place.x);
         config.y = Some(place.y);
@@ -570,25 +583,48 @@ mod tests {
     }
 
     #[test]
-    fn window_returns_only_to_a_reachable_place() {
-        assert!(visible_on(&at(100.0, 60.0), &[SCREEN]));
-        assert!(visible_on(&at(-1100.0, 0.0), &[SCREEN]));
-        assert!(!visible_on(&at(-1180.0, 0.0), &[SCREEN]));
-        assert!(!visible_on(&at(1600.0, 100.0), &[SCREEN]));
-        assert!(visible_on(
-            &at(1600.0, 100.0),
-            &[SCREEN, (1512.0, 0.0, 1920.0, 1080.0)]
-        ));
-        assert!(!visible_on(&at(100.0, -400.0), &[SCREEN]));
-        assert!(!visible_on(&at(f64::NAN, 0.0), &[SCREEN]));
-        assert!(!visible_on(
-            &Place {
-                width: 10.0,
-                ..at(0.0, 0.0)
-            },
-            &[SCREEN]
-        ));
-        assert!(!visible_on(&at(0.0, 0.0), &[]));
+    fn window_returns_to_its_place_and_is_never_cut_off() {
+        let beside = (1512.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(reachable(at(100.0, 60.0), &[SCREEN]), Some(at(100.0, 60.0)));
+        assert_eq!(
+            reachable(at(1600.0, 100.0), &[SCREEN, beside]),
+            Some(at(1600.0, 100.0))
+        );
+        assert_eq!(
+            reachable(at(900.0, 100.0), &[SCREEN, beside]),
+            Some(at(900.0, 100.0))
+        );
+        assert_eq!(
+            reachable(at(1080.0, 289.0), &[SCREEN]),
+            Some(at(312.0, 182.0))
+        );
+        assert_eq!(reachable(at(-1100.0, -20.0), &[SCREEN]), Some(at(0.0, 0.0)));
+        assert_eq!(
+            reachable(at(100.0, 60.0), &[(0.0, 0.0, 1024.0, 640.0)]),
+            Some(Place {
+                x: 0.0,
+                y: 0.0,
+                width: 1024.0,
+                height: 640.0
+            })
+        );
+    }
+
+    #[test]
+    fn window_is_centered_when_its_place_is_gone() {
+        assert_eq!(reachable(at(1600.0, 100.0), &[SCREEN]), None);
+        assert_eq!(reachable(at(f64::NAN, 0.0), &[SCREEN]), None);
+        assert_eq!(
+            reachable(
+                Place {
+                    width: 10.0,
+                    ..at(0.0, 0.0)
+                },
+                &[SCREEN]
+            ),
+            None
+        );
+        assert_eq!(reachable(at(0.0, 0.0), &[]), None);
     }
 
     #[test]
