@@ -173,7 +173,7 @@ export function AgentReviewFinishDialog({ open, onOpenChange, worktreePath, base
             {commitStep.status !== "done" ? <div className="space-y-2">
               <Textarea value={state.message} disabled={locked} onChange={(event) => controller.setMessage(event.target.value)}
                 aria-label={t("agentReview.commitMessagePlaceholder")} placeholder={t("agentReview.commitMessagePlaceholder")} className="min-h-16 text-xs" />
-              <CommitMessageGuidance subject={parts.subject} body={parts.body} disabled={locked}
+              <CommitMessageGuidance subject={parts.subject} body={parts.body} compact disabled={locked}
                 onSubjectChange={(subject) => controller.setMessage(joinCommitMessage(subject, splitCommitMessage(controller.getSnapshot().message).body))}
                 onBodyChange={(body) => controller.setMessage(joinCommitMessage(splitCommitMessage(controller.getSnapshot().message).subject, body))} />
               <div className="flex flex-wrap items-center gap-2">

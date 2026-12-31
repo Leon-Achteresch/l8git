@@ -23,7 +23,6 @@ import { readCommitHead } from "@/lib/commit-message-preflight";
 import { createCommitDraftStream, EmptyGeneratedCommitDraft, generateFreshCommitDraft, StagedCommitContextChanged } from "@/lib/commit-ai-draft";
 import { useRepoPrefs } from "@/lib/repo-prefs";
 import { indexWrite, indexWritesDone, isCommitting, setCommitting, useCommitting } from "@/lib/index-writes";
-import { pushWhenIdle } from "@/lib/repo-actions";
 import { focusCommitMessage } from "@/lib/commit-focus";
 import { toastError, translateKnownError } from "@/lib/error-toast";
 import { captureDiscardDiffs, changedDiscardContents, changedDiscardPaths, discardPlanGroups, discardPlanVerified, makeDiscardPlan, refreshDiscardPlan, rowStagingAction, stagingPaths, visibleSelectionRange, type DiscardPlan } from "@/lib/commit-actions";
@@ -631,11 +630,12 @@ function CommitPanelContent() {
 
   const stableOnBlame = useCallback((path: string) => setBlameTarget(path), []);
 
-  const stageablePaths = useMemo(() => stagingPaths(unstagedRows), [unstagedRows]);
   const stableOnStageAll = useCallback(() => {
-    if (!activePath || stageablePaths.length === 0) return;
-    void stageFiles(activePath, stageablePaths).catch((e) => toastError(String(e)));
-  }, [activePath, stageablePaths, stageFiles]);
+    if (!activePath) return;
+    const paths = stagingPaths(unstagedRows);
+    if (paths.length === 0) return;
+    void stageFiles(activePath, paths).catch((e) => toastError(String(e)));
+  }, [activePath, unstagedRows, stageFiles]);
 
   const stableOnUnstageAll = useCallback(() => {
     if (!activePath) return;
@@ -858,10 +858,9 @@ function CommitPanelContent() {
   }));
   const showAiResult = useCommitMessagePrefs(s => aiResultShown && (aiGenerating ||
     !!(previewMessage ?? (activePath && s.drafts[activePath]?.message))?.trim()));
-  const latestComposerActionsRef = useRef({ commit: (_push?: boolean) => {}, toggleAmend: () => {} });
+  const latestComposerActionsRef = useRef({ commit: () => {}, toggleAmend: () => {} });
   const [composerActions] = useState(() => ({
     commit: () => latestComposerActionsRef.current.commit(),
-    commitAndPush: () => latestComposerActionsRef.current.commit(true),
     toggleAmend: () => latestComposerActionsRef.current.toggleAmend(),
     stash: () => setStashOpen(true),
     split: () => setSplitOpen(true),
@@ -886,17 +885,9 @@ function CommitPanelContent() {
       .then((file) => { if (file) toast.success(t("patches.exportedChangesToast", { file })); })
       .catch((e) => toastError(String(e)));
   }, [activePath, t]);
-  const nothingStaged = !amendMode && stagedFiles === 0;
-  const stageFirst = nothingStaged && stageablePaths.length > 0 && conflictRows.length === 0;
-  const blockReason = preflightReason === "missingSubject" && nothingStaged && !stageFirst ? "emptyIndex"
-    : preflightReason === "emptyIndex" && stageFirst ? null
-    : preflightReason;
-  const [commitAttempted, setCommitAttempted] = useState(false);
-  useEffect(() => setCommitAttempted(false), [blockReason]);
-  const pushAfterCommitRef = useRef(false);
   if (!activePath) return null;
 
-  const canCommit = draftsReady && !aiGenerating && !amendLoading && blockReason === null;
+  const canCommit = draftsReady && !aiGenerating && !amendLoading && preflightReason === null;
   const canStash = changeRows.length > 0;
   const amendMayBePublished = amendMode && hasUpstream && aheadCount === 0;
 
@@ -931,7 +922,6 @@ function CommitPanelContent() {
     const onScreen = () => mountedRef.current && useRepoStore.getState().activePath === activePath;
     setCommitting(activePath, true);
     setCommitError(null);
-    let stagedHere: string[] = [];
     try {
       const failedWrite = await indexWritesDone(activePath).then(() => null, String);
       if (failedWrite) {
@@ -947,11 +937,9 @@ function CommitPanelContent() {
       ]);
       checkAssignment();
       const freshSections = buildChangeSections(freshEntries);
-      const shown = new Set(stageFirst && freshSections.stagedRows.length === 0 ? stageablePaths : []);
-      const toStage = stagingPaths(freshSections.unstagedRows).filter((file) => shown.has(file));
       const reason = commitPreflight({
         message,
-        stagedFiles: freshSections.stagedRows.length + toStage.length,
+        stagedFiles: freshSections.stagedRows.length,
         conflictFiles: freshSections.conflictRows.length,
         amend,
         headHash: head?.hash,
@@ -977,15 +965,11 @@ function CommitPanelContent() {
             return;
           }
         }
-        stagedHere = toStage;
-        if (toStage.length) await invoke("stage_files", { path: activePath, files: toStage });
         await commitChanges(activePath, fullMessage, identity);
       }
       useCommitMessagePrefs.getState().completeCommit(activePath, getCommitMessageTemplate());
       setAiResultShown(false);
-      if (pushAfterCommitRef.current) void pushWhenIdle(activePath);
     } catch (e) {
-      if (stagedHere.length) await unstageFiles(activePath, stagedHere).catch(() => {});
       const rawError = e instanceof Error ? e.message : String(e);
       const error = rawError.includes("__COMMIT_IDENTITY_CHANGED__") ? t("commitIdentity.changed")
         : rawError.includes("__COMMIT_IDENTITY_OPERATION__") ? t("commitIdentity.operation")
@@ -998,15 +982,10 @@ function CommitPanelContent() {
     }
   };
 
-  const onCommit = (push = false) => {
+  const onCommit = () => {
     if (isCommitting(activePath) || identityConfirmation) return;
-    if (blockReason !== null) {
-      setCommitAttempted(true);
-      if (blockReason === "missingSubject") focusCommitMessage();
-      return;
-    }
+    if (preflightReason === "missingSubject") focusCommitMessage();
     if (!canCommit) return;
-    pushAfterCommitRef.current = push;
     if (amendMayBePublished) setPublishedAmendOpen(true);
     else void performCommit();
   };
@@ -1093,7 +1072,10 @@ function CommitPanelContent() {
             />
           </ResizablePanel>
 
-          <ResizableHandle className="bg-border/60" />
+          <ResizableHandle
+            withHandle
+            className="bg-border/50 transition-colors hover:bg-primary/20"
+          />
 
           <ResizablePanel id="diff" defaultSize="68%" minSize={orientation === "horizontal" ? 340 * uiScale : splitSize.height > 0 ? Math.min(140 * uiScale, splitSize.height * 0.35) : "20%"} className="flex min-h-0 min-w-0 flex-col">
             {selectedIsConflict && activePath ? (
@@ -1127,60 +1109,53 @@ function CommitPanelContent() {
         </ResizablePanelGroup>
       </div>
 
-      <div className="shrink-0 border-t border-border/60">
-        {showAiResult ? (
-          <AiResultActions
-            className="px-1.5 pt-1.5"
-            busy={aiGenerating}
-            disabled={stagedFiles === 0}
-            onRegenerate={() => onGenerateAiMessage()}
-            onRefine={(hint) => onGenerateAiMessage(hint)}
-            onCancel={cancelAiGeneration}
-          />
-        ) : null}
-
-        <CommitComposer
-          key={activePath}
-          path={activePath}
-          previewMessage={previewMessage}
-          setCommitError={setCommitError}
-          onSubjectChange={handleSubjectChange}
-          onBodyChange={handleBodyChange}
-          committing={committing}
-          draftsReady={draftsReady}
-          amendMode={amendMode}
-          amendHash={amend?.hash}
-          amendMayBePublished={amendMayBePublished}
-          canAmend={!!latestCommit && draftsReady && !amendLoading}
-          blockReason={blockReason}
-          commitAttempted={commitAttempted}
-          commitError={commitError}
-          cleanTree={changeRows.length === 0}
-          stageFirst={stageFirst}
-          commitFiles={stageFirst ? stageablePaths.length : stagedFiles}
-          currentBranch={currentBranch}
-          canStash={canStash}
-          aiGenerating={aiGenerating}
-          aiReady={aiReady}
-          stagedFiles={stagedFiles}
-          effectiveLanguage={effectiveLanguage}
-          repoAiLanguage={repoAiLanguage}
-          globalAiLanguage={globalAiLanguage}
-          canUndo={!!latestCommit && (!hasUpstream || aheadCount > 0)}
-          signingInfo={signingInfo}
-          onCommit={composerActions.commit}
-          onCommitAndPush={composerActions.commitAndPush}
-          onGenerateAi={stableOnGenerateAi}
-          onSetLanguage={stableOnSetLanguage}
-          onToggleAmend={composerActions.toggleAmend}
-          onStash={composerActions.stash}
-          onUndo={stableOnUndo}
-          onSplitCommits={entries.length > 0 ? composerActions.split : undefined}
-          onExportPatch={patchFilesSupported() ? stableOnExportPatch : undefined}
-          onApplyPatch={patchFilesSupported() ? composerActions.applyPatch : undefined}
-          onExplainIgnore={composerActions.explainIgnore}
+      {showAiResult ? (
+        <AiResultActions
+          className="mx-2 mt-1"
+          busy={aiGenerating}
+          disabled={stagedFiles === 0}
+          onRegenerate={() => onGenerateAiMessage()}
+          onRefine={(hint) => onGenerateAiMessage(hint)}
+          onCancel={cancelAiGeneration}
         />
-      </div>
+      ) : null}
+
+      <CommitComposer
+        key={activePath}
+        path={activePath}
+        previewMessage={previewMessage}
+        setCommitError={setCommitError}
+        onSubjectChange={handleSubjectChange}
+        onBodyChange={handleBodyChange}
+        canCommit={canCommit}
+        committing={committing}
+        draftsReady={draftsReady}
+        amendMode={amendMode}
+        amendHash={amend?.hash}
+        amendMayBePublished={amendMayBePublished}
+        canAmend={!!latestCommit && draftsReady && !amendLoading}
+        preflightReason={preflightReason}
+        commitError={commitError}
+        currentBranch={currentBranch}
+        canStash={canStash}
+        aiGenerating={aiGenerating}
+        stagedFiles={stagedFiles}
+        effectiveLanguage={effectiveLanguage}
+        repoAiLanguage={repoAiLanguage}
+        globalAiLanguage={globalAiLanguage}
+        canUndo={!!latestCommit && (!hasUpstream || aheadCount > 0)}
+        signingInfo={signingInfo}
+        onCommit={composerActions.commit}
+        onGenerateAi={stableOnGenerateAi}
+        onSetLanguage={stableOnSetLanguage}
+        onToggleAmend={composerActions.toggleAmend}
+        onStash={composerActions.stash}
+        onUndo={stableOnUndo}
+        onSplitCommits={entries.length > 0 ? composerActions.split : undefined}
+        onExportPatch={patchFilesSupported() ? stableOnExportPatch : undefined}
+        onApplyPatch={patchFilesSupported() ? composerActions.applyPatch : undefined}
+        onExplainIgnore={composerActions.explainIgnore}
+      />
 
       {applyPatchOpen && activePath ? (
         <Suspense fallback={null}><ApplyPatchDialog open path={activePath} onClose={() => setApplyPatchOpen(false)} /></Suspense>

@@ -559,7 +559,8 @@ function SplitGroupCard({
           const offset = field === "subject" ? 0 : input.value.length - parts.body.length;
           input.focus();
           input.setSelectionRange(offset + start, offset + start + text.length);
-        }} />
+        }}
+        compact />
 
       {rationale ? (
         <p className="pl-1 text-[0.6875rem] text-muted-foreground">{rationale}</p>

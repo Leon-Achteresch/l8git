@@ -8,8 +8,15 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenuCheckboxItem, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import type { StatusEntry } from "@/lib/repo-store";
 import { useUiStore } from "@/lib/ui-store";
@@ -17,7 +24,19 @@ import { useWorkspacePrefs } from "@/lib/workspace-prefs";
 import { workspaceScale } from "@/lib/responsive-workspace";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useHotkeys } from "@tanstack/react-hotkeys";
-import { ListFilter, Undo2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckSquare,
+  GitMerge,
+  Minus,
+  MinusSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Square,
+  Undo2,
+  X,
+} from "lucide-react";
 import {
   memo,
   useCallback,
@@ -28,27 +47,26 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
   type Ref,
 } from "react";
 import { useBranchRestore } from "@/lib/github-ui/branch-context";
 import { useRepoStore } from "@/lib/repo-store";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { FileRow, FileRowMenu, rowSurface } from "./commit-panel-file-row";
+import { FileRow, FileRowMenu } from "./commit-panel-file-row";
 import { FolderRow } from "./commit-panel-folder-row";
 import { filePathFilter } from "@/lib/file-path-filter";
 import { outsideOverlay } from "@/lib/focus-actions";
 import { buildChangeTree, flattenChangeTree, type ChangeTreeNode } from "@/lib/change-tree";
 import { useCommitPrefs } from "@/lib/commit-prefs";
 import { previousPathForRow, rowId, type ChangeRow } from "./commit-panel-types";
-import { FilePathLabel } from "./file-path-label";
-import { OverflowMenu } from "./overflow-menu";
 import { useHotkeyBindings } from "@/lib/hotkey-prefs";
 import { listNavigationIndex } from "@/lib/list-navigation";
 import { rowStagingAction, stagingPaths } from "@/lib/commit-actions";
+import { Illustration } from "@/components/ui/illustration";
 import { ChevronDown as ChevronDownData, ChevronRight as ChevronRightData } from "lucide";
 import { MorphIcon } from "@/components/ui/morph-icon";
+import { onPress } from "@/lib/press";
 
 type SectionId = "conflicts" | "staged" | "unstaged";
 
@@ -58,7 +76,6 @@ export type FileListHandle = { focusSelection: () => void };
 
 type ListItem =
   | { type: "header"; id: SectionId; label: string; count: number; conflict?: boolean }
-  | { type: "hint" }
   | { type: "row"; row: ChangeRow; depth?: number }
   | {
       type: "folder";
@@ -69,8 +86,10 @@ type ListItem =
     }
   | { type: "conflict-row"; row: ChangeRow };
 
-const HEADER_HEIGHT_PX = 30;
-const ROW_HEIGHT_PX = 28;
+const HEADER_HEIGHT_PX = 34;
+const ROW_HEIGHT_PX = 36;
+const CONFLICT_ROW_HEIGHT_PX = 36;
+const FOLDER_ROW_HEIGHT_PX = 28;
 
 const changeRowOf = (item: ListItem | undefined) =>
   item?.type === "row" || item?.type === "conflict-row" ? item.row : undefined;
@@ -85,8 +104,14 @@ function menuRowAtElement(element: HTMLElement, items: readonly ListItem[]): Cha
   return item?.type === "row" && item.row.id === element.dataset.changeRowId ? item.row : undefined;
 }
 
-const estimateItemSize = (item: ListItem | undefined, scale: number) =>
-  (item?.type === "header" || item?.type === "hint" ? HEADER_HEIGHT_PX : ROW_HEIGHT_PX) * scale;
+function estimateItemSize(item: ListItem | undefined, scale: number): number {
+  if (item?.type === "header") return HEADER_HEIGHT_PX * scale;
+  if (item?.type === "folder") return FOLDER_ROW_HEIGHT_PX * scale;
+  if (item?.type === "conflict-row") return CONFLICT_ROW_HEIGHT_PX * scale;
+  // Text and padding use rems; the checkbox keeps its 18px hit glyph at small
+  // text scales. Account for it without measuring every mounted row.
+  return Math.max(ROW_HEIGHT_PX * scale, 18 + 16 * scale);
+}
 
 function visibleRowFocusTarget(
   scroller: HTMLDivElement | null,
@@ -132,7 +157,6 @@ function buildListItems(
   stagedTree: ChangeTreeNode | null,
   unstagedTree: ChangeTreeNode | null,
   collapsedFolders: ReadonlySet<string>,
-  nothingStaged: boolean,
 ): ListItem[] {
   const items: ListItem[] = [];
 
@@ -148,8 +172,6 @@ function buildListItems(
     if (!collapsed.has("staged")) {
       appendSectionRows(items, stagedRows, "staged", stagedTree, collapsedFolders);
     }
-  } else if (nothingStaged) {
-    items.push({ type: "hint" });
   }
 
   if (unstagedRows.length > 0) {
@@ -191,21 +213,22 @@ function VirtualFileListInner({
   selectedRowId: string | null;
   multiSelectedIds: ReadonlySet<string>;
   activePath: string;
-  onReload: () => void;
-  onStageAll: () => void;
-  onUnstageAll: () => void;
-  onDiscardAllStaged: () => void;
+  onReload?: () => void;
+  onStageAll?: () => void;
+  onUnstageAll?: () => void;
+  onDiscardAllStaged?: () => void;
   onSelect: (id: string, shiftKey: boolean, settle?: boolean) => void;
   onToggle: (entry: StatusEntry, rowId: string) => void;
   onDiscard: (rowId: string) => void;
   onBlame: (path: string) => void;
-  onIgnore: (patterns: string[]) => void;
-  onStagePaths: (paths: string[]) => void;
-  onUnstagePaths: (paths: string[]) => void;
-  onDiscardPaths: (paths: string[], worktreeOnly: boolean) => void;
-  onVisibleRowsChange: (ids: string[]) => void;
+  onIgnore?: (patterns: string[]) => void;
+  onStagePaths?: (paths: string[]) => void;
+  onUnstagePaths?: (paths: string[]) => void;
+  onDiscardPaths?: (paths: string[], worktreeOnly: boolean) => void;
+  onVisibleRowsChange?: (ids: string[]) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const openMergeEditor = useUiStore((s) => s.openMergeEditor);
   const uiScale = workspaceScale(useWorkspacePrefs((s) => s.uiScale));
 
   const [savedList] = useState(() => readRepoViewState(activePath).fileList);
@@ -216,24 +239,14 @@ function VirtualFileListInner({
     saveRepoViewState(activePath, { fileList: { query: searchQuery, collapsed, collapsedFolders } });
   }, [activePath, searchQuery, collapsed, collapsedFolders]);
   const treeView = useCommitPrefs((s) => s.fileTreeView);
-  const setTreeView = useCommitPrefs((s) => s.setFileTreeView);
-  const [filter, setFilter] = useState<"kept" | "opened" | null>(searchQuery ? "kept" : null);
   const filterRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<FileListHandle>(null);
   useImperativeHandle(ref, () => ({ focusSelection: () => viewportRef.current?.focusSelection() }));
-  const closeFilter = () => {
-    flushSync(() => {
-      setSearchQuery("");
-      setFilter(null);
-    });
-    viewportRef.current?.focusSelection();
-  };
   const bindings = useHotkeyBindings();
   useHotkeys([
     {
       hotkey: bindings.commitFilterFiles,
       callback: outsideOverlay(() => {
-        setFilter("opened");
         filterRef.current?.focus();
         filterRef.current?.select();
       }),
@@ -260,21 +273,17 @@ function VirtualFileListInner({
   }, [query, conflictRows, stagedRows, unstagedRows]);
   const hasStaged = useMemo(() => filteredStagedRows.some(rowStagingAction), [filteredStagedRows]);
   const hasUnstaged = useMemo(() => filteredUnstagedRows.some(rowStagingAction), [filteredUnstagedRows]);
-  const stageLabel = t(isFiltered ? "commitActions.stageFiltered" : "appSearch.actionStageAll");
-  const unstageLabel = t(isFiltered ? "commitActions.unstageFiltered" : "appSearch.actionUnstageAll");
+  const allStaged = hasStaged && !hasUnstaged;
+  const stageLabel = t(isFiltered ? "commitActions.stageFiltered" : "commitActions.stageAll");
+  const unstageLabel = t(isFiltered ? "commitActions.unstageFiltered" : "commitActions.unstageAll");
   const stageVisible = useCallback(() => {
-    if (isFiltered) onStagePaths(stagingPaths(filteredUnstagedRows));
-    else onStageAll();
+    if (isFiltered) onStagePaths?.(stagingPaths(filteredUnstagedRows));
+    else onStageAll?.();
   }, [isFiltered, onStagePaths, filteredUnstagedRows, onStageAll]);
   const unstageVisible = useCallback(() => {
-    if (isFiltered) onUnstagePaths(stagingPaths(filteredStagedRows));
-    else onUnstageAll();
+    if (isFiltered) onUnstagePaths?.(stagingPaths(filteredStagedRows));
+    else onUnstageAll?.();
   }, [isFiltered, onUnstagePaths, filteredStagedRows, onUnstageAll]);
-  const discardStagedLabel = t(isFiltered ? "commitActions.discardFilteredStaged" : "commitPanel.discardAllStaged");
-  const discardStagedVisible = useCallback(() => {
-    if (isFiltered) onDiscardPaths(stagingPaths(filteredStagedRows), false);
-    else onDiscardAllStaged();
-  }, [isFiltered, onDiscardPaths, filteredStagedRows, onDiscardAllStaged]);
 
   const toggleSection = useCallback((id: SectionId) => {
     setCollapsed((prev) => {
@@ -290,14 +299,13 @@ function VirtualFileListInner({
   const stagedTree = useMemo(() => showStagedTree ? buildChangeTree(filteredStagedRows) : null, [showStagedTree, filteredStagedRows]);
   const unstagedTree = useMemo(() => showUnstagedTree ? buildChangeTree(filteredUnstagedRows) : null, [showUnstagedTree, filteredUnstagedRows]);
 
-  const nothingStaged = !isFiltered && stagedRows.length === 0 && unstagedRows.length > 0;
   const listItems = useMemo(
     () =>
       buildListItems(filteredConflictRows, filteredStagedRows, filteredUnstagedRows, collapsed, {
         conflicts: t("commitPanel.fileSectionConflicts"),
         staged: t("commitPanel.sectorStaged"),
         unstaged: t("commitPanel.sectorUnstaged"),
-      }, stagedTree, unstagedTree, collapsedFolders, nothingStaged),
+      }, stagedTree, unstagedTree, collapsedFolders),
     [
       filteredConflictRows,
       filteredStagedRows,
@@ -306,14 +314,13 @@ function VirtualFileListInner({
       stagedTree,
       unstagedTree,
       collapsedFolders,
-      nothingStaged,
       t,
       i18n.language,
     ],
   );
 
   useEffect(() => {
-    onVisibleRowsChange(listItems.flatMap((item) => changeRowOf(item)?.id ?? []));
+    onVisibleRowsChange?.(listItems.flatMap((item) => changeRowOf(item)?.id ?? []));
   }, [listItems, onVisibleRowsChange]);
 
   const scrollContext = useMemo(
@@ -322,89 +329,128 @@ function VirtualFileListInner({
   );
 
   const scrollRestoredRef = useRef(0);
-  const total = conflictRows.length + stagedRows.length + unstagedRows.filter((row) => !row.entry.staged).length;
+  const isEmpty =
+    conflictRows.length === 0 && stagedRows.length === 0 && unstagedRows.length === 0;
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 pl-3 pr-1.5 text-[0.8125rem]">
-        {filter ? (
-          <Input
-            ref={filterRef}
-            autoFocus={filter === "opened"}
-            type="text"
-            variant="bare"
-            inputSize="xs"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onBlur={() => { if (!searchQuery) setFilter(null); }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                closeFilter();
-              } else if (event.key === "ArrowDown") {
-                event.preventDefault();
-                viewportRef.current?.focusSelection();
-              }
-            }}
-            placeholder={`${t("commitPanel.fileListFilter")} (*.ts)`}
-            aria-label={t("commitPanel.fileListFilter")}
-            className="flex-1 text-[0.8125rem]"
-          />
-        ) : (
-          <span className="min-w-0 truncate font-medium">{t("commitPanel.changes")}</span>
-        )}
-        {multiSelectedIds.size > 1 ? (
-          <span role="status" className="ml-1 shrink-0 text-xs tabular-nums text-muted-foreground">
-            {t("commitPanel.selectionCount", { count: multiSelectedIds.size })}
-          </span>
-        ) : !filter && total > 0 && (
-          <span className="ml-1 shrink-0 text-xs tabular-nums text-muted-foreground">{total}</span>
-        )}
-        {filter ? (
+      <div className="flex items-center gap-1.5 border-b border-border/60 px-2.5 py-1.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={allStaged ? unstageVisible : stageVisible}
+          title={allStaged ? unstageLabel : stageLabel}
+          aria-label={allStaged ? unstageLabel : stageLabel}
+          disabled={!hasStaged && !hasUnstaged}
+          aria-pressed={hasStaged && hasUnstaged ? "mixed" : allStaged}
+        >
+          {allStaged ? (
+            <CheckSquare className="text-primary" aria-hidden />
+          ) : hasStaged ? (
+            <MinusSquare className="text-primary/70" aria-hidden />
+          ) : (
+            <Square className="text-muted-foreground" aria-hidden />
+          )}
+        </Button>
+        <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40" aria-hidden />
+        <Input
+          ref={filterRef}
+          type="text"
+          variant="bare"
+          inputSize="xs"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              flushSync(() => setSearchQuery(""));
+              viewportRef.current?.focusSelection();
+            } else if (event.key === "ArrowDown") {
+              event.preventDefault();
+              viewportRef.current?.focusSelection();
+            }
+          }}
+          placeholder={`${t("commitPanel.fileListFilter")} (*.ts)`}
+          aria-label={t("commitPanel.fileListFilter")}
+          className="flex-1"
+        />
+        {searchQuery && (
           <Button
             type="button"
-            variant="subtle"
-            size="icon-sm"
-            onClick={closeFilter}
-            aria-label={t("common.clear")}
-            title={t("common.clear")}
+            variant="ghost"
+            size="icon-xs"
+            onClick={() => setSearchQuery("")}
+            aria-label={t("common.clear", { defaultValue: "Clear" })}
+            title={t("common.clear", { defaultValue: "Clear" })}
           >
             <X aria-hidden />
           </Button>
-        ) : (
+        )}
+        {multiSelectedIds.size > 1 && (
+          <span
+            role="status"
+            className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[0.625rem] font-medium tabular-nums text-muted-foreground"
+          >
+            {t("commitPanel.selectionCount", { count: multiSelectedIds.size })}
+          </span>
+        )}
+        {conflictRows.length > 0 && (
           <Button
             type="button"
-            variant="subtle"
-            size="icon-sm"
+            variant="warning"
+            size="xs"
+            onClick={() => openMergeEditor(activePath)}
             className="ml-auto"
-            onClick={() => setFilter("opened")}
-            aria-label={t("commitPanel.fileListFilter")}
-            title={t("commitPanel.fileListFilter")}
+            aria-label={t("commitPanel.resolveConflicts", { defaultValue: "Resolve conflicts" })}
           >
-            <ListFilter className="size-3.5" aria-hidden />
+            <AlertTriangle aria-hidden />
+            {conflictRows.length}
           </Button>
         )}
-        <OverflowMenu label={t("commitPanel.listOptions")}>
-          <DropdownMenuItem inset onSelect={onReload}>{t("commitPanel.reloadChanges")}</DropdownMenuItem>
-          <DropdownMenuCheckboxItem checked={treeView} onCheckedChange={setTreeView}>
-            {t("settings.fileTreeViewLabel")}
-          </DropdownMenuCheckboxItem>
-          {hasStaged && (
-            <DropdownMenuItem inset variant="destructive" onSelect={discardStagedVisible}>
-              {discardStagedLabel}
-            </DropdownMenuItem>
-          )}
-        </OverflowMenu>
+        {onReload && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            onClick={onReload}
+            aria-label={t("commitPanel.reloadChanges", { defaultValue: "Reload changes" })}
+            title={t("commitPanel.reloadChanges", { defaultValue: "Reload changes" })}
+          >
+            <RefreshCw aria-hidden />
+          </Button>
+        )}
       </div>
+      {!isEmpty && <p className="truncate border-b border-border/40 px-2.5 py-1 text-[0.625rem] text-muted-foreground/70" title={t("commitActions.selectionHint")}>{t("commitActions.selectionHint")}</p>}
 
-      {listItems.length === 0 ? (
-        <p className="px-3 py-3 text-xs text-muted-foreground">
-          {t(total === 0 ? "commitPanel.cleanTitle" : "commitPanel.noMatchesTitle")}
-        </p>
+      {isEmpty ? (
+        <Empty className="m-2 border-0 bg-transparent">
+          <EmptyHeader>
+            <EmptyMedia>
+              <Illustration name="clean-tree" />
+            </EmptyMedia>
+            <EmptyTitle>{t("commitPanel.cleanTitle", { defaultValue: "Working tree clean" })}</EmptyTitle>
+            <EmptyDescription>{t("commitPanel.noChangesBrief")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : listItems.length === 0 ? (
+        <Empty className="m-2 border-0 bg-transparent">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Search className="size-5" aria-hidden />
+            </EmptyMedia>
+            <EmptyTitle>{t("commitPanel.noMatchesTitle", { defaultValue: "No matching files" })}</EmptyTitle>
+            <EmptyDescription>
+              {t("commitPanel.noMatchesBody", { defaultValue: "No files match this filter." })}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <VirtualFileViewport
           ref={viewportRef}
           listItems={listItems}
+          stagedRowsCount={stagedRows.length}
+          filteredStagedRows={filteredStagedRows}
           selectedRowId={selectedRowId}
           multiSelectedIds={multiSelectedIds}
           activePath={activePath}
@@ -413,16 +459,18 @@ function VirtualFileListInner({
           scrollRestoredRef={scrollRestoredRef}
           collapsed={collapsed}
           collapsedFolders={collapsedFolders}
+          isFiltered={isFiltered}
           hasStaged={hasStaged}
           hasUnstaged={hasUnstaged}
           stageLabel={stageLabel}
           unstageLabel={unstageLabel}
-          discardStagedLabel={discardStagedLabel}
           stageVisible={stageVisible}
           unstageVisible={unstageVisible}
-          discardStagedVisible={discardStagedVisible}
           toggleSection={toggleSection}
           toggleFolder={toggleFolder}
+          onStageAll={onStageAll}
+          onUnstageAll={onUnstageAll}
+          onDiscardAllStaged={onDiscardAllStaged}
           onSelect={onSelect}
           onToggle={onToggle}
           onDiscard={onDiscard}
@@ -442,6 +490,8 @@ function VirtualFileListInner({
 const VirtualFileViewport = memo(function VirtualFileViewport({
   ref,
   listItems,
+  stagedRowsCount,
+  filteredStagedRows,
   selectedRowId,
   multiSelectedIds,
   activePath,
@@ -450,16 +500,18 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   scrollRestoredRef,
   collapsed,
   collapsedFolders,
+  isFiltered,
   hasStaged,
   hasUnstaged,
   stageLabel,
   unstageLabel,
-  discardStagedLabel,
   stageVisible,
   unstageVisible,
-  discardStagedVisible,
   toggleSection,
   toggleFolder,
+  onStageAll,
+  onUnstageAll,
+  onDiscardAllStaged,
   onSelect,
   onToggle,
   onDiscard,
@@ -471,6 +523,8 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
 }: {
   ref?: Ref<FileListHandle>;
   listItems: ListItem[];
+  stagedRowsCount: number;
+  filteredStagedRows: ChangeRow[];
   selectedRowId: string | null;
   multiSelectedIds: ReadonlySet<string>;
   activePath: string;
@@ -479,24 +533,26 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   scrollRestoredRef: { current: number };
   collapsed: ReadonlySet<SectionId>;
   collapsedFolders: ReadonlySet<string>;
+  isFiltered: boolean;
   hasStaged: boolean;
   hasUnstaged: boolean;
   stageLabel: string;
   unstageLabel: string;
-  discardStagedLabel: string;
   stageVisible: () => void;
   unstageVisible: () => void;
-  discardStagedVisible: () => void;
   toggleSection: (id: SectionId) => void;
   toggleFolder: (id: string) => void;
+  onStageAll?: () => void;
+  onUnstageAll?: () => void;
+  onDiscardAllStaged?: () => void;
   onSelect: (id: string, shiftKey: boolean, settle?: boolean) => void;
   onToggle: (entry: StatusEntry, rowId: string) => void;
   onDiscard: (rowId: string) => void;
   onBlame: (path: string) => void;
-  onIgnore: (patterns: string[]) => void;
-  onStagePaths: (paths: string[]) => void;
-  onUnstagePaths: (paths: string[]) => void;
-  onDiscardPaths: (paths: string[], worktreeOnly: boolean) => void;
+  onIgnore?: (patterns: string[]) => void;
+  onStagePaths?: (paths: string[]) => void;
+  onUnstagePaths?: (paths: string[]) => void;
+  onDiscardPaths?: (paths: string[], worktreeOnly: boolean) => void;
 }) {
   const { t } = useTranslation();
   const openMergeEditor = useUiStore((s) => s.openMergeEditor);
@@ -537,7 +593,6 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
     const item = listItems[index];
     if (!item) return index;
     if (item.type === "header") return `h-${item.id}`;
-    if (item.type === "hint") return "hint";
     if (item.type === "folder") return item.id;
     return item.row.id;
   }, [listItems]);
@@ -549,7 +604,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
     getScrollElement: () => scrollerRef.current,
     estimateSize: (index) => estimateItemSize(listItems[index], uiScale),
     overscan: 4,
-    paddingStart: 4,
+    paddingStart: 2,
     paddingEnd: 4,
     getItemKey,
   });
@@ -679,7 +734,7 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
           aria-label={t("commitPanel.changes")}
           tabIndex={selectedMounted ? -1 : 0}
           onKeyDown={onListKeyDown}
-          className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
           // The surrounding flex layout owns this viewport's size. Virtual row
           // changes must not invalidate intrinsic layout across the application.
           // Browser anchoring must not follow a recycled slot to a different file.
@@ -763,43 +818,77 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
                 height: vi.size,
               };
 
-              if (item.type === "hint") {
-                return (
-                  <div key={vi.key} style={style} className="flex items-center px-3 text-xs text-muted-foreground">
-                    {t("commitPanel.nothingStaged")}
-                  </div>
-                );
-              }
-
               if (item.type === "header") {
+                const isCollapsed = collapsed.has(item.id);
                 const headerNode = (
-                  <SectionHeader
+                  <div
                     key={vi.key}
                     style={style}
-                    collapsed={collapsed.has(item.id)}
-                    label={item.label}
-                    count={item.count}
-                    conflict={item.conflict}
-                    onToggle={() => toggleSection(item.id)}
+                    className="sticky top-0 z-10 bg-background"
                   >
-                    {item.id === "conflicts" ? (
-                      <SectionAction onClick={() => openMergeEditor(activePath)}>{t("commitPanel.resolveConflicts")}</SectionAction>
-                    ) : item.id === "staged" ? (
-                      <SectionAction disabled={!hasStaged} onClick={unstageVisible}>{unstageLabel}</SectionAction>
-                    ) : (
-                      <SectionAction disabled={!hasUnstaged} onClick={stageVisible}>{stageLabel}</SectionAction>
-                    )}
-                  </SectionHeader>
+                    <div
+                      className="group flex h-full items-center justify-between pl-2.5 pr-2 hover:bg-muted/40"
+                      onClick={() => toggleSection(item.id)}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <MorphIcon
+                          icon={isCollapsed ? ChevronRightData : ChevronDownData}
+                          className="h-3.5 w-3.5 text-muted-foreground/40"
+                        />
+                        <span
+                          className={
+                            "text-xs font-medium " +
+                            (item.conflict ? "text-git-modified" : "text-muted-foreground")
+                          }
+                        >
+                          {item.label}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {item.id === "staged" && onUnstageAll && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            title={unstageLabel}
+                            aria-label={unstageLabel}
+                            disabled={!hasStaged}
+                            onClick={(e) => { e.stopPropagation(); unstageVisible(); }}
+                            className="opacity-50 hover:opacity-100"
+                          >
+                            <Minus />
+                          </Button>
+                        )}
+                        {item.id === "unstaged" && onStageAll && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            title={stageLabel}
+                            aria-label={stageLabel}
+                            disabled={!hasUnstaged}
+                            onClick={(e) => { e.stopPropagation(); stageVisible(); }}
+                            className="opacity-50 hover:opacity-100"
+                          >
+                            <Plus />
+                          </Button>
+                        )}
+                        <Badge variant="secondary" className="font-mono tabular-nums">
+                          {item.count}
+                        </Badge>
+                      </div>
+                    </div>
+                  </div>
                 );
 
-                if (item.id === "staged") {
+                if (item.id === "staged" && onDiscardAllStaged && stagedRowsCount > 0) {
                   return (
                     <ContextMenu key={vi.key}>
                       <ContextMenuTrigger asChild>{headerNode}</ContextMenuTrigger>
                       <ContextMenuContent>
-                        <ContextMenuItem variant="destructive" disabled={!hasStaged} onSelect={discardStagedVisible}>
+                        <ContextMenuItem variant="destructive" disabled={!hasStaged} onSelect={() => { if (isFiltered) onDiscardPaths?.(stagingPaths(filteredStagedRows), false); else onDiscardAllStaged(); }}>
                           <Undo2 className="h-3.5 w-3.5" />
-                          {discardStagedLabel}
+                          {t(isFiltered ? "commitActions.discardFilteredStaged" : "commitPanel.discardAllStaged")}
                         </ContextMenuItem>
                       </ContextMenuContent>
                     </ContextMenu>
@@ -850,7 +939,6 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
                     inMultiSelection={multiSelectedIds.has(item.row.id)}
                     onSelect={onSelect}
                     onToggle={onToggle}
-                    onDiscard={onDiscard}
                     depth={item.depth}
                   />
                 </div>
@@ -885,49 +973,6 @@ const VirtualFileViewport = memo(function VirtualFileViewport({
   );
 });
 
-function SectionHeader({
-  label,
-  count,
-  collapsed,
-  conflict,
-  onToggle,
-  className,
-  children,
-  ...props
-}: Omit<React.ComponentProps<"div">, "onToggle"> & {
-  label: string;
-  count: number;
-  collapsed: boolean;
-  conflict?: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      {...props}
-      className={`flex items-center px-1.5 ${className ?? ""}`}
-    >
-      <button
-        type="button"
-        aria-expanded={!collapsed}
-        onClick={onToggle}
-        className="flex h-full min-w-0 flex-1 items-center rounded-lg text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <span className="flex w-7 shrink-0 justify-center text-muted-foreground">
-          <MorphIcon icon={collapsed ? ChevronRightData : ChevronDownData} className="size-3.5" />
-        </span>
-        <span className={conflict ? "truncate text-destructive" : "truncate"}>{label}</span>
-        <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{count}</span>
-      </button>
-      {children}
-    </div>
-  );
-}
-
-function SectionAction(props: { disabled?: boolean; onClick: () => void; children: ReactNode }) {
-  return <Button type="button" variant="subtle" size="xs" className="rounded-full" {...props} />;
-}
-
 function ConflictRowWithPath({
   row,
   selected,
@@ -947,24 +992,33 @@ function ConflictRowWithPath({
       data-change-row-id={row.id}
       aria-current={selected || undefined}
       tabIndex={selected ? 0 : -1}
-      onClick={(e) => {
-        if (e.shiftKey) e.preventDefault();
-        onSelect(row.id, e.shiftKey);
-      }}
-      className={`${rowSurface(selected)} pl-7`}
+      {...onPress((e) => onSelect(row.id, e.shiftKey))}
+      className={
+        "group relative flex h-full select-none items-center gap-2 px-4 py-1.5 text-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary " +
+        (selected
+          ? "bg-git-modified/15 text-foreground before:absolute before:left-0 before:top-0 before:h-full before:w-[2px] before:bg-git-modified"
+          : "text-muted-foreground hover:bg-git-modified/10")
+      }
     >
-      <FilePathLabel path={row.path} className="flex-1" />
+      <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0 text-git-modified" />
+      <span className="min-w-0 flex-1 truncate text-sm">
+        <span className="font-medium">{row.path.split("/").pop()}</span>
+        <span className="ml-1.5 truncate text-[0.6875rem] opacity-40">
+          {row.path.split("/").slice(0, -1).join("/")}
+        </span>
+      </span>
       <Button
         type="button"
-        variant="subtle"
+        variant="warning"
         size="xs"
         onClick={(e) => {
           e.stopPropagation();
           openMergeEditor(activePath, row.path);
         }}
-        className="ml-1 rounded-full opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+        className="ml-auto"
         title={t("commitPanel.openConflictEditor")}
       >
+        <GitMerge />
         {t("commitPanel.resolveVerb")}
       </Button>
     </div>
