@@ -26,7 +26,7 @@ describe("gitSummary", () => {
 describe("toastGitDone", () => {
   it("does not call it a success when nothing happened or the stash could not be applied", () => {
     toastGitDone("Stash created.", "No local changes to save");
-    expect(toast.info).toHaveBeenCalledWith("focusLayout.noChanges");
+    expect(toast.info).toHaveBeenCalledWith("diff.noChangesTitle");
     toastGitDone("Pull finished", "Fast-forward\n 1 file changed\nApplying autostash resulted in conflicts.\nYour changes are safe in the stash.");
     expect(toast.warning).toHaveBeenCalledWith("Pull finished", expect.objectContaining({ description: "Applying autostash resulted in conflicts." }));
     expect(toast.success).not.toHaveBeenCalled();

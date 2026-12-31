@@ -17,6 +17,6 @@ export function gitSummary(output: string): string | undefined {
 export function toastGitDone(title: string, output = "") {
   const problem = trimmedLines(output).find((line) => PROBLEM.test(line));
   if (problem) toast.warning(title, { description: problem, duration: 10_000 });
-  else if (output.includes("No local changes to save")) toast.info(i18n.t("focusLayout.noChanges"));
+  else if (output.includes("No local changes to save")) toast.info(i18n.t("diff.noChangesTitle"));
   else toast.success(title, { description: gitSummary(output) });
 }
