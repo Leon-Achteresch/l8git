@@ -74,7 +74,7 @@ export function AgentDock({ path }: { path: string }) {
         );
         // Only offer CLIs that exist on this machine (null = detection
         // pending → show all); a running tab keeps its button regardless.
-        if (installed && !installed.has(integration.id) && !running) {
+        if (installed && !installed.includes(integration.id) && !running) {
           return null;
         }
         return (
