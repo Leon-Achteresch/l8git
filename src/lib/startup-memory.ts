@@ -47,14 +47,14 @@ function currentState() {
 
 let sent = "";
 
-function save() {
+export async function saveLastView() {
   const root = document.getElementById("root");
   const live = SAVES_MARKUP && root && viewIsLive(router.state.location.pathname);
   const state = currentState();
   const key = JSON.stringify(state);
   if (key === sent && !live) return;
   sent = key;
-  void invoke("startup_remember", {
+  await invoke("startup_remember", {
     state,
     html: live ? serializeView(root) : null,
     resume: live ? currentResume() : null,
@@ -69,6 +69,7 @@ export function armStartupMemory() {
     return JSON.stringify({ state: currentState(), live, resume: live ? currentResume() : null });
   };
   window.addEventListener("focus", () => root.removeAttribute("data-picture"));
+  const save = () => void saveLastView();
   const schedule = debounceIdle(save);
   useRepoStore.subscribe((state, previous) => {
     if (state.activePath !== previous.activePath || state.paths !== previous.paths) schedule();
@@ -80,6 +81,9 @@ export function armStartupMemory() {
   useLocalePrefs.subscribe(schedule);
   window.addEventListener(THEME_EVENT, schedule);
   new MutationObserver(schedule).observe(root, { attributeFilter: ["class"] });
-  if (SAVES_MARKUP) window.addEventListener("blur", save);
+  if (SAVES_MARKUP) {
+    window.addEventListener("blur", save);
+    root.addEventListener("mouseleave", save);
+  }
   schedule();
 }
