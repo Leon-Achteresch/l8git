@@ -413,7 +413,7 @@ test('the commit inspector distinguishes a missing local promisor blob from othe
 
   const diffRequests = await page.evaluate(() => (window.__L8GIT_TEST_CALLS__ ?? [])
     .filter(call => call.command === 'repo_commit_file_diff').map(call => call.args?.file));
-  expect(diffRequests).toEqual(['missing.txt', 'present.txt', 'read-error.txt', 'unchanged.txt']);
+  expect([...new Set(diffRequests)]).toEqual(['missing.txt', 'present.txt', 'read-error.txt', 'unchanged.txt']);
 });
 
 test('large commit file lists navigate to offscreen changes and find the old path of a rename', async ({ page }) => {

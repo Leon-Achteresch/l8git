@@ -163,19 +163,6 @@ export async function runRemoteAction(
   return execute('push', path, { remote, withOptions: withPushOptions });
 }
 
-export async function pushWhenIdle(path: string): Promise<void> {
-  if (useRepoActions.getState().busy[path]) {
-    await new Promise<void>((resolve) => {
-      const stop = useRepoActions.subscribe((state) => {
-        if (state.busy[path]) return;
-        stop();
-        resolve();
-      });
-    });
-  }
-  return runRemoteAction(path, 'push');
-}
-
 export async function revealRepoFolder(path: string) {
   try {
     await invoke('reveal_repo_folder', { path });
